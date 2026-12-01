@@ -1,0 +1,83 @@
+import { describe, expect, it } from 'vitest';
+
+import { apiError, mockApi, ok, route } from '@/test/mockApi.ts';
+
+import { ApiError } from './ApiError.ts';
+import { apiRequest } from './httpClient.ts';
+
+describe('apiRequest', () => {
+  it('returns the success envelope', async () => {
+    mockApi(route('GET', '/vocabularies', ok([{ id: '1' }], { total: 1 })));
+
+    await expect(apiRequest('/vocabularies')).resolves.toEqual({
+      data: [{ id: '1' }],
+      meta: { total: 1 },
+    });
+  });
+
+  it('builds the query string, skipping empty values', async () => {
+    const { calls } = mockApi(route('GET', '/vocabularies', ok([])));
+
+    await apiRequest('/vocabularies', { query: { page: 2, q: '', sortBy: undefined, x: null } });
+
+    expect(calls[0]?.query.toString()).toBe('page=2');
+  });
+
+  it('sends JSON bodies with the method', async () => {
+    const { calls, fetchMock } = mockApi(
+      route('POST', '/vocabularies', { status: 201, body: { data: {} } }),
+    );
+
+    await apiRequest('/vocabularies', { method: 'POST', body: { word: 'apple' } });
+
+    expect(calls[0]).toMatchObject({ method: 'POST', body: { word: 'apple' } });
+    const headers = fetchMock.mock.calls[0]?.[1]?.headers as Record<string, string>;
+    expect(headers['Content-Type']).toBe('application/json');
+  });
+
+  it('resolves 204 No Content without a body', async () => {
+    mockApi(route('DELETE', '/vocabularies/1', { status: 204 }));
+
+    await expect(apiRequest('/vocabularies/1', { method: 'DELETE' })).resolves.toEqual({
+      data: undefined,
+    });
+  });
+
+  it('turns an error envelope into ApiError(kind api) with code, status and details', async () => {
+    mockApi(route('GET', '/vocabularies/1', apiError(404, 'VOCABULARY_NOT_FOUND', { id: '1' })));
+
+    const error = await apiRequest('/vocabularies/1').catch((thrown: unknown) => thrown);
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({
+      kind: 'api',
+      status: 404,
+      code: 'VOCABULARY_NOT_FOUND',
+      details: { id: '1' },
+    });
+  });
+
+  it('turns a failed connection into ApiError(kind network)', async () => {
+    mockApi(() => 'network-error');
+
+    await expect(apiRequest('/health')).rejects.toMatchObject({ kind: 'network' });
+  });
+
+  it('rejects a 2xx response that is not our envelope', async () => {
+    mockApi(route('GET', '/health', { body: { hello: 'world' } }));
+
+    await expect(apiRequest('/health')).rejects.toMatchObject({ kind: 'invalid-response' });
+  });
+
+  it('exposes validation issues from VALIDATION_FAILED', async () => {
+    const issues = [{ location: 'body', path: 'word', code: 'too_big', params: { maximum: 100 } }];
+    mockApi(route('POST', '/vocabularies', apiError(400, 'VALIDATION_FAILED', { issues })));
+
+    const error: unknown = await apiRequest('/vocabularies', { method: 'POST', body: {} }).catch(
+      (thrown: unknown) => thrown,
+    );
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).issues).toEqual(issues);
+  });
+});

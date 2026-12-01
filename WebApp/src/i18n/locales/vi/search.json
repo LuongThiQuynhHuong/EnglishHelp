@@ -1,0 +1,13 @@
+{
+  "label": "Tìm kiếm từ vựng",
+  "placeholder": "Tìm theo từ tiếng Anh, nghĩa tiếng Việt hoặc nghĩa tiếng Anh",
+  "results": "Kết quả: {{count}}",
+  "prompt": {
+    "title": "Tìm kiếm trong vốn từ của bạn",
+    "description": "Nhập một từ hoặc một phần của nghĩa, bằng tiếng Anh hoặc tiếng Việt."
+  },
+  "noResults": {
+    "title": "Không có kết quả cho “{{query}}”",
+    "description": "Hãy thử từ khóa ngắn hơn hoặc khác."
+  }
+}

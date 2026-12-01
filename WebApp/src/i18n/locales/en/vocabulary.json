@@ -1,0 +1,40 @@
+{
+  "addWord": "Add word",
+  "createTitle": "Add a word",
+  "editTitle": "Edit “{{word}}”",
+  "backToList": "Back to vocabulary",
+  "fields": {
+    "word": "English word",
+    "vietnameseMeaning": "Vietnamese meaning",
+    "englishMeaning": "English meaning",
+    "createdAt": "Date added",
+    "reviewCount": "Times reviewed",
+    "correctCount": "Correct",
+    "incorrectCount": "Incorrect",
+    "lastReviewedAt": "Last reviewed"
+  },
+  "placeholders": {
+    "word": "e.g. look after",
+    "vietnameseMeaning": "e.g. chăm sóc, trông nom",
+    "englishMeaning": "e.g. to take care of somebody or something"
+  },
+  "statistics": "Review statistics",
+  "statisticsShort": "Correct / incorrect",
+  "neverReviewed": "Never",
+  "newBadge": "New",
+  "newBadgeHint": "Not reviewed yet",
+  "empty": {
+    "title": "No words yet",
+    "description": "Add your first word to start building your vocabulary.",
+    "action": "Add your first word"
+  },
+  "deleteConfirm": {
+    "title": "Delete “{{word}}”?",
+    "description": "Its review statistics will be deleted too. This cannot be undone."
+  },
+  "notifications": {
+    "created": "“{{word}}” was added.",
+    "updated": "“{{word}}” was saved.",
+    "deleted": "“{{word}}” was deleted."
+  }
+}

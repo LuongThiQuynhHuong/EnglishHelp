@@ -1,0 +1,17 @@
+{
+  "NETWORK_UNAVAILABLE": "Không thể kết nối tới máy chủ English Helper. Hãy kiểm tra backend đang chạy.",
+  "DATABASE_UNAVAILABLE": "Cơ sở dữ liệu không khả dụng. Hãy kiểm tra PostgreSQL đang chạy.",
+  "VALIDATION_FAILED": "Một số trường chưa hợp lệ. Vui lòng kiểm tra lại biểu mẫu.",
+  "MALFORMED_JSON": "Máy chủ không đọc được yêu cầu.",
+  "ROUTE_NOT_FOUND": "Máy chủ không hỗ trợ chức năng này.",
+  "VOCABULARY_NOT_FOUND": "Từ này không còn tồn tại. Có thể nó đã bị xóa.",
+  "PAYLOAD_TOO_LARGE": "Dữ liệu gửi đi quá lớn.",
+  "INTERNAL_ERROR": "Máy chủ gặp sự cố. Vui lòng thử lại.",
+  "INVALID_RESPONSE": "Máy chủ trả về phản hồi không mong đợi.",
+  "UNKNOWN": "Đã có lỗi xảy ra. Vui lòng thử lại.",
+  "backendUnavailable": {
+    "connecting": "Đang kết nối tới máy chủ…",
+    "title": "English Helper hiện không khả dụng",
+    "hint": "Hãy chạy backend (npm run dev trong thư mục Backend) và PostgreSQL (npm run db:up), rồi thử lại."
+  }
+}

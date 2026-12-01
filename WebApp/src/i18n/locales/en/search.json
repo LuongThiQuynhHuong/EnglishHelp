@@ -1,0 +1,13 @@
+{
+  "label": "Search vocabulary",
+  "placeholder": "Search English word, Vietnamese or English meaning",
+  "results": "Results: {{count}}",
+  "prompt": {
+    "title": "Search your vocabulary",
+    "description": "Type a word or part of a meaning, in English or Vietnamese."
+  },
+  "noResults": {
+    "title": "No results for “{{query}}”",
+    "description": "Try a shorter or different search term."
+  }
+}

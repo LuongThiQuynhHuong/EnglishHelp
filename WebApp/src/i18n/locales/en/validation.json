@@ -1,0 +1,8 @@
+{
+  "required": "This field is required.",
+  "tooLong": "Must be at most {{maximum}} characters.",
+  "tooShort": "Must be at least {{minimum}} characters.",
+  "numberTooBig": "Must be at most {{maximum}}.",
+  "numberTooSmall": "Must be at least {{minimum}}.",
+  "invalid": "This value is not valid."
+}

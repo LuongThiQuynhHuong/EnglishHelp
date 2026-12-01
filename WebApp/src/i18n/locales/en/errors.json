@@ -1,0 +1,17 @@
+{
+  "NETWORK_UNAVAILABLE": "Cannot reach the English Helper server. Make sure the backend is running.",
+  "DATABASE_UNAVAILABLE": "The database is not available. Make sure PostgreSQL is running.",
+  "VALIDATION_FAILED": "Some fields are not valid. Please check the form.",
+  "MALFORMED_JSON": "The server could not read the request.",
+  "ROUTE_NOT_FOUND": "This feature is not available on the server.",
+  "VOCABULARY_NOT_FOUND": "This word no longer exists. It may have been deleted.",
+  "PAYLOAD_TOO_LARGE": "The data you sent is too large.",
+  "INTERNAL_ERROR": "Something went wrong on the server. Please try again.",
+  "INVALID_RESPONSE": "The server sent an unexpected response.",
+  "UNKNOWN": "Something went wrong. Please try again.",
+  "backendUnavailable": {
+    "connecting": "Connecting to the server…",
+    "title": "English Helper is not available",
+    "hint": "Start the backend (npm run dev in Backend) and PostgreSQL (npm run db:up), then retry."
+  }
+}
