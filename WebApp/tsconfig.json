@@ -1,0 +1,6 @@
+{
+  // Solution file: lets editors and typescript-eslint discover both projects.
+  // App code (browser) and build config (Node) need different `lib`/`types`, hence two configs.
+  "files": [],
+  "references": [{ "path": "./tsconfig.app.json" }, { "path": "./tsconfig.node.json" }]
+}

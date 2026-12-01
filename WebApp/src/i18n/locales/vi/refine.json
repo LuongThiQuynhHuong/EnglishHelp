@@ -1,0 +1,49 @@
+{
+  "pages": {
+    "error": {
+      "404": "Xin lỗi, trang bạn truy cập không tồn tại.",
+      "resource404": "Bạn đã tạo tài nguyên {{resource}} chưa?",
+      "backHome": "Về trang chủ",
+      "info": "Có thể bạn chưa thêm thành phần {{action}} cho tài nguyên {{resource}}."
+    }
+  },
+  "actions": {
+    "list": "Danh sách",
+    "create": "Tạo mới",
+    "edit": "Chỉnh sửa",
+    "show": "Xem"
+  },
+  "buttons": {
+    "create": "Tạo mới",
+    "save": "Lưu",
+    "logout": "Đăng xuất",
+    "delete": "Xóa",
+    "edit": "Sửa",
+    "cancel": "Hủy",
+    "confirm": "Bạn có chắc không?",
+    "filter": "Lọc",
+    "clear": "Xóa bộ lọc",
+    "refresh": "Làm mới",
+    "show": "Xem",
+    "undo": "Hoàn tác",
+    "import": "Nhập",
+    "clone": "Nhân bản",
+    "notAccessTitle": "Bạn không có quyền truy cập mục này"
+  },
+  "warnWhenUnsavedChanges": "Bạn có chắc muốn rời đi? Các thay đổi chưa lưu sẽ bị mất.",
+  "notifications": {
+    "success": "Thành công",
+    "error": "Lỗi (mã trạng thái: {{statusCode}})",
+    "undoable": "Bạn còn {{seconds}} giây để hoàn tác",
+    "createSuccess": "Đã tạo {{resource}} thành công",
+    "createError": "Không thể tạo {{resource}} (mã trạng thái: {{statusCode}})",
+    "deleteSuccess": "Đã xóa {{resource}} thành công",
+    "deleteError": "Không thể xóa {{resource}} (mã trạng thái: {{statusCode}})",
+    "editSuccess": "Đã cập nhật {{resource}} thành công",
+    "editError": "Không thể cập nhật {{resource}} (mã trạng thái: {{statusCode}})"
+  },
+  "loading": "Đang tải",
+  "table": {
+    "actions": "Thao tác"
+  }
+}

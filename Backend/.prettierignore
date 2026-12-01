@@ -1,0 +1,9 @@
+dist/
+coverage/
+node_modules/
+src/generated/
+storage/
+package-lock.json
+prisma/migrations/
+# Docs keep hand-aligned tables; Prettier formats code and config only.
+*.md

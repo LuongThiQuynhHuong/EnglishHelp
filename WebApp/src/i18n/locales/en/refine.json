@@ -1,0 +1,49 @@
+{
+  "pages": {
+    "error": {
+      "404": "Sorry, the page you visited does not exist.",
+      "resource404": "Are you sure you have created the {{resource}} resource?",
+      "backHome": "Back to Home",
+      "info": "You may have forgotten to add the {{action}} component to the {{resource}} resource."
+    }
+  },
+  "actions": {
+    "list": "List",
+    "create": "Create",
+    "edit": "Edit",
+    "show": "Show"
+  },
+  "buttons": {
+    "create": "Create",
+    "save": "Save",
+    "logout": "Log out",
+    "delete": "Delete",
+    "edit": "Edit",
+    "cancel": "Cancel",
+    "confirm": "Are you sure?",
+    "filter": "Filter",
+    "clear": "Clear",
+    "refresh": "Refresh",
+    "show": "Show",
+    "undo": "Undo",
+    "import": "Import",
+    "clone": "Clone",
+    "notAccessTitle": "You don't have permission to access this"
+  },
+  "warnWhenUnsavedChanges": "Are you sure you want to leave? You have unsaved changes.",
+  "notifications": {
+    "success": "Success",
+    "error": "Error (status code: {{statusCode}})",
+    "undoable": "You have {{seconds}} seconds to undo",
+    "createSuccess": "Created {{resource}} successfully",
+    "createError": "Could not create {{resource}} (status code: {{statusCode}})",
+    "deleteSuccess": "Deleted {{resource}} successfully",
+    "deleteError": "Could not delete {{resource}} (status code: {{statusCode}})",
+    "editSuccess": "Updated {{resource}} successfully",
+    "editError": "Could not update {{resource}} (status code: {{statusCode}})"
+  },
+  "loading": "Loading",
+  "table": {
+    "actions": "Actions"
+  }
+}

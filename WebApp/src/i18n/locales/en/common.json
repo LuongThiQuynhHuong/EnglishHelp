@@ -1,0 +1,15 @@
+{
+  "appName": "English Helper",
+  "documentTitle": "{{page}} · English Helper",
+  "loading": "Loading…",
+  "retry": "Retry",
+  "save": "Save",
+  "cancel": "Cancel",
+  "edit": "Edit",
+  "delete": "Delete",
+  "notFound": "Page not found",
+  "comingSoon": {
+    "title": "Coming soon",
+    "description": "This section is being built and will be available in an upcoming update."
+  }
+}
