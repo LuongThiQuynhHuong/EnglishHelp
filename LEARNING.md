@@ -1,0 +1,149 @@
+# Learning Guide: English Helper (Phases 1–4)
+
+A short, practical tour of what this project teaches about the PERN stack (PostgreSQL, Express, React, Node.js). The best way to learn: run the app, read the files in the order given, then do the exercises.
+
+**Setup:** start PostgreSQL (`npm run db:up` in `Backend`), then `npm run dev` in both `Backend/` and `WebApp/`, and open http://localhost:5173. Details are in [README.md](README.md).
+
+---
+
+## The big picture: one request, every layer
+
+Most of the architecture is visible when you follow **one action**: saving a new word.
+
+```text
+BROWSER (WebApp)
+ 1. VocabularyForm            antd Form; zodRule() checks fields instantly
+ 2. useForm (Refine)          calls dataProvider.create(...)
+ 3. dataProvider.create       turns Refine's call into our REST call
+ 4. apiRequest (httpClient)   fetch POST /api/v1/vocabularies  { word, vietnameseMeaning, englishMeaning }
+                    │
+                    ▼  HTTP + JSON
+SERVER (Backend)
+ 5. app.ts middleware         helmet → cors → pino-http (request id + log) → express.json
+ 6. vocabulary.routes.ts      POST /  → controller.create
+ 7. withValidation + Zod      trims and checks the body; on failure → 400 VALIDATION_FAILED
+ 8. vocabulary.service.ts     business rules (thin today)
+ 9. vocabulary.repository.ts  prisma.vocabulary.create(...)   ← the ONLY layer that talks to the DB
+                    │
+                    ▼  SQL
+DATABASE (PostgreSQL)
+10. vocabularies table        UUIDv7 id, counters = 0, CHECK constraints protect statistics
+                    │
+                    ▼  back up the chain
+11. vocabulary.mapper.ts      DB row → API shape (dates as ISO strings, image as URL)
+12. sendData(res, …, 201)     { "data": { ...the new word } }
+13. Refine                    shows "“apple” was added." and redirects to /vocabulary/:id
+```
+
+**When something fails**, the path is just as deliberate. A validation error becomes an `AppError`, then `errorHandler` sends `{ error: { code, details } }`. In the browser, `apiRequest` turns that into an `ApiError`, the data provider turns it into a translated `DataProviderError`, and Refine shows the message under the right form field.
+
+👉 **Do this first:** open the browser DevTools → Network tab, add a word, and look at the request and response. Then find the matching log line (with the same `X-Request-Id`) in the backend terminal.
+
+---
+
+## Phase 1 — Project structure and dependencies
+
+**Concepts:** two independent projects in one repo · choosing compatible versions · documentation for humans *and* AI agents.
+
+**Read:**
+1. [AGENTS.md](AGENTS.md): rules, commands, and the "which doc to read" index
+2. [Backend/AI/Rules/dependencies.md](Backend/AI/Rules/dependencies.md), especially *Version constraints*
+
+**Why it's built this way**
+- The newest version is not always the right one. TypeScript 7, antd 6 and React Router 8 were all published, but the tools that depend on them (`typescript-eslint`, Refine) didn't support them yet. Always check **peer dependencies** before upgrading.
+- `npm audit fix --force` would have *downgraded* Refine and Prisma. An `overrides` entry fixed the vulnerable sub-package without breaking anything.
+
+**Try it:** run `npm view antd peerDependencies` and `npm view @refinedev/antd peerDependencies`. Can you see why antd stays on v5?
+
+---
+
+## Phase 2 — Tooling, theme, i18n, navigation
+
+**Concepts:** strict TypeScript · linting · unit tests · design tokens · internationalization · app shell with Refine.
+
+**Read:**
+1. [WebApp/src/theme/tokens.ts](WebApp/src/theme/tokens.ts) → [antdTheme.ts](WebApp/src/theme/antdTheme.ts): every color and size lives in one place
+2. [WebApp/src/theme/contrast.test.ts](WebApp/src/theme/contrast.test.ts): a test that enforces accessibility
+3. [WebApp/src/i18n/resources.ts](WebApp/src/i18n/resources.ts) and [i18next.d.ts](WebApp/src/i18n/i18next.d.ts): type-safe translation keys
+4. [WebApp/src/app/AppShell.tsx](WebApp/src/app/AppShell.tsx) and [resources.tsx](WebApp/src/app/resources.tsx): how the menu is built
+
+**Why it's built this way**
+- The brand green `#9ACD32` is unreadable as text on white (1.9 : 1). The theme uses it only as a background and switches to a darker green for text. Tests can protect design rules, not just logic.
+- Typing `vi` as `typeof en` makes a missing Vietnamese translation a **compile error**. The compiler catches mistakes before any test runs.
+- `disableTelemetry: true`: libraries can send data out without you noticing. Read their options.
+
+**Try it:**
+- Misspell a key, e.g. `t('navigation.hmoe')`, and run `npm run typecheck`. What happens?
+- Change `primaryText` in `tokens.ts` to `#9ACD32` and run `npm test`. Which test fails, and why?
+
+---
+
+## Phase 3 — Database and backend foundation
+
+**Concepts:** PostgreSQL in Docker · Prisma schema and migrations · Express app factory · centralized errors · logging · integration tests.
+
+**Read:**
+1. [Backend/docker-compose.yml](Backend/docker-compose.yml): the database, bound to your machine only
+2. [Backend/prisma/schema.prisma](Backend/prisma/schema.prisma) → the init migration in `Backend/prisma/migrations/` (note the hand-written `CHECK` constraints at the bottom)
+3. [Backend/src/server.ts](Backend/src/server.ts) → [app.ts](Backend/src/app.ts): *composition root* vs. *app factory*
+4. [Backend/src/shared/errors/](Backend/src/shared/errors/): `errorCodes` → `AppError` → `toAppError` → [errorHandler](Backend/src/middleware/errorHandler.ts)
+5. [Backend/tests/integration/support/testContext.ts](Backend/tests/integration/support/testContext.ts) → [database.int.test.ts](Backend/tests/integration/database.int.test.ts)
+
+**Why it's built this way**
+- `createApp({ config, logger, prisma })` **receives** its dependencies instead of creating them. Tests can then run the real app against a test database, or a deliberately broken one, without starting a server. This is *dependency injection*, and it is the most important pattern in the backend.
+- The database enforces `correct + incorrect = reviewCount` itself. Even a buggy feature can't corrupt statistics.
+- Errors carry a stable **code** (`VOCABULARY_NOT_FOUND`) instead of a sentence, and the WebApp translates the code. The API stays language-neutral.
+- Integration tests refuse to run unless the database name ends in `_test`. A cheap guard against wiping real data.
+
+**Try it:**
+- Run `npm run db:studio` and browse the tables.
+- Stop the database (`npm run db:down`) while the API runs, then open `/api/v1/health`. Start it again (`npm run db:up`). Did the API need a restart?
+- In `psql` or Studio, try to set `correct_count = 5` on a word with `review_count = 0`. What does PostgreSQL say?
+
+---
+
+## Phase 4 — A complete CRUD feature
+
+**Concepts:** layered backend (routes → controller → service → repository) · request validation · pagination and search · custom Refine data provider · forms · loading/empty/error states.
+
+**Read (backend, top to bottom):**
+1. [vocabulary.routes.ts](Backend/src/modules/vocabulary/vocabulary.routes.ts) → [vocabulary.controller.ts](Backend/src/modules/vocabulary/vocabulary.controller.ts)
+2. [vocabulary.schemas.ts](Backend/src/modules/vocabulary/vocabulary.schemas.ts) + [shared/http/validation.ts](Backend/src/shared/http/validation.ts)
+3. [vocabulary.service.ts](Backend/src/modules/vocabulary/vocabulary.service.ts) → [vocabulary.repository.ts](Backend/src/modules/vocabulary/vocabulary.repository.ts) → [vocabulary.mapper.ts](Backend/src/modules/vocabulary/vocabulary.mapper.ts)
+4. [tests/integration/vocabulary.int.test.ts](Backend/tests/integration/vocabulary.int.test.ts): the API contract, written as tests
+
+**Read (WebApp, outside in):**
+1. [shared/api/httpClient.ts](WebApp/src/shared/api/httpClient.ts) → [errorMessages.ts](WebApp/src/shared/api/errorMessages.ts)
+2. [app/dataProvider.ts](WebApp/src/app/dataProvider.ts): Refine ↔ our REST API
+3. [features/vocabulary/pages/VocabularyCreatePage.tsx](WebApp/src/features/vocabulary/pages/VocabularyCreatePage.tsx) → [components/VocabularyForm.tsx](WebApp/src/features/vocabulary/components/VocabularyForm.tsx)
+4. [app/BackendStatusGate.tsx](WebApp/src/app/BackendStatusGate.tsx) and [shared/components/ErrorState.tsx](WebApp/src/shared/components/ErrorState.tsx)
+5. [test/mockApi.ts](WebApp/src/test/mockApi.ts) → [VocabularyPages.test.tsx](WebApp/src/features/vocabulary/pages/VocabularyPages.test.tsx)
+
+**Why it's built this way**
+- **Each layer has one job.** The controller knows HTTP, the service knows the rules, and the repository knows the database. Swapping one does not touch the others.
+- **Validation happens twice, on purpose.** The browser checks for speed; the server checks for safety and is the authority.
+- **Never trust a library's escaping.** Prisma's `contains` does *not* escape `%` and `_`, so searching "50%" matched "50 xyz" until `escapeLikePattern` fixed it. A test now guards it.
+- **Fail visibly.** When the backend is down, the app says so and offers Retry. It never quietly shows stale or fake data.
+- Page tests replace only `fetch`. Everything above it (Refine, the data provider, the HTTP client) runs for real, so the tests catch integration mistakes.
+
+**Try it:**
+- In DevTools, block the request to `/api/v1/vocabularies` (right-click → *Block request URL*) and reload the Vocabulary page. What does the user see?
+- Search `50%` and then `a_b`. Read `escapeLikePattern.ts` and its test.
+- Break something on purpose, e.g. remove `.trim()` from `word` in `vocabulary.schemas.ts`, and run `npm test` and `npm run test:integration`. Which tests catch it?
+
+---
+
+## Capstone exercise: add a `note` field
+
+Add an optional personal note (max 500 characters) to each word. It touches every layer, so it is the best way to check your understanding:
+
+1. **Database:** add `note String? @db.VarChar(500)` in `schema.prisma`, then run `npm run db:migrate -- --name add_note`.
+2. **Backend:** add `note` to `vocabulary.schemas.ts` (optional, trimmed, max 500), the mapper / `VocabularyDto`, and the `VOCABULARY_LIMITS` constant.
+3. **Tests first:** extend `vocabulary.schemas.test.ts` and `vocabulary.int.test.ts`. Watch them fail, then make them pass.
+4. **WebApp:** add `note` to `types.ts`, `vocabularySchema.ts`, `VocabularyForm.tsx`, and the detail page.
+5. **i18n:** add `vocabulary.fields.note` and a placeholder in **both** `en` and `vi` (the type check reminds you).
+6. **Docs:** update `Backend/AI/Features/vocabulary.md`. Then run every check listed in [AGENTS.md](AGENTS.md#commands).
+
+You are done when `typecheck`, `lint`, `test`, `test:integration` and `build` all pass, and the note shows up in the browser.
+
+*(This is a practice exercise. Do it on a separate git branch, so it does not mix with the planned Phase 5 work.)*
