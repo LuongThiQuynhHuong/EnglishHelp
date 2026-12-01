@@ -1,0 +1,68 @@
+# WebApp Testing
+
+Tooling: **Vitest** with `jsdom`, **@testing-library/react** and **@testing-library/user-event**. Business rules live on the backend and are tested there ([Backend testing](../../../Backend/AI/Rules/testing.md)). WebApp tests cover client logic and critical UI behavior.
+
+## Setup (`vite.config.ts` → `test`, `src/test/setup.ts`)
+- `npm test` runs `src/**/*.test.{ts,tsx}` in jsdom. Assertions use Vitest's built-in `expect` (no jest-dom).
+- The setup initializes i18n, polyfills `window.matchMedia` as a **1280px desktop** viewport (so Refine's sider renders inline, not as a drawer), and after each test cleans up the DOM, clears `localStorage` and resets the language to English.
+- `server.deps.inline: [/@refinedev\//]` makes Refine go through Vite's resolver. Without it, Node loads a second copy of `react-router`, and Refine's hooks fail with "useLocation() may be used only in the context of a <Router>".
+- `unstubGlobals: true` restores `fetch` after each test.
+- Tests that need a clean `localStorage` clear it in `beforeEach`, because any language change writes the startup hint.
+
+## Fake backend for page tests (`src/test/`)
+Page tests render the **whole app**: real providers, `BackendStatusGate`, data provider, `httpClient` and Refine hooks. Only `fetch` is replaced:
+```tsx
+const { calls } = mockApi(
+  healthy,                                                   // GET /health → 200
+  route('GET', '/vocabularies', ok([word], { total: 1 })),   // success envelope
+  route('POST', '/vocabularies', apiError(400, 'VALIDATION_FAILED', { issues })),
+  () => 'network-error',                                     // simulate a stopped backend
+);
+renderApp('/vocabulary');                                    // MemoryRouter + AppShell
+await screen.findByText('apple');
+expect(calls[1]?.query.get('sortBy')).toBe('createdAt');     // assert what was sent
+expect(currentLocation.pathname).toBe('/vocabulary/…');      // assert navigation
+```
+- Handlers are tried in order; unmatched requests get `404 ROUTE_NOT_FOUND`.
+- `vocabularyFixture(overrides)` builds API-shaped words.
+- Navigation is a React transition, so assert URLs inside `waitFor`.
+- Set `DEBUG_PRINT_LIMIT=0` when running tests to keep failure output short (testing-library otherwise prints the whole DOM).
+
+## Current coverage
+`theme/contrast.test.ts` (WCAG pairs) · `i18n/resources.test.ts` (key/variable parity) · `i18n/languages.test.ts` · `app/i18nProvider.test.ts` · `app/queryRetry.test.ts` · `app/dataProvider.test.ts` · `shared/api/httpClient.test.ts` · `shared/api/errorMessages.test.ts` · `shared/utils/highlight.test.ts` · `app/AppShell.test.tsx` (menu order, every route, Vietnamese switch, 404, backend unreachable + Retry, database down) · `features/vocabulary/pages/VocabularyPages.test.tsx` · `features/search/pages/SearchPage.test.tsx`.
+
+## What to test
+| Area | Tests |
+|---|---|
+| `dictionaryLinks.ts` | Correct Oxford/Cambridge URLs; encoding of spaces, apostrophes and non-ASCII |
+| Review session reducer | Every transition: navigation bounds, change answer, skip then revisit, submit lifecycle, reset, `submissionId` stable across retries |
+| `httpClient` / `errorMessages` | Envelope parsing; network failure → `ApiError{kind:'network'}`; code → translation key mapping; unknown code fallback |
+| Data provider | Refine params (pagination, sorters, filters/`q`) → query string; response → `{ data, total }` |
+| i18n resources | `vi` has exactly the same keys and interpolation variables as `en`; no empty values |
+| Theme | Every documented color pair meets its WCAG threshold |
+| Critical components | Review session (word hidden until results, progress, skip/revisit), delete confirmation, `ErrorState` Retry, `BackendStatusGate` error screen |
+
+Mock HTTP at the `httpClient` / `fetch` boundary (`vi.fn()`). Do not add mock-server libraries without a documented reason.
+
+## Rules
+- Test behavior through the UI (roles, labels, text from translations), not implementation details.
+- Keep tests deterministic: inject IDs/time where needed; no real network.
+- Update tests whenever the behavior they cover changes.
+
+## Manual end-to-end checklist
+Run before closing Phases 4, 7, 8 and 9, and record the results in the phase summary. Setup: PostgreSQL running, Backend `npm run dev`, WebApp `npm run dev`.
+
+1. **Connectivity:** open `http://localhost:5173`. Home loads without console errors; the Network tab shows `/api/v1/health` returning `200`.
+2. **CRUD:** create a word with an image → it appears in the list and detail → edit it → delete it with confirmation → it is gone.
+3. **Backend stopped:** stop the Backend (Ctrl+C) and reload or navigate. A localized error with **Retry** appears, and no data is shown from anywhere else. Start the Backend, click Retry, and the app recovers.
+4. **Database stopped:** `docker compose stop`. `/health` returns 503 and the UI shows the error. `docker compose start` + Retry recovers it.
+5. **Persistence after restart:** restart the Backend **and** the database. Words, images, statistics and settings are unchanged.
+6. **No internet:** disconnect the network adapter. All core flows still work (CRUD, search, review, settings, import/export). Only the Oxford/Cambridge links fail to load in the new tab.
+7. **Review:** run each mode. The English word stays hidden until submission. Skip, revisit, submit. Statistics update once. A double-click on Submit does not double-count.
+8. **Images:** upload, replace and remove an image. `Backend/storage/images` holds exactly one file per word that has an image.
+9. **Language:** switch to Vietnamese, reload, and it persists. Restart the backend and it still persists.
+10. **Export/import:** export → delete all words → import → everything is restored (including images and statistics). Import the same file again: all records are reported as duplicates. A malformed file shows an error and changes nothing.
+11. **Responsive:** check at phone width (≈ 375px): navigation drawer, forms, review session.
+12. *(Optional HTTPS)*: with mkcert certificates configured, `https://localhost:5173` reaches `https://localhost:3000` with no mixed-content or CORS errors.
+
+**Future:** these checks can be automated with Playwright when the manual effort becomes a burden. It is not added now, to avoid the extra dependency and browser downloads.

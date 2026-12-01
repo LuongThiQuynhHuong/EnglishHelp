@@ -1,0 +1,135 @@
+# AGENTS.md — English Helper
+
+Primary instructions for AI coding agents. Read this file first, then **only** the rule and feature files the task needs (see the [Documentation index](#documentation-index)).
+
+## Project purpose
+English Helper is a personal web app for learning, storing, searching and reviewing English vocabulary, with Vietnamese and English meanings. It is also a reference project for the PERN stack, so code should be clean, strongly typed and beginner-friendly.
+
+Original requirements: [EnglishHelper-Prompt-PERN.md](EnglishHelper-Prompt-PERN.md). Where those requirements left room for interpretation, the decisions taken are recorded in the rule and feature docs below, and those docs win.
+
+## Scope
+- **In scope:** `WebApp/` (React SPA) and `Backend/` (REST API + PostgreSQL), both running locally.
+- **Out of scope until explicitly requested:** a mobile app (do **not** create a `MobileApp/` directory), authentication/authorization, cloud deployment, offline-first behavior, IndexedDB, Service Workers, PWA, and any sync or conflict resolution. JSON import/export is the only backup mechanism.
+
+## Repository layout
+```text
+EnglishHelp/            repository root (the spec calls it "EnglishHelper/")
+├── AGENTS.md           this file: rules for every agent + documentation index
+├── CLAUDE.md           Claude Code specifics (imports this file)
+├── README.md           human quickstart
+├── Backend/            Express 5 + TypeScript + Prisma 7 + PostgreSQL REST API
+│   └── AI/{Rules,Features}/
+└── WebApp/             React 19 + Vite + Refine 5 + Ant Design 5 SPA
+    └── AI/{Rules,Features}/
+```
+The two projects are **independent**: each has its own `package.json`, lockfile, configs and tooling. There is no npm workspace and no shared package. The only contract between them is the REST API, documented in [Backend/AI/Rules/api.md](Backend/AI/Rules/api.md) and the backend feature docs.
+
+## Architecture in one picture
+```text
+WebApp:  Pages / Components → feature hooks (Refine hooks, TanStack Query) → API services (httpClient) → REST /api/v1
+Backend: routes → controllers (HTTP only) → services (business logic) → repositories (Prisma) → PostgreSQL
+                                             └→ pure domain modules (selection, scoring, normalization, backup schema)
+                                             └→ ImageStorage interface → LocalImageStorage (disk)
+```
+- PostgreSQL is the **single source of truth**. Business rules, validation of submissions and review scoring are authoritative on the backend.
+- The WebApp keeps only transient UI state and the in-progress review session. It never falls back to browser storage when the API is down; it shows a localized error with Retry instead.
+- UI components never touch the database, the file system or complex business logic.
+
+## Rules for every change (both projects)
+1. **Strict TypeScript.** No `any`. Use `unknown` and narrow it. Never silence the compiler with `@ts-ignore`/`@ts-expect-error` without a comment explaining why.
+2. **Organize by feature, then by responsibility.** Keep files and functions small. Reuse existing components, services and utilities before writing new ones.
+3. **No magic values.** Configuration, business constants, URLs and design tokens are centralized: `Backend/src/config/`, `WebApp/src/config/` and `WebApp/src/theme/`.
+4. **No hardcoded user-facing strings.** Every label, message and notification is a translation key in the WebApp (e.g. `t('vocabulary.addWord')`). The backend returns stable error **codes**, never prose meant for users.
+5. **Handle errors explicitly:** localized messages for users, useful structured logs for developers.
+6. **Comment the why, not the what.** Explain non-obvious decisions (hooks, navigation, state, repositories, i18n, import/export, review algorithms). Skip obvious narration.
+7. **Business logic is pure and testable.** Keep it out of controllers and components. Avoid premature abstraction and do not add dependencies without a documented reason (see each project's `AI/Rules/dependencies.md`).
+8. **Stay focused.** No unrelated refactors, no duplicated functionality, and no broken or placeholder implementations left behind.
+9. **Never claim a check passed unless you ran it** and it succeeded. Report failures with their output.
+10. **Ask before deciding anything that materially changes architecture or business rules.**
+
+## Workflow
+Work happens in the phases listed below. After **each** phase:
+1. Run every applicable `build`, `typecheck`, `lint` and `test` script in each affected project, and fix failures before moving on.
+2. Update the affected `AI/Features/*.md` (status, decisions, rule changes) and the status table below.
+3. Update `AI/Rules/*` and this file if an architectural standard changed.
+4. Summarize the changes, test results, decisions and remaining issues.
+
+| Phase | Scope | Status |
+|---|---|---|
+| 1 | Repository structure, agent documentation, dependencies | ✅ Done |
+| 2 | TS/lint/test tooling, theme tokens, i18n, Refine layout and navigation | ✅ Done |
+| 3 | Prisma schema and migrations, Docker Compose, Express foundation, `/health`, seed, integration-test harness | ✅ Done |
+| 4 | Vocabulary CRUD/list/detail/search API + WebApp integration | ✅ Done |
+| 5 | Image management + dictionary lookup | Planned |
+| 6 | Review engine + unit tests | Planned |
+| 7 | Review UI, results, statistics, Home dashboard | Planned |
+| 8 | Settings + JSON import/export | Planned |
+| 9 | Integration testing, UI refinement, documentation sync | Planned |
+
+## Commands
+Run these from inside the project folder (`cd Backend` or `cd WebApp`). Requirements: Node.js ≥ 22.12 and npm. The backend also needs Docker Desktop (running) or an existing PostgreSQL. Full setup and all `db:*` commands are in [Backend/AI/Rules/local-setup.md](Backend/AI/Rules/local-setup.md).
+
+Backend first run: `npm install` → `npm run db:up` → `npm run db:deploy` → (optional) `npm run db:seed` → `npm run dev`.
+
+| Task | Backend | WebApp |
+|---|---|---|
+| Install | `npm install` | `npm install` |
+| Dev server | `npm run dev` (http://127.0.0.1:3000) | `npm run dev` (http://localhost:5173) |
+| Type-check | `npm run typecheck` | `npm run typecheck` |
+| Lint (zero warnings) | `npm run lint` (`lint:fix` to auto-fix) | `npm run lint` (`lint:fix`) |
+| Format | `npm run format` / `format:check` | `npm run format` / `format:check` |
+| Unit tests | `npm test` (`test:watch`) | `npm test` (`test:watch`) |
+| Integration tests (PostgreSQL running) | `npm run test:integration` | — |
+| Database | `db:up`, `db:down`, `db:deploy`, `db:migrate`, `db:generate`, `db:seed`, `db:reset`, `db:studio` | — |
+| Build | `npm run build` → `dist/` (generates Prisma client first) | `npm run build` → `dist/` (type-checks first) |
+| Run built output | `npm start` | `npm run preview` |
+
+Document new scripts here when you add them, and never list a script that does not exist yet.
+
+**Definition of done for any change:** `typecheck`, `lint`, `format:check`, `test` and `build` all pass in every affected project, plus `test:integration` for any Backend change that touches HTTP or the database.
+
+## Documentation index
+Read only what the task needs. Feature docs hold requirements, business rules, API contracts, decisions and status. Rule docs hold standards.
+
+### Backend — [Backend/AI/](Backend/AI/)
+| When you are… | Read |
+|---|---|
+| Changing structure, layers, error flow | [Rules/architecture.md](Backend/AI/Rules/architecture.md) |
+| Writing any backend code | [Rules/coding-standards.md](Backend/AI/Rules/coding-standards.md) |
+| Touching Prisma schema, migrations, repositories | [Rules/database.md](Backend/AI/Rules/database.md) |
+| Adding or changing an endpoint | [Rules/api.md](Backend/AI/Rules/api.md) + the feature doc |
+| Handling input, files, CORS, network exposure | [Rules/security.md](Backend/AI/Rules/security.md) |
+| Writing tests | [Rules/testing.md](Backend/AI/Rules/testing.md) |
+| Reviewing a change | [Rules/code-review.md](Backend/AI/Rules/code-review.md) |
+| Adding or upgrading a package | [Rules/dependencies.md](Backend/AI/Rules/dependencies.md) |
+| Setting up PostgreSQL, env, HTTPS | [Rules/local-setup.md](Backend/AI/Rules/local-setup.md) |
+| Vocabulary CRUD / search | [Features/vocabulary.md](Backend/AI/Features/vocabulary.md) |
+| Image upload / storage | [Features/images.md](Backend/AI/Features/images.md) |
+| Review selection / scoring / submission | [Features/review.md](Backend/AI/Features/review.md) |
+| Dashboard statistics | [Features/statistics.md](Backend/AI/Features/statistics.md) |
+| Settings | [Features/settings.md](Backend/AI/Features/settings.md) |
+| JSON import / export | [Features/backup.md](Backend/AI/Features/backup.md) |
+
+### WebApp — [WebApp/AI/](WebApp/AI/)
+| When you are… | Read |
+|---|---|
+| Changing structure, routing, providers | [Rules/architecture.md](WebApp/AI/Rules/architecture.md) |
+| Writing any frontend code | [Rules/coding-standards.md](WebApp/AI/Rules/coding-standards.md) |
+| Styling, layout, accessibility | [Rules/ui-theme.md](WebApp/AI/Rules/ui-theme.md) |
+| Adding user-facing text or a language | [Rules/i18n.md](WebApp/AI/Rules/i18n.md) |
+| Fetching data, server vs. session state | [Rules/state-and-data.md](WebApp/AI/Rules/state-and-data.md) |
+| Writing tests, manual E2E checklist | [Rules/testing.md](WebApp/AI/Rules/testing.md) |
+| Reviewing a change | [Rules/code-review.md](WebApp/AI/Rules/code-review.md) |
+| Adding or upgrading a package | [Rules/dependencies.md](WebApp/AI/Rules/dependencies.md) |
+| Home dashboard | [Features/home.md](WebApp/AI/Features/home.md) |
+| Vocabulary list / form / detail | [Features/vocabulary.md](WebApp/AI/Features/vocabulary.md) |
+| Search page | [Features/search.md](WebApp/AI/Features/search.md) |
+| Oxford / Cambridge links | [Features/dictionary.md](WebApp/AI/Features/dictionary.md) |
+| Review setup / session / results | [Features/review.md](WebApp/AI/Features/review.md) |
+| Settings page | [Features/settings.md](WebApp/AI/Features/settings.md) |
+| Import / export UI | [Features/import-export.md](WebApp/AI/Features/import-export.md) |
+
+## Keeping documentation true
+- When a business rule or requirement changes, update the matching feature doc **in the same change**.
+- When an architectural standard changes, update the matching rule doc and, if needed, this file.
+- Each fact lives in one place. Link to it instead of copying it. API contracts live in the backend feature docs, and WebApp feature docs link to them.
