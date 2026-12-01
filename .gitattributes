@@ -1,0 +1,12 @@
+# Keep LF line endings in the working copy on every OS.
+# Prettier (endOfLine: lf) and .editorconfig require LF; without this, Git for Windows'
+# default core.autocrlf=true would check files out as CRLF and `npm run format:check` would fail.
+* text=auto eol=lf
+
+# Binary files: never touch line endings.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
