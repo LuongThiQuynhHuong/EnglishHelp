@@ -1,0 +1,66 @@
+// English Helper database schema.
+// Conventions (Backend/AI/Rules/database.md): PascalCase models, snake_case tables/columns via
+// @@map/@map, UUIDv7 ids, timestamptz(3) in UTC, varchar limits matching config/constants.ts.
+// CHECK constraints that Prisma cannot express live in the migration SQL (see the init migration).
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  // NodeNext ESM: generated relative imports must end in .js, like our own source.
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+  // The connection URL comes from prisma.config.ts (CLI) and the PrismaPg adapter (runtime).
+}
+
+/// One vocabulary entry. Review counters change only through review submission or import.
+/// Invariant (DB CHECK): correct_count + incorrect_count = review_count, and
+/// last_reviewed_at IS NULL exactly when review_count = 0.
+model Vocabulary {
+  id                String    @id @default(uuid(7)) @db.Uuid
+  word              String    @db.VarChar(100)
+  vietnameseMeaning String    @map("vietnamese_meaning") @db.VarChar(500)
+  englishMeaning    String    @map("english_meaning") @db.VarChar(1000)
+  /// Storage key of the image ("<uuid>.<ext>"); the API exposes a URL instead.
+  imageKey          String?   @map("image_key") @db.VarChar(255)
+  reviewCount       Int       @default(0) @map("review_count")
+  correctCount      Int       @default(0) @map("correct_count")
+  incorrectCount    Int       @default(0) @map("incorrect_count")
+  lastReviewedAt    DateTime? @map("last_reviewed_at") @db.Timestamptz(3)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  // Groups, newest, recently added: ORDER BY created_at, id.
+  @@index([createdAt, id])
+  // Most mistaken: ORDER BY incorrect_count DESC, last_reviewed_at ASC.
+  @@index([incorrectCount, lastReviewedAt])
+  @@map("vocabularies")
+}
+
+/// Application settings: exactly one row (id = 1, enforced by a CHECK constraint).
+model AppSettings {
+  id              Int      @id @default(1)
+  language        String   @default("en") @db.VarChar(10)
+  reviewGroupSize Int      @default(30) @map("review_group_size")
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("app_settings")
+}
+
+/// Idempotency record for review submissions: the id is the client-generated submissionId,
+/// so a repeated submission finds its stored result instead of counting twice.
+model ReviewSubmission {
+  id             String   @id @db.Uuid
+  submittedAt    DateTime @default(now()) @map("submitted_at") @db.Timestamptz(3)
+  totalQuestions Int      @map("total_questions")
+  correctCount   Int      @map("correct_count")
+  incorrectCount Int      @map("incorrect_count")
+  skippedCount   Int      @map("skipped_count")
+  /// Full result payload returned to the client, replayed on duplicate submission.
+  result         Json
+
+  @@map("review_submissions")
+}

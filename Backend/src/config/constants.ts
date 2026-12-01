@@ -1,0 +1,50 @@
+/**
+ * Business and technical constants. Anything that would otherwise be a magic number lives here.
+ * Values that also appear in a DB CHECK constraint are marked; change both together.
+ */
+
+/** Every REST endpoint lives under this prefix (Backend/AI/Rules/api.md). */
+export const API_PREFIX = '/api/v1';
+
+/** Max JSON request body. Uploads and imports use their own multipart limits. */
+export const JSON_BODY_LIMIT = '1mb';
+
+/** /health gives up on the database after this long and reports it as down. */
+export const HEALTH_DB_TIMEOUT_MS = 2_000;
+
+/** Max wait for a new PostgreSQL connection, so requests fail fast when the DB is down. */
+export const DB_CONNECT_TIMEOUT_MS = 5_000;
+
+/** Graceful shutdown: force-exit if in-flight requests have not finished by then. */
+export const SHUTDOWN_TIMEOUT_MS = 10_000;
+
+/** Vocabulary text limits (characters, after trimming). Match the varchar sizes in schema.prisma. */
+export const VOCABULARY_LIMITS = {
+  wordMax: 100,
+  vietnameseMeaningMax: 500,
+  englishMeaningMax: 1000,
+} as const;
+
+/** Max length of the `q` search term. */
+export const SEARCH_QUERY_MAX_LENGTH = 100;
+
+/** List pagination (1-based pages). */
+export const DEFAULT_PAGE_SIZE = 20;
+export const MAX_PAGE_SIZE = 100;
+
+/** Fields GET /vocabularies may sort by; `id` is always appended as the tie-breaker. */
+export const VOCABULARY_SORT_FIELDS = [
+  'createdAt',
+  'updatedAt',
+  'word',
+  'incorrectCount',
+  'lastReviewedAt',
+] as const;
+
+/** Languages the backend accepts in settings (WebApp has the matching translations). */
+export const SUPPORTED_LANGUAGES = ['en', 'vi'] as const;
+
+/** Review group size bounds and default. Also enforced by app_settings CHECK constraint. */
+export const REVIEW_GROUP_SIZE_MIN = 5;
+export const REVIEW_GROUP_SIZE_MAX = 200;
+export const DEFAULT_REVIEW_GROUP_SIZE = 30;
