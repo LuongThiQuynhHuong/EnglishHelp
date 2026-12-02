@@ -2,7 +2,7 @@
 
 **Status:** ✅ Implemented (Phase 5) · UI: [WebApp vocabulary](../../../WebApp/AI/Features/vocabulary.md)
 
-Code: `src/modules/images/` (`imageValidation.ts`, `imageStorage.ts`, `localImageStorage.ts`, `images.routes.ts`), `src/middleware/imageUpload.ts`, image methods in `src/modules/vocabulary/` (service `setImage` / `removeImage`, repository `replaceImageKey`).
+Code: `src/modules/images/` (`imageValidation.ts`, `imageStorage.ts`, `localImageStorage.ts`, `images.routes.ts`), `src/middleware/fileUpload.ts`, image methods in `src/modules/vocabulary/` (service `setImage` / `removeImage`, repository `replaceImageKey`).
 
 ## Requirements
 - An optional demonstration image per vocabulary, chosen from the user's device.

@@ -1,4 +1,4 @@
-# Learning Guide: English Helper (Phases 1–7)
+# Learning Guide: English Helper (Phases 1–8)
 
 A short, practical tour of what this project teaches about the PERN stack (PostgreSQL, Express, React, Node.js). The best way to learn: run the app, read the files in the order given, then do the exercises.
 
@@ -138,7 +138,7 @@ DATABASE (PostgreSQL)
 **Concepts:** multipart uploads · validating untrusted files · keeping disk and database consistent · storage behind an interface · opening external sites safely.
 
 **Read (backend):**
-1. [middleware/imageUpload.ts](Backend/src/middleware/imageUpload.ts): multer in memory, with limits
+1. [middleware/fileUpload.ts](Backend/src/middleware/fileUpload.ts): multer in memory, with limits (shared with the backup import since Phase 8)
 2. [modules/images/imageValidation.ts](Backend/src/modules/images/imageValidation.ts): MIME + extension + **file signature**
 3. [modules/images/imageStorage.ts](Backend/src/modules/images/imageStorage.ts) → [localImageStorage.ts](Backend/src/modules/images/localImageStorage.ts): an interface and one implementation
 4. `setImage` in [vocabulary.service.ts](Backend/src/modules/vocabulary/vocabulary.service.ts) and `replaceImageKey` in [vocabulary.repository.ts](Backend/src/modules/vocabulary/vocabulary.repository.ts)
@@ -218,6 +218,37 @@ DATABASE (PostgreSQL)
 
 ---
 
+## Phase 8 — Settings and a backup you can trust
+
+**Concepts:** one source of truth for a setting · save-then-apply · streaming a large response · validating untrusted files in levels · all-or-nothing writes · versioned file formats.
+
+**Read (backend):**
+1. [backup/backupSchema.v1.ts](Backend/src/modules/backup/backupSchema.v1.ts): `parseBackupFile` (is this file usable at all?) vs. `validateBackupRecord` (is this one record usable?)
+2. [backup/duplicateDetection.ts](Backend/src/modules/backup/duplicateDetection.ts): reuses the review answer normalization, so "Bank " and "bank" are the same word everywhere
+3. `importBackup` in [backup/backup.service.ts](Backend/src/modules/backup/backup.service.ts): the four steps, and what happens to written images if the insert fails
+4. `exportBackup` in the same file + [backup.routes.ts](Backend/src/modules/backup/backup.routes.ts): an async generator piped to the response
+5. [settings/settings.routes.ts](Backend/src/modules/settings/settings.routes.ts): why this module has no service
+
+**Read (WebApp):**
+1. [app/SettingsLanguageSync.tsx](WebApp/src/app/SettingsLanguageSync.tsx) and [settings/hooks/useSettings.ts](WebApp/src/features/settings/hooks/useSettings.ts): the language follows the server's answer, never the click
+2. [settings/components/BackupCard.tsx](WebApp/src/features/settings/components/BackupCard.tsx): confirm → upload → result, and the file is never parsed in the browser
+3. `apiDownload` in [shared/api/httpClient.ts](WebApp/src/shared/api/httpClient.ts) + [shared/utils/saveFile.ts](WebApp/src/shared/utils/saveFile.ts)
+
+**Why it's built this way**
+- **Save, then apply.** Picking Tiếng Việt sends `PATCH /settings` first; the UI switches only when the server's answer lands in the query cache. If the save fails, nothing changes, so what you see is always what is stored.
+- **Two levels of validation.** A broken file (not JSON, wrong version) is refused as a whole. A broken *record* is skipped and reported, so one typo does not block 999 good words. The rules are never "repaired" silently.
+- **All or nothing.** Images are written first, then every row is inserted in one transaction. If the insert fails, the images written for this import are deleted, so a failed import leaves no trace.
+- **Streaming.** The export writes one record at a time, so a backup with hundreds of images never needs all of them in memory at once.
+- **The backend is the judge.** The WebApp uploads the file untouched and only displays the report. A future mobile client gets exactly the same rules for free.
+- **Versioned formats.** `"version": 1` costs nothing today and lets a future v2 file format add an upgrader instead of breaking old backups.
+
+**Try it:**
+- Export a backup, open it in an editor, change one word's `correctCount` so the numbers no longer add up, and import it. Which issue is reported, and for which record number?
+- Import the same unmodified backup twice. Why is every record a duplicate the second time, and which rule caught it (`DUPLICATE_ID` or `DUPLICATE_WORD`)?
+- In `backup.service.ts`, remove the `removeQuietly(savedKeys)` call. Which unit test fails, and what would a user find in `Backend/storage/images` after a failed import?
+
+---
+
 ## Capstone exercise: add a `note` field
 
 Add an optional personal note (max 500 characters) to each word. It touches every layer, so it is the best way to check your understanding:
@@ -227,7 +258,8 @@ Add an optional personal note (max 500 characters) to each word. It touches ever
 3. **Tests first:** extend `vocabulary.schemas.test.ts` and `vocabulary.int.test.ts`. Watch them fail, then make them pass.
 4. **WebApp:** add `note` to `types.ts`, `vocabularySchema.ts`, `VocabularyForm.tsx`, and the detail page.
 5. **i18n:** add `vocabulary.fields.note` and a placeholder in **both** `en` and `vi` (the type check reminds you).
-6. **Docs:** update `Backend/AI/Features/vocabulary.md`. Then run every check listed in [AGENTS.md](AGENTS.md#commands).
+6. **Backup:** add `note` to the export record and to `backupSchema.v1.ts` (optional, so old v1 files still import).
+7. **Docs:** update `Backend/AI/Features/vocabulary.md` and `backup.md`. Then run every check listed in [AGENTS.md](AGENTS.md#commands).
 
 You are done when `typecheck`, `lint`, `test`, `test:integration` and `build` all pass, and the note shows up in the browser.
 

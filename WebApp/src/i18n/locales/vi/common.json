@@ -7,9 +7,5 @@
   "cancel": "Hủy",
   "edit": "Sửa",
   "delete": "Xóa",
-  "notFound": "Không tìm thấy trang",
-  "comingSoon": {
-    "title": "Sắp ra mắt",
-    "description": "Mục này đang được xây dựng và sẽ có trong bản cập nhật sắp tới."
-  }
+  "notFound": "Không tìm thấy trang"
 }

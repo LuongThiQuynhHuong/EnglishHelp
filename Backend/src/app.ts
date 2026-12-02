@@ -5,12 +5,22 @@ import express, { Router, type Express } from 'express';
 import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
 
-import { API_PREFIX, HEALTH_DB_TIMEOUT_MS, JSON_BODY_LIMIT } from './config/constants.js';
+import {
+  API_PREFIX,
+  BACKUP_RECORD_COUNT_HEADER,
+  BACKUP_UPLOAD_FIELD,
+  HEALTH_DB_TIMEOUT_MS,
+  IMAGE_UPLOAD_FIELD,
+  JSON_BODY_LIMIT,
+} from './config/constants.js';
 import type { Logger } from './lib/logger.js';
 import type { PrismaClient } from './lib/prisma.js';
 import { errorHandler } from './middleware/errorHandler.js';
-import { createImageUploadMiddleware } from './middleware/imageUpload.js';
+import { createFileUploadMiddleware } from './middleware/fileUpload.js';
 import { notFoundHandler } from './middleware/notFound.js';
+import { createBackupRepository } from './modules/backup/backup.repository.js';
+import { createBackupRouter } from './modules/backup/backup.routes.js';
+import { createBackupService } from './modules/backup/backup.service.js';
 import { createHealthRepository } from './modules/health/health.repository.js';
 import { createHealthRouter } from './modules/health/health.routes.js';
 import { createHealthService } from './modules/health/health.service.js';
@@ -21,6 +31,7 @@ import { createReviewRepository } from './modules/review/review.repository.js';
 import { createReviewRouter } from './modules/review/review.routes.js';
 import { createReviewService } from './modules/review/review.service.js';
 import { createSettingsRepository } from './modules/settings/settings.repository.js';
+import { createSettingsRouter } from './modules/settings/settings.routes.js';
 import { createStatisticsRepository } from './modules/statistics/statistics.repository.js';
 import { createStatisticsRouter } from './modules/statistics/statistics.routes.js';
 import { createStatisticsService } from './modules/statistics/statistics.service.js';
@@ -34,6 +45,8 @@ export interface AppConfig {
   corsOrigins: readonly string[];
   /** Per-image upload limit in bytes (from IMAGE_MAX_BYTES). */
   imageMaxBytes: number;
+  /** Import file limit in bytes (from BACKUP_MAX_BYTES). */
+  backupMaxBytes: number;
 }
 
 export interface AppDependencies {
@@ -65,6 +78,8 @@ export function createApp(dependencies: AppDependencies): Express {
       // Exact-match allowlist; other origins simply get no CORS headers, so browsers block them.
       origin: [...config.corsOrigins],
       methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
+      // Readable by the WebApp for the backup download (file name, record count).
+      exposedHeaders: ['Content-Disposition', BACKUP_RECORD_COUNT_HEADER],
       maxAge: 600,
     }),
   );
@@ -122,15 +137,22 @@ function createApiRouter({ config, logger, prisma, imageStorage }: AppDependenci
     '/vocabularies',
     createVocabularyRouter(
       createVocabularyController(vocabularyService),
-      createImageUploadMiddleware(config.imageMaxBytes),
+      createFileUploadMiddleware({
+        field: IMAGE_UPLOAD_FIELD,
+        maxBytes: config.imageMaxBytes,
+        tooLargeCode: 'IMAGE_TOO_LARGE',
+      }),
     ),
   );
 
   router.use('/images', createImagesRouter(imageStorage));
 
+  const settingsRepository = createSettingsRepository(prisma);
+  router.use('/settings', createSettingsRouter(settingsRepository));
+
   const reviewService = createReviewService({
     repository: createReviewRepository(prisma),
-    settings: createSettingsRepository(prisma),
+    settings: settingsRepository,
     now: () => new Date(),
     random: Math.random,
     logger,
@@ -140,6 +162,25 @@ function createApiRouter({ config, logger, prisma, imageStorage }: AppDependenci
   router.use(
     '/statistics',
     createStatisticsRouter(createStatisticsService(createStatisticsRepository(prisma))),
+  );
+
+  const backupService = createBackupService({
+    repository: createBackupRepository(prisma),
+    imageStorage,
+    maxImageBytes: config.imageMaxBytes,
+    now: () => new Date(),
+    logger,
+  });
+  router.use(
+    '/backup',
+    createBackupRouter(
+      backupService,
+      createFileUploadMiddleware({
+        field: BACKUP_UPLOAD_FIELD,
+        maxBytes: config.backupMaxBytes,
+        tooLargeCode: 'PAYLOAD_TOO_LARGE',
+      }),
+    ),
   );
 
   return router;

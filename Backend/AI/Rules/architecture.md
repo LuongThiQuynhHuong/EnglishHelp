@@ -47,7 +47,7 @@ Backend/
 │   ├── config/                 envSchema.ts (pure, tested), env.ts (loads it), constants.ts
 │   ├── lib/                    prisma.ts (createPrismaClient factory), logger.ts (createLogger)
 │   ├── generated/prisma/       Prisma-generated client (gitignored; postinstall/build regenerate)
-│   ├── middleware/             errorHandler, notFound, imageUpload (multer, memory storage)
+│   ├── middleware/             errorHandler, notFound, fileUpload (multer, memory storage; images and backup files)
 │   ├── shared/
 │   │   ├── errors/             errorCodes, AppError, toAppError, databaseErrors
 │   │   └── http/               response (sendData/sendError), validation (withValidation)
@@ -56,9 +56,9 @@ Backend/
 │       ├── vocabulary/         routes, controller, service (incl. image lifecycle), repository, schemas, mapper
 │       ├── images/             ImageStorage interface, LocalImageStorage, validation, GET /images route
 │       ├── review/             selection, answerNormalization, scoring (pure) + schemas, repository, service, mapper, controller, routes
-│       ├── settings/           repository (get; endpoints in Phase 8)
+│       ├── settings/           repository, schemas, routes (GET/PATCH /settings; no service: nothing to orchestrate)
 │       ├── statistics/         repository, service, routes (GET /statistics/overview)
-│       └── backup/             (Phase 8)
+│       └── backup/             backupSchema.v1, duplicateDetection (pure) + repository, service, routes
 ├── tests/integration/          *.int.test.ts + support/ (globalSetup, testContext, testDatabaseUrl)
 ├── tests/fixtures/             test-only data (e.g. signature-only image bytes)
 └── storage/images/             default IMAGE_STORAGE_DIR (gitignored user data)

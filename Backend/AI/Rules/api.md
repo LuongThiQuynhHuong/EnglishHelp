@@ -80,9 +80,9 @@ Base path: **`/api/v1`**. JSON only, except multipart uploads (images, import fi
 | `POST /review/selections` ✅ | Select words for a session (no English word) | [review](../Features/review.md) |
 | `POST /review/submissions` ✅ | Score + persist statistics (idempotent) | [review](../Features/review.md) |
 | `GET /statistics/overview` ✅ | Home dashboard numbers and lists | [statistics](../Features/statistics.md) |
-| `GET /settings`, `PATCH /settings` | Language and review group size | [settings](../Features/settings.md) |
-| `GET /backup/export` | Download versioned JSON backup | [backup](../Features/backup.md) |
-| `POST /backup/import` | Upload JSON backup (multipart `file`) | [backup](../Features/backup.md) |
+| `GET /settings`, `PATCH /settings` ✅ | Language and review group size | [settings](../Features/settings.md) |
+| `GET /backup/export` ✅ | Download versioned JSON backup | [backup](../Features/backup.md) |
+| `POST /backup/import` ✅ | Upload JSON backup (multipart `file`) | [backup](../Features/backup.md) |
 
 ### `GET /health` ✅ implemented
 - `200 { "data": { "status": "ok", "database": "up", "time": "<ISO>" } }`
@@ -94,5 +94,5 @@ It runs `SELECT 1` with a 2-second timeout (`HEALTH_DB_TIMEOUT_MS`), so it alway
 - **Request ids:** every response has an `X-Request-Id` header (UUID), which also appears in the server log line.
 - **Unknown route:** `404 ROUTE_NOT_FOUND`.
 - **Bad JSON:** `400 MALFORMED_JSON`. **Body over 1 MB:** `413 PAYLOAD_TOO_LARGE`.
-- **CORS:** allowed origins get `Access-Control-Allow-Origin`; preflights (`OPTIONS`) answer `204` for `GET, POST, PATCH, PUT, DELETE`.
+- **CORS:** allowed origins get `Access-Control-Allow-Origin`; preflights (`OPTIONS`) answer `204` for `GET, POST, PATCH, PUT, DELETE`. `Content-Disposition` and `X-Backup-Record-Count` are exposed, so the WebApp can read the backup file name and word count.
 - These are verified by `tests/integration/http.int.test.ts`.

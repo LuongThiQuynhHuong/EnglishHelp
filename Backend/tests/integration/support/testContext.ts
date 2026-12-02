@@ -13,8 +13,9 @@ import { createLocalImageStorage } from '../../../src/modules/images/localImageS
 /** The browser origin the test app allows via CORS. */
 export const TEST_ALLOWED_ORIGIN = 'http://localhost:5173';
 
-/** Small upload limit so "too large" can be tested without megabytes of data. */
+/** Small upload limits so "too large" can be tested without megabytes of data. */
 export const TEST_IMAGE_MAX_BYTES = 64 * 1024;
+export const TEST_BACKUP_MAX_BYTES = 1024 * 1024;
 
 export interface TestContext {
   app: Express;
@@ -37,7 +38,11 @@ export function createTestContext(databaseUrl = requireDatabaseUrl()): TestConte
   const prisma = createPrismaClient(databaseUrl);
   const imageDir = mkdtempSync(join(tmpdir(), 'englishhelper-images-'));
   const app = createApp({
-    config: { corsOrigins: [TEST_ALLOWED_ORIGIN], imageMaxBytes: TEST_IMAGE_MAX_BYTES },
+    config: {
+      corsOrigins: [TEST_ALLOWED_ORIGIN],
+      imageMaxBytes: TEST_IMAGE_MAX_BYTES,
+      backupMaxBytes: TEST_BACKUP_MAX_BYTES,
+    },
     logger: createLogger('test'),
     prisma,
     imageStorage: createLocalImageStorage(imageDir),

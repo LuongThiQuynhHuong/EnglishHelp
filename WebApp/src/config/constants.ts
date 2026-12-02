@@ -89,3 +89,19 @@ export const REVIEW_MAX_QUESTIONS = 200;
 
 /** Home "Quick Start Review": a random session of up to this many words. */
 export const QUICK_START_QUANTITY = 10;
+
+/** Review group size bounds, mirrored from the backend (REVIEW_GROUP_SIZE_MIN/MAX). */
+export const REVIEW_GROUP_SIZE = { min: 5, max: 200 } as const;
+
+/**
+ * Backup import upload, mirrored from the backend (BACKUP_UPLOAD_FIELD, BACKUP_MAX_BYTES) so a
+ * file that is too large is refused before uploading it. The backend validates everything else.
+ */
+export const BACKUP_UPLOAD = {
+  field: 'file',
+  maxBytes: 100 * 1024 * 1024,
+  accept: '.json,application/json',
+} as const;
+
+/** Header with the number of exported words (exposed via CORS by the backend). */
+export const BACKUP_RECORD_COUNT_HEADER = 'X-Backup-Record-Count';

@@ -21,7 +21,7 @@ The API has **no authentication** by design in this phase of the project. Securi
 - Search terms are passed to Prisma as parameters (no SQL concatenation). `%` and `_` are escaped for `ILIKE`.
 
 ## File uploads and storage
-- `multer` uses **memory storage** with `fileSize` = `IMAGE_MAX_BYTES`, `files: 1` and `fields: 0`, and only on the image route. The buffer is validated before anything touches disk. Multer errors are translated to our codes in `middleware/imageUpload.ts`.
+- `multer` uses **memory storage** with `files: 1` and `fields: 0`, and only on the two upload routes: the image route (`fileSize` = `IMAGE_MAX_BYTES` → `413 IMAGE_TOO_LARGE`) and the backup import (`BACKUP_MAX_BYTES` → `413 PAYLOAD_TOO_LARGE`). The buffer is validated before anything touches disk. Multer errors are translated to our codes in `middleware/fileUpload.ts`.
 - Validation requires all three to agree: the MIME type is allowed (`image/jpeg`, `image/png`, `image/webp`, `image/gif`), the extension is allowed, and the **magic bytes** match. SVG is rejected because it can contain scripts.
 - The stored file name is server-generated: `<uuid>.<ext>`. User-supplied names are never used in paths; the original name is only used for the extension check.
 - `GET /images/:key` validates `key` with `parseImageKey` (strict lowercase UUID + allowed extension) before resolving it inside `IMAGE_STORAGE_DIR`, and confirms that the resolved path sits directly inside that directory (path-traversal defense). Malformed keys get the same `404` as unknown ones.

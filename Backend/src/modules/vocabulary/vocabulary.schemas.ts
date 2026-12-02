@@ -16,9 +16,12 @@ const word = z.string().trim().min(1).max(VOCABULARY_LIMITS.wordMax);
 const vietnameseMeaning = z.string().trim().min(1).max(VOCABULARY_LIMITS.vietnameseMeaningMax);
 const englishMeaning = z.string().trim().min(1).max(VOCABULARY_LIMITS.englishMeaningMax);
 
+/** The text fields and their rules, shared with backup import (same rules everywhere). */
+export const vocabularyTextFields = { word, vietnameseMeaning, englishMeaning };
+
 export const vocabularyIdParamsSchema = z.object({ id: z.uuid() });
 
-export const createVocabularyBodySchema = z.object({ word, vietnameseMeaning, englishMeaning });
+export const createVocabularyBodySchema = z.object(vocabularyTextFields);
 
 export const updateVocabularyBodySchema = createVocabularyBodySchema
   .partial()

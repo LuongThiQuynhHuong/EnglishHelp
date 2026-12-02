@@ -1,12 +1,15 @@
 import { z } from 'zod';
 
-import { DEFAULT_IMAGE_MAX_BYTES, IMAGE_MAX_BYTES_LIMIT } from './constants.js';
+import {
+  BACKUP_MAX_BYTES_LIMIT,
+  DEFAULT_BACKUP_MAX_BYTES,
+  DEFAULT_IMAGE_MAX_BYTES,
+  IMAGE_MAX_BYTES_LIMIT,
+} from './constants.js';
 
 /**
  * Environment schema, kept pure (no `process.env` access, no exiting), so it can be unit-tested.
  * `env.ts` applies it to the real process environment at startup.
- *
- * Phase 8 adds BACKUP_MAX_BYTES here (see Backend/AI/Rules/local-setup.md).
  */
 
 /** `KEY=` in a .env file yields "", which should mean "not set". */
@@ -48,6 +51,13 @@ export const envSchema = z
       .min(1)
       .max(IMAGE_MAX_BYTES_LIMIT)
       .default(DEFAULT_IMAGE_MAX_BYTES),
+    // The whole import file is held in memory while it is validated (local, single user).
+    BACKUP_MAX_BYTES: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(BACKUP_MAX_BYTES_LIMIT)
+      .default(DEFAULT_BACKUP_MAX_BYTES),
   })
   .superRefine((value, ctx) => {
     // A certificate without its key (or vice versa) is always a mistake.

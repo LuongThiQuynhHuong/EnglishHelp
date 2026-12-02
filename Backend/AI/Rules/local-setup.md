@@ -56,7 +56,7 @@ To delete **all** data, including the test DB and volume: `docker compose down -
 | `HTTPS_CERT_PATH`, `HTTPS_KEY_PATH` | unset | Optional HTTPS; both or neither; relative to `Backend/` |
 | `IMAGE_STORAGE_DIR` | `storage/images` | Image folder; relative paths resolve against `Backend/`. Created at startup. Back it up together with the database (or use JSON export) |
 | `IMAGE_MAX_BYTES` | `5242880` (5 MB) | Per-image upload limit; at most 20 MB. Keep the WebApp's `IMAGE_UPLOAD.maxBytes` in sync |
-| `BACKUP_MAX_BYTES` | 100 MB | Phase 8 |
+| `BACKUP_MAX_BYTES` | `104857600` (100 MB) | Import file limit; at most 1 GB. The file is held in memory while validated. Keep the WebApp's `BACKUP_UPLOAD.maxBytes` in sync |
 
 WebApp (`WebApp/.env.local`): `VITE_API_BASE_URL` (default `http://localhost:3000/api/v1`), plus the optional `DEV_HTTPS_CERT_PATH` / `DEV_HTTPS_KEY_PATH`. These have no `VITE_` prefix on purpose, so they never reach browser code.
 

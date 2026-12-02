@@ -48,4 +48,4 @@ type ReviewSessionAction =
 - Leaving `/review/*` unmounts the provider and drops the state; arriving at the setup page also resets a leftover session; starting a new session replaces it. A page reload loses an in-progress session; this is accepted because the session is transient by spec. Navigating away from an active session asks for confirmation (`useLeaveReviewGuard`).
 
 ## Non-CRUD query keys
-`shared/api/queryKeys.ts` names the TanStack keys (`reviewOptions`, `statisticsOverview`) so one feature can invalidate another's data. A review submission invalidates both, plus the vocabulary list/detail via Refine `useInvalidate`.
+`shared/api/queryKeys.ts` names the TanStack keys (`reviewOptions`, `statisticsOverview`, `settings`) so one feature can invalidate another's data. A review submission invalidates both, plus the vocabulary list/detail via Refine `useInvalidate`. An import invalidates the same set; a new group size invalidates the review options; a saved setting replaces the cached `settings` directly (`setQueryData`).

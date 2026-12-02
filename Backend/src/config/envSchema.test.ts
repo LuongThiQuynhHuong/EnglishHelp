@@ -18,8 +18,16 @@ describe('parseEnv', () => {
         CORS_ORIGINS: ['http://localhost:5173'],
         IMAGE_STORAGE_DIR: 'storage/images',
         IMAGE_MAX_BYTES: 5 * 1024 * 1024,
+        BACKUP_MAX_BYTES: 100 * 1024 * 1024,
       },
     });
+  });
+
+  it('accepts a custom backup size limit up to 1 GB', () => {
+    const result = parseEnv({ DATABASE_URL, BACKUP_MAX_BYTES: '2097152' });
+
+    expect(result.ok && result.env.BACKUP_MAX_BYTES).toBe(2097152);
+    expect(parseEnv({ DATABASE_URL, BACKUP_MAX_BYTES: String(1025 * 1024 * 1024) }).ok).toBe(false);
   });
 
   it('accepts a custom image folder and size limit, but caps the limit', () => {

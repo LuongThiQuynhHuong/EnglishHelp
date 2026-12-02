@@ -1,7 +1,7 @@
 import type { RequestHandler } from 'express';
 
 import { IMAGE_UPLOAD_FIELD } from '../../config/constants.js';
-import { AppError } from '../../shared/errors/AppError.js';
+import { missingFileError } from '../../middleware/fileUpload.js';
 import { sendData } from '../../shared/http/response.js';
 import { getImageBaseUrl } from '../../shared/http/requestUrl.js';
 import { withValidation } from '../../shared/http/validation.js';
@@ -24,19 +24,6 @@ export interface VocabularyController {
   setImage: RequestHandler;
   removeImage: RequestHandler;
 }
-
-/** `req.file` missing: the request was not multipart, or used another field name. */
-const missingImageError = () =>
-  new AppError('VALIDATION_FAILED', 'Missing image file', {
-    issues: [
-      {
-        location: 'body',
-        path: IMAGE_UPLOAD_FIELD,
-        code: 'invalid_type',
-        params: { expected: 'file' },
-      },
-    ],
-  });
 
 /** HTTP only: validated input → service → DTO in the response envelope. */
 export function createVocabularyController(service: VocabularyService): VocabularyController {
@@ -77,7 +64,7 @@ export function createVocabularyController(service: VocabularyService): Vocabula
     // Runs after the multipart middleware has put the file in memory (req.file).
     setImage: withValidation({ params: vocabularyIdParamsSchema }, async ({ params }, req, res) => {
       const file = req.file;
-      if (file === undefined) throw missingImageError();
+      if (file === undefined) throw missingFileError(IMAGE_UPLOAD_FIELD);
       const record = await service.setImage(params.id, {
         data: file.buffer,
         mimeType: file.mimetype,

@@ -1,0 +1,14 @@
+{
+  "language": {
+    "title": "Ngôn ngữ",
+    "description": "Ngôn ngữ của toàn bộ ứng dụng. Lựa chọn được lưu lại, kể cả sau khi khởi động lại.",
+    "saveFailed": "Không thể lưu ngôn ngữ nên ngôn ngữ chưa được thay đổi."
+  },
+  "review": {
+    "title": "Ôn tập",
+    "description": "Số từ trong mỗi nhóm khi ôn tập “Theo nhóm”.",
+    "groupSize": "Số từ mỗi nhóm",
+    "saved": "Đã lưu. Mỗi nhóm ôn tập giờ có {{size}} từ.",
+    "saveFailed": "Không thể lưu số từ mỗi nhóm."
+  }
+}

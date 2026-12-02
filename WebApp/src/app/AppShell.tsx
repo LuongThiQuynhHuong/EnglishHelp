@@ -13,6 +13,7 @@ import { BackendStatusGate } from './BackendStatusGate.tsx';
 import { createDataProvider } from './dataProvider.ts';
 import { useRefineI18nProvider } from './i18nProvider.ts';
 import { shouldRetryQuery } from './queryRetry.ts';
+import { SettingsLanguageSync } from './SettingsLanguageSync.tsx';
 import { useAppResources } from './resources.tsx';
 
 /** One data provider for the app's lifetime (it is stateless). */
@@ -56,6 +57,7 @@ export function AppShell() {
           }}
         >
           <BackendStatusGate>
+            <SettingsLanguageSync />
             <AppRoutes />
           </BackendStatusGate>
           <UnsavedChangesNotifier />

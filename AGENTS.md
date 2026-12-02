@@ -63,7 +63,7 @@ Work happens in the phases listed below. After **each** phase:
 | 5 | Image management + dictionary lookup | ✅ Done |
 | 6 | Review engine + unit tests | ✅ Done |
 | 7 | Review UI, results, statistics, Home dashboard | ✅ Done |
-| 8 | Settings + JSON import/export | Planned |
+| 8 | Settings + JSON import/export | ✅ Done |
 | 9 | Integration testing, UI refinement, documentation sync | Planned |
 
 ## Commands

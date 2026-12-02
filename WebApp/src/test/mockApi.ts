@@ -11,7 +11,8 @@ export interface MockRequest {
   form: FormData | undefined;
 }
 
-export type MockResponse = { status?: number; body?: unknown } | 'network-error';
+export type MockResponse =
+  { status?: number; body?: unknown; headers?: Record<string, string> } | 'network-error';
 export type MockHandler = (request: MockRequest) => MockResponse | undefined;
 
 const API_PREFIX = '/api/v1';
@@ -48,7 +49,7 @@ export function mockApi(...handlers: MockHandler[]) {
         return Promise.resolve(
           new Response(status === 204 ? null : JSON.stringify(response.body), {
             status,
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...response.headers },
           }),
         );
       }

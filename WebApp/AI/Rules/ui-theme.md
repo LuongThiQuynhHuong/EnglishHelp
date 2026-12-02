@@ -63,7 +63,6 @@ Ant Design renders some text in `colorPrimary` by default. These overrides keep 
 | `ConfirmDelete` | Danger "Delete" button behind a translated `Popconfirm` |
 | `NewBadge` | Marks never-reviewed words (`isNewWord`); `primaryText` on `primarySubtle` |
 | `HighlightedText` | Wraps search matches in `<mark>` |
-| `ComingSoon` | Temporary state for pages of later phases (remove as features land) |
 | `NotFoundPage` | Catch-all route (Refine `ErrorComponent`, translated) |
 | `VocabularyImage` | A word's image: translated `alt`, lazy loading, click to enlarge, size capped by `dimensions.imagePreview*` |
 Add a shared component only when two or more features need it.

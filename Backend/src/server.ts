@@ -28,7 +28,11 @@ const logger = createLogger(env.NODE_ENV);
 const prisma = createPrismaClient(env.DATABASE_URL);
 const imageStorage = createLocalImageStorage(resolve(BACKEND_ROOT, env.IMAGE_STORAGE_DIR));
 const app = createApp({
-  config: { corsOrigins: env.CORS_ORIGINS, imageMaxBytes: env.IMAGE_MAX_BYTES },
+  config: {
+    corsOrigins: env.CORS_ORIGINS,
+    imageMaxBytes: env.IMAGE_MAX_BYTES,
+    backupMaxBytes: env.BACKUP_MAX_BYTES,
+  },
   logger,
   prisma,
   imageStorage,

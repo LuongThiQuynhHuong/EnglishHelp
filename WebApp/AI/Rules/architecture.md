@@ -29,6 +29,7 @@ app/AppShell.tsx
                   <AntdApp>                                                          message/notification/modal context
                     <Refine dataProvider routerProvider i18nProvider notificationProvider resources options>
                       <BackendStatusGate>   GET /health; full-page localized error + Retry until it answers
+                        <SettingsLanguageSync/>   GET /settings → the stored language wins
                         <AppRoutes/>        all routes inside <ThemedLayout> (sider; drawer below lg)
                       <UnsavedChangesNotifier/>
 ```
@@ -60,27 +61,26 @@ WebApp/src/
 ├── i18n/           index.ts, resources.ts, languages.ts, locales/<lang>/<area>.json
 ├── shared/
 │   ├── api/        ApiError, httpClient (apiRequest), errorMessages (code/issue → translated text), queryKeys (non-CRUD TanStack keys)
-│   ├── components/ Page, EmptyState, ErrorState, ConfirmDelete, NewBadge, HighlightedText, VocabularyImage, ComingSoon, NotFoundPage
+│   ├── components/ Page, EmptyState, ErrorState, ConfirmDelete, NewBadge, HighlightedText, VocabularyImage, NotFoundPage
 │   ├── forms/      zodRule (Zod schema → antd Form rule)
 │   ├── hooks/      useDebouncedValue
-│   └── utils/      formatDate, highlight, isNewWord
+│   └── utils/      formatDate, highlight, isNewWord, saveFile
 ├── features/
 │   ├── home/        pages/HomePage, api/statisticsApi
 │   ├── vocabulary/  pages/, components/ (form, image picker), hooks/, api/ (image upload), types.ts
 │   ├── search/
 │   ├── dictionary/  dictionaryLinks.ts (+ test), DictionaryLinkButtons.tsx
 │   ├── review/      pages/, components/, hooks/, api/, state/ (reducer, context, provider), setupRules, startRequest
-│   └── settings/    pages/, components/, hooks/, api/
+│   └── settings/    pages/SettingsPage, components/ (LanguageCard, ReviewSettingsCard, BackupCard, ImportResultModal), hooks/useSettings, api/ (settings, backup)
 └── test/           setup.ts, mockApi.ts (fake backend), renderApp.tsx, fixtures.ts
 ```
 A feature only creates the subfolders it needs. Imports from outside the current feature use the `@/` alias for `src/` (`@/shared/components/Page.tsx`).
 
-Pages whose feature belongs to a later phase render `<ComingSoon />` inside `<Page>`. That is a complete, translated state. Replace it when the feature lands, and delete `ComingSoon` once no page uses it.
 
 ## API availability and errors
 - `BackendStatusGate` calls `/health` at startup (no automatic retries). While it waits, it shows "Connecting…". On failure it shows a full-page localized error (network vs. `DATABASE_UNAVAILABLE`), a start-the-backend hint, and **Retry**.
 - Every data view handles loading, empty and error states. `ErrorState` shows the localized message and a Retry that refetches.
-- `apiRequest` (`shared/api/httpClient.ts`) is the only `fetch` caller. A `FormData` body is sent as multipart (the browser sets the boundary); anything else is sent as JSON. Every failure becomes an `ApiError`: `kind: 'network'` (no response), `'api'` (error envelope with `code`, `status`, `details`) or `'invalid-response'`. `shared/api/errorMessages.ts` turns it into text (see [i18n.md](i18n.md#backend-error-codes)).
+- `apiRequest` and `apiDownload` (`shared/api/httpClient.ts`, for file responses such as the backup export) are the only `fetch` callers. A `FormData` body is sent as multipart (the browser sets the boundary); anything else is sent as JSON. Every failure becomes an `ApiError`: `kind: 'network'` (no response), `'api'` (error envelope with `code`, `status`, `details`) or `'invalid-response'`. `shared/api/errorMessages.ts` turns it into text (see [i18n.md](i18n.md#backend-error-codes)).
 - The data provider wraps failures in `DataProviderError` (a real `Error` implementing Refine's `HttpError`): translated `message`, `statusCode` (0 = unreachable), field `errors`, and the original `apiError`.
 
 ## Configuration

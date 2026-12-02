@@ -84,3 +84,35 @@ export type ReviewMode = 'group' | ReviewQuantityMode;
 
 /** Length of the Home dashboard lists (most mistaken, recently added). */
 export const DASHBOARD_LIST_LIMIT = 5;
+
+/** Language used when the stored value is not (or no longer) supported. */
+export const DEFAULT_LANGUAGE = 'en';
+export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number];
+
+/** PostgreSQL `integer` maximum; review counters in an import may not exceed it. */
+export const INT32_MAX = 2_147_483_647;
+
+/** Backup file format (Backend/AI/Features/backup.md). Older versions get an upgrader. */
+export const BACKUP_FORMAT_VERSION = 1;
+
+/** Multipart field name for the import file (POST /backup/import). */
+export const BACKUP_UPLOAD_FIELD = 'file';
+
+/** Default import file limit (BACKUP_MAX_BYTES), and the most the env may raise it to. */
+export const DEFAULT_BACKUP_MAX_BYTES = 100 * 1024 * 1024;
+export const BACKUP_MAX_BYTES_LIMIT = 1024 * 1024 * 1024;
+
+/** Exported file name: `<prefix>-YYYYMMDD-HHmmss.json` (UTC). */
+export const BACKUP_FILE_NAME_PREFIX = 'english-helper-backup';
+
+/** Response header with the number of exported words (the WebApp shows it after download). */
+export const BACKUP_RECORD_COUNT_HEADER = 'X-Backup-Record-Count';
+
+/** The import report lists at most this many issues; its counts are always exact. */
+export const IMPORT_ISSUES_LIMIT = 100;
+
+/** Longest allowed image file name inside a backup record. */
+export const BACKUP_IMAGE_FILE_NAME_MAX = 255;
+
+/** A large import inserts thousands of rows in one transaction; Prisma's default is 5 s. */
+export const IMPORT_TRANSACTION_TIMEOUT_MS = 120_000;

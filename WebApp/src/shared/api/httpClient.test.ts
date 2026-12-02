@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { apiError, mockApi, ok, route } from '@/test/mockApi.ts';
 
 import { ApiError } from './ApiError.ts';
-import { apiRequest } from './httpClient.ts';
+import { apiDownload, apiRequest } from './httpClient.ts';
 
 describe('apiRequest', () => {
   it('returns the success envelope', async () => {
@@ -91,5 +91,50 @@ describe('apiRequest', () => {
 
     expect(error).toBeInstanceOf(ApiError);
     expect((error as ApiError).issues).toEqual(issues);
+  });
+});
+
+describe('apiDownload', () => {
+  it('returns the file body, the file name from Content-Disposition and the headers', async () => {
+    mockApi(
+      route('GET', '/backup/export', {
+        body: { version: 1 },
+        headers: {
+          'Content-Disposition': 'attachment; filename="backup-1.json"',
+          'X-Backup-Record-Count': '7',
+        },
+      }),
+    );
+
+    const file = await apiDownload('/backup/export');
+
+    expect(file.fileName).toBe('backup-1.json');
+    expect(file.headers.get('X-Backup-Record-Count')).toBe('7');
+    expect(JSON.parse(await file.blob.text())).toEqual({ version: 1 });
+  });
+
+  it('has no file name when the server sends none', async () => {
+    mockApi(route('GET', '/backup/export', { body: {} }));
+
+    expect((await apiDownload('/backup/export')).fileName).toBeUndefined();
+  });
+
+  it('turns an error envelope into an ApiError, like apiRequest', async () => {
+    mockApi(route('GET', '/backup/export', apiError(503, 'DATABASE_UNAVAILABLE')));
+
+    await expect(apiDownload('/backup/export')).rejects.toMatchObject({
+      kind: 'api',
+      status: 503,
+      code: 'DATABASE_UNAVAILABLE',
+    });
+  });
+
+  it('reports an unreachable backend as a network ApiError', async () => {
+    mockApi(() => 'network-error');
+
+    const error = await apiDownload('/backup/export').catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ kind: 'network' });
   });
 });

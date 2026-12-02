@@ -26,17 +26,19 @@ await screen.findByText('apple');
 expect(calls[1]?.query.get('sortBy')).toBe('createdAt');     // assert what was sent
 expect(currentLocation.pathname).toBe('/vocabulary/…');      // assert navigation
 ```
-- Handlers are tried in order; unmatched requests get `404 ROUTE_NOT_FOUND`.
+- Handlers are tried in order; unmatched requests get `404 ROUTE_NOT_FOUND`. Every page also requests `GET /settings` (language sync); tests that do not mock it simply keep the startup language.
+- A response may set extra `headers` (e.g. `Content-Disposition` for downloads).
 - `vocabularyFixture(overrides)` builds API-shaped words.
 - Navigation is a React transition, so assert URLs inside `waitFor`.
 - `router.navigate(-1)` simulates the browser Back button (used for the leave-review guard).
-- antd confirm dialogs: find them with `findAllByRole('dialog')` and use the newest; a closed one can linger during its exit animation.
+- antd dialogs in jsdom: a closed modal stays in the DOM (the exit animation never finishes), so use the newest of `findAllByRole('dialog')` and assert on effects rather than disappearance. A confirm renders its title twice, and all dialogs share the `aria-labelledby` id `test-id`, so accessible names are only reliable when a single dialog was ever opened; otherwise find the dialog through its title text (`closest('[role="dialog"]')`).
+- File inputs: `userEvent.setup({ applyAccept: false })` + `user.upload(...)`; spy on `HTMLAnchorElement.prototype.click` to observe downloads.
 - antd `Statistic` splits decimals into separate elements: assert on the statistic's `textContent`.
 - Icon buttons include the icon's label in their accessible name ("send Submit"), so match with `/Submit$/`.
 - Set `DEBUG_PRINT_LIMIT=0` when running tests to keep failure output short (testing-library otherwise prints the whole DOM).
 
 ## Current coverage
-`theme/contrast.test.ts` (WCAG pairs) · `i18n/resources.test.ts` (key/variable parity) · `i18n/languages.test.ts` · `app/i18nProvider.test.ts` · `app/queryRetry.test.ts` · `app/dataProvider.test.ts` · `shared/api/httpClient.test.ts` · `shared/api/errorMessages.test.ts` · `shared/utils/highlight.test.ts` · `app/AppShell.test.tsx` (menu order, every route, Vietnamese switch, 404, backend unreachable + Retry, database down) · `features/vocabulary/pages/VocabularyPages.test.tsx` · `features/vocabulary/pages/VocabularyImages.test.tsx` · `features/vocabulary/imageFile.test.ts` · `features/dictionary/dictionaryLinks.test.ts` · `features/search/pages/SearchPage.test.tsx` · `features/review/state/reviewSessionReducer.test.ts` · `features/review/setupRules.test.ts` · `features/review/pages/ReviewFlow.test.tsx` · `features/home/pages/HomePage.test.tsx`.
+`theme/contrast.test.ts` (WCAG pairs) · `i18n/resources.test.ts` (key/variable parity) · `i18n/languages.test.ts` · `app/i18nProvider.test.ts` · `app/queryRetry.test.ts` · `app/dataProvider.test.ts` · `shared/api/httpClient.test.ts` · `shared/api/errorMessages.test.ts` · `shared/utils/highlight.test.ts` · `app/AppShell.test.tsx` (menu order, every route, Vietnamese switch, 404, backend unreachable + Retry, database down) · `features/vocabulary/pages/VocabularyPages.test.tsx` · `features/vocabulary/pages/VocabularyImages.test.tsx` · `features/vocabulary/imageFile.test.ts` · `features/dictionary/dictionaryLinks.test.ts` · `features/search/pages/SearchPage.test.tsx` · `features/review/state/reviewSessionReducer.test.ts` · `features/review/setupRules.test.ts` · `features/review/pages/ReviewFlow.test.tsx` · `features/home/pages/HomePage.test.tsx` · `features/settings/pages/SettingsPage.test.tsx`.
 
 ## What to test
 | Area | Tests |

@@ -6,4 +6,5 @@
 export const QUERY_KEYS = {
   reviewOptions: ['review', 'options'],
   statisticsOverview: ['statistics', 'overview'],
+  settings: ['settings'],
 } as const;

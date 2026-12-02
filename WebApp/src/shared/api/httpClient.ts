@@ -33,25 +33,7 @@ export async function apiRequest<T>(
   path: string,
   { method = 'GET', query, body, signal }: RequestOptions = {},
 ): Promise<ApiResponse<T>> {
-  const url = buildUrl(path, query);
-  // For FormData the browser must set Content-Type itself (it adds the multipart boundary).
-  const isMultipart = body instanceof FormData;
-
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      method,
-      signal,
-      headers: {
-        Accept: 'application/json',
-        ...(body !== undefined && !isMultipart && { 'Content-Type': 'application/json' }),
-      },
-      body: body === undefined ? undefined : isMultipart ? body : JSON.stringify(body),
-    });
-  } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') throw error;
-    throw new ApiError({ kind: 'network', message: `Cannot reach ${url}`, cause: error });
-  }
+  const { url, response } = await send(path, { method, query, body, signal });
 
   if (response.status === 204) {
     return { data: undefined as T };
@@ -59,16 +41,7 @@ export async function apiRequest<T>(
 
   const payload: unknown = await response.json().catch(() => undefined);
 
-  if (!response.ok) {
-    const error = isErrorEnvelope(payload) ? payload.error : undefined;
-    throw new ApiError({
-      kind: 'api',
-      status: response.status,
-      code: error?.code,
-      message: error?.message ?? `HTTP ${String(response.status)}`,
-      details: error?.details,
-    });
-  }
+  if (!response.ok) throw toApiError(response, payload);
 
   if (!isSuccessEnvelope(payload)) {
     throw new ApiError({
@@ -78,6 +51,76 @@ export async function apiRequest<T>(
     });
   }
   return payload as ApiResponse<T>;
+}
+
+/** A file returned by the API (not a JSON envelope), e.g. the backup export. */
+export interface DownloadedFile {
+  blob: Blob;
+  /** From `Content-Disposition`, when the server sent one. */
+  fileName: string | undefined;
+  headers: Headers;
+}
+
+/**
+ * Downloads a file endpoint. Failures are reported exactly like `apiRequest` (the API still
+ * answers errors with the JSON error envelope), so callers can show the same messages.
+ */
+export async function apiDownload(
+  path: string,
+  { query, signal }: Pick<RequestOptions, 'query' | 'signal'> = {},
+): Promise<DownloadedFile> {
+  const { response } = await send(path, { method: 'GET', query, signal });
+  if (!response.ok) {
+    const payload: unknown = await response.json().catch(() => undefined);
+    throw toApiError(response, payload);
+  }
+  return {
+    blob: await response.blob(),
+    fileName: fileNameFromDisposition(response.headers.get('Content-Disposition')),
+    headers: response.headers,
+  };
+}
+
+/** Performs the request; only a missing response (network failure) throws here. */
+async function send(
+  path: string,
+  { method = 'GET', query, body, signal }: RequestOptions,
+): Promise<{ url: string; response: Response }> {
+  const url = buildUrl(path, query);
+  // For FormData the browser must set Content-Type itself (it adds the multipart boundary).
+  const isMultipart = body instanceof FormData;
+
+  try {
+    const response = await fetch(url, {
+      method,
+      signal,
+      headers: {
+        Accept: 'application/json',
+        ...(body !== undefined && !isMultipart && { 'Content-Type': 'application/json' }),
+      },
+      body: body === undefined ? undefined : isMultipart ? body : JSON.stringify(body),
+    });
+    return { url, response };
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error;
+    throw new ApiError({ kind: 'network', message: `Cannot reach ${url}`, cause: error });
+  }
+}
+
+function toApiError(response: Response, payload: unknown): ApiError {
+  const error = isErrorEnvelope(payload) ? payload.error : undefined;
+  return new ApiError({
+    kind: 'api',
+    status: response.status,
+    code: error?.code,
+    message: error?.message ?? `HTTP ${String(response.status)}`,
+    details: error?.details,
+  });
+}
+
+/** `attachment; filename="backup.json"` → `backup.json`. */
+function fileNameFromDisposition(header: string | null): string | undefined {
+  return header === null ? undefined : /filename="([^"]+)"/.exec(header)?.[1];
 }
 
 function buildUrl(path: string, query: RequestOptions['query']): string {

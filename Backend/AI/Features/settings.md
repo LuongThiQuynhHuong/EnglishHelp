@@ -1,6 +1,6 @@
 # Feature: Settings
 
-**Status:** Planned (Phase 8). `settings.repository.ts → get()` already exists (Phase 6), because review groups need `reviewGroupSize`. · UI: [WebApp settings](../../../WebApp/AI/Features/settings.md)
+**Status:** ✅ Implemented (Phase 8) · UI: [WebApp settings](../../../WebApp/AI/Features/settings.md)
 
 ## Requirements
 Persist the UI language and the review group size through the backend.
@@ -20,5 +20,10 @@ A single `AppSettings` row (`id = 1`). The `init` migration inserts it with defa
 
 Changing `reviewGroupSize` immediately changes how [groups](review.md) are computed. Nothing is stored per group, so nothing needs migrating.
 
+- The response falls back to `language: 'en'` if the stored value is no longer in `SUPPORTED_LANGUAGES`, so a client never receives a language it cannot display.
+
+## Code map
+`modules/settings/`: `settings.repository.ts` (`get`, `update`; both upsert defensively) · `settings.schemas.ts` · `settings.routes.ts` (handlers call the repository directly: there is nothing to orchestrate, so a service would only forward calls). The review service reads `reviewGroupSize` through the same repository.
+
 ## Tests
-Integration: defaults on a fresh DB, partial update, invalid language, out-of-range group size.
+Integration (`settings.int.test.ts`): defaults on a fresh DB; partial update persists; a new group size changes `GET /review/options` immediately; invalid language, group size below 5 / above 200 / fractional → `400` and nothing changes; empty update; the row is recreated with defaults if deleted.
