@@ -21,7 +21,7 @@ afterAll(() => context.dispose());               // disconnect + delete temp ima
 const response = await request(app).get('/api/v1/health');   // supertest, in-process
 ```
 
-Current integration coverage: `health.int.test.ts` (200, 503 with an unreachable DB), `http.int.test.ts` (404 envelope, malformed JSON, 1 MB limit, CORS allow/deny/preflight, helmet + request id), `database.int.test.ts` (UUIDv7, defaults, persistence across connections, duplicates allowed, every CHECK constraint), `vocabulary.int.test.ts` (see [vocabulary.md](../Features/vocabulary.md#tests)), `images.int.test.ts` (see [images.md](../Features/images.md#tests)).
+Current integration coverage: `health.int.test.ts` (200, 503 with an unreachable DB), `http.int.test.ts` (404 envelope, malformed JSON, 1 MB limit, CORS allow/deny/preflight, helmet + request id), `database.int.test.ts` (UUIDv7, defaults, persistence across connections, duplicates allowed, every CHECK constraint), `vocabulary.int.test.ts` (see [vocabulary.md](../Features/vocabulary.md#tests)), `images.int.test.ts` (see [images.md](../Features/images.md#tests)), `review.int.test.ts` (see [review.md](../Features/review.md#tests)).
 
 ## Test types
 | Type | Location | Runs against | Purpose |
@@ -30,6 +30,8 @@ Current integration coverage: `health.int.test.ts` (200, 503 with an unreachable
 | Integration | `tests/integration/**/*.int.test.ts` | Real PostgreSQL **test database** + temp image directory | REST contract, persistence, transactions |
 
 Unit tests never touch the database, disk, network, real clock or real randomness. Clock and RNG are passed in as parameters.
+
+**Windows note:** run Vitest from PowerShell or the VS Code terminal. From Git Bash, Node can see the working directory with a different drive-letter case (`E:` vs `e:`). Vitest then loads two copies of its runner, and *every* file fails with `Cannot read properties of undefined (reading 'config')`. That error comes from the shell, not the tests.
 
 ## Required unit coverage (spec §9)
 | Area | Cases |
@@ -50,7 +52,7 @@ Unit tests never touch the database, disk, network, real clock or real randomnes
 - ✅ Vocabulary CRUD and search round-trip through PostgreSQL: pagination meta, search across all three text fields, `404` for unknown IDs, validation error shape.
 - ✅ `PATCH` cannot change counters.
 - ✅ Image upload, replace and delete: files appear and disappear in the temp storage dir; invalid signatures are rejected.
-- Review: a selection omits `word`; a submission persists counters atomically; resubmitting the same `submissionId` leaves counters unchanged; two concurrent identical submissions → exactly one applied.
+- ✅ Review: a selection omits `word`; a submission persists counters atomically; resubmitting the same `submissionId` leaves counters unchanged; two concurrent identical submissions → exactly one applied.
 - Import/export round trip: export → empty DB → import restores records, statistics and images; a re-import reports every record as duplicate; a malformed file leaves the DB untouched.
 
 ## Test database

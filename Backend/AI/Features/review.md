@@ -1,6 +1,6 @@
 # Feature: Review Engine (selection, scoring, statistics)
 
-**Status:** Planned (Phase 6 engine, Phase 7 UI) · UI: [WebApp review](../../../WebApp/AI/Features/review.md)
+**Status:** ✅ Engine and API done (Phase 6) · UI planned (Phase 7) · UI: [WebApp review](../../../WebApp/AI/Features/review.md)
 
 ## Overview
 1. The client asks for **options** (groups, eligible counts) and picks a mode and quantity.
@@ -18,13 +18,16 @@
 
 Rules:
 - Groups are **computed on every request and never stored**. Adding a word affects only the last group (new words sort last by `createdAt`). Deleting a word shifts later groups by one.
-- Quantity: presets 10/20/30 or custom, an integer with `1 ≤ N ≤ eligible count` → else `422 REVIEW_QUANTITY_EXCEEDS_AVAILABLE { available }`. No eligible words → `422 REVIEW_NO_WORDS_AVAILABLE`.
+- Quantity: presets 10/20/30 or custom, an integer with `1 ≤ N ≤ eligible count` and `N ≤ 200` (`REVIEW_MAX_QUESTIONS`: the largest group size and the submission limit; above it → `400 VALIDATION_FAILED`) → else `422 REVIEW_QUANTITY_EXCEEDS_AVAILABLE { available }`. No eligible words → `422 REVIEW_NO_WORDS_AVAILABLE`.
 - **New words are never treated as incorrectly answered.** In `mostMistaken` they rank strictly below every word that has a mistake (user decision 2026-12-01).
 - Selection order is the session question order.
-- Extensibility: each mode is a pure function `(candidates, params, rng) => ids`. A future spaced-repetition mode adds one function and one enum value.
+- Extensibility: each quantity mode is one entry in `QUANTITY_STRATEGIES` (`isEligible` + `pick(eligible, quantity, rng)`). A future spaced-repetition mode adds one entry and one value in `REVIEW_QUANTITY_MODES`.
+- **Where it runs:** the service loads every word's selection columns (`id, createdAt, reviewCount, incorrectCount, lastReviewedAt`) and `selection.ts` decides in memory. A personal vocabulary is a few thousand words at most, and this keeps tiers and tie-breaking unit-testable in one place. If that ever grows large, only the data loading changes.
+- Tie-breaking compares `id` as lowercase strings, which matches PostgreSQL's uuid byte order.
+- A word deleted between selection and loading its fields is simply left out of the session.
 
 ## Answer normalization (`answerNormalization.ts`, pure)
-`normalize(s) = s.normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en')`. An answer is **correct** iff `normalize(answer) === normalize(word)`. `null`, `""` or whitespace-only means **skipped**. Runs of internal whitespace collapse to one space, so "look  after" matches "look after" (user decision 2026-12-01).
+`normalizeAnswer(s) = s.normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en')`. An answer is **correct** iff `normalize(answer) === normalize(word)`. `null`, `""` or whitespace-only means **skipped**. Runs of internal whitespace collapse to one space, so "look  after" matches "look after" (user decision 2026-12-01).
 
 ## Scoring (`scoring.ts`, pure)
 For each submitted item:
@@ -37,11 +40,19 @@ For each submitted item:
 - `totalQuestions` = submitted items whose vocabulary still exists.
 - `percentage = correctCount / totalQuestions × 100`, rounded to 1 decimal (`0` when `totalQuestions = 0`). Skipped items count in the total.
 - `now` is injected (one timestamp for the whole submission).
+- `submittedAnswer` in the result is the trimmed answer, or `null` when skipped.
+- Reviewing changes **only** the counters and `lastReviewedAt`. `updatedAt` keeps meaning "content last edited", so the counter update is raw SQL (Prisma's `@updatedAt` would bump it).
 
 ## Idempotent submission
 - The client generates `submissionId` (UUID) when the session starts and reuses it for every retry of that session's submit.
-- In **one transaction**: insert `ReviewSubmission(id = submissionId, totals, result)`, then apply all counter deltas with `UPDATE ... SET review_count = review_count + 1 ...` (relative increments, never read-modify-write).
-- If `submissionId` already exists (pre-check, or a unique violation from a concurrent request): roll back and return the **stored** result with `200` and `meta.replayed = true`. Counters change at most once.
+- Pre-check: if `submissionId` is already stored, return it (the common retry case; no transaction).
+- Otherwise, in **one transaction** (`review.repository.ts → recordSubmission`):
+  1. `SELECT … FROM vocabularies WHERE id = ANY(ids) ORDER BY id FOR UPDATE` locks the answered words. A word cannot be deleted or re-scored mid-way, and taking the locks in `id` order makes two submissions over the same words queue instead of deadlocking.
+  2. Score them with `scoring.ts` (the service passes it in as a callback, so business rules stay out of the repository).
+  3. Insert `ReviewSubmission(id = submissionId, totals, result)`.
+  4. One `UPDATE … SET review_count = review_count + 1, correct_count = correct_count + CASE …` for the answered words (relative increments, never read-modify-write).
+- A concurrent request with the same id that passed the pre-check fails at step 3 with a unique violation (`isUniqueViolationError`). Its transaction rolls back, and it returns the stored result with `200` and `meta.replayed = true`. Counters change at most once.
+- The stored `result` keeps each item's image **key**. The response turns it into a URL for the current request's origin, so a replay also works from another host. A stored result is validated with Zod when read back; an unreadable one is logged and returns `500 INTERNAL_ERROR`.
 - A replay returns the original result even if the new payload differs. The ID identifies the session, not the payload.
 - Vocabulary deleted between selection and submission: excluded from scoring and listed in `removedVocabularyIds`.
 
@@ -55,8 +66,8 @@ Body: `{ mode: 'group', groupIndex }` or `{ mode: 'random'|'mostMistaken'|'newes
 Errors: `400 VALIDATION_FAILED`, `422 REVIEW_GROUP_NOT_FOUND | REVIEW_QUANTITY_EXCEEDS_AVAILABLE | REVIEW_NO_WORDS_AVAILABLE`.
 
 ### `POST /review/submissions`
-Body: `{ submissionId: uuid, answers: [{ vocabularyId: uuid, answer: string | null }] }`. Between 1 and 200 answers with unique `vocabularyId`s; each answer ≤ 100 chars.
-`201` (first time) or `200` + `meta.replayed: true` (duplicate):
+Body: `{ submissionId: uuid, answers: [{ vocabularyId: uuid, answer: string | null }] }`. Between 1 and 200 answers with unique `vocabularyId`s (a repeat is reported at `answers.<i>.vocabularyId`, code `custom`); each answer ≤ 100 chars. UUIDs are accepted in any case and lower-cased.
+`201` + `meta.replayed: false` (first time) or `200` + `meta.replayed: true` (duplicate):
 ```jsonc
 { "data": {
   "submissionId": "…", "submittedAt": "ISO",
@@ -67,10 +78,16 @@ Body: `{ submissionId: uuid, answers: [{ vocabularyId: uuid, answer: string | nu
 } }
 ```
 
+## Code map
+`modules/review/`: `selection.ts`, `answerNormalization.ts`, `scoring.ts` (pure) · `review.schemas.ts` · `review.repository.ts` · `review.service.ts` · `review.mapper.ts` (questions without `word`) · `review.controller.ts` · `review.routes.ts`. The group size comes from `modules/settings/settings.repository.ts`.
+
 ## Tests
-See [testing.md](../Rules/testing.md#required-unit-coverage-spec-9): grouping, random without duplicates, most-mistaken tiers and tie-breaking, newest, normalization, scoring, skipped, duplicate submission (unit + concurrent integration).
+Required coverage: [testing.md](../Rules/testing.md#required-unit-coverage-spec-9).
+- Unit: `selection.test.ts` (grouping, shifts on add/delete, random without duplicates with a seeded RNG, most-mistaken tiers and tie-breaking, newest, eligible counts), `answerNormalization.test.ts`, `scoring.test.ts` (statuses, skipped, deleted words, percentage rounding), `review.schemas.test.ts`, `review.service.test.ts` (duplicate submission with an in-memory repository, corrupt stored result, mappers hide `word`).
+- Integration: `review.int.test.ts`: options; every mode against PostgreSQL; 422 errors; selection omits `word`; counters persisted with `updatedAt` unchanged; replay; 5 concurrent identical submissions → exactly one applied; a duplicate forced past the pre-check (held row lock) replays via the unique constraint; concurrent different submissions over the same words do not deadlock; deleted words reported.
 
 ## Decisions log
 - 2026-12-01: Most Mistaken = tier 1 mistaken, then tier 2 New, excluding reviewed-without-mistakes (user decision).
 - 2026-12-01: Sessions are not persisted. The `submissionId` idempotency key resolves "session state in frontend" vs. "no double counting".
 - 2026-12-01: The selection response omits the English word, so it is hidden until submission by construction.
+- 2026-12-02 (Phase 6): selection runs in memory over lightweight candidates; quantity capped at 200; reviewing does not change `updatedAt`; answered words are locked `FOR UPDATE` in id order during submission; `meta.replayed: false` is sent on first submission too.

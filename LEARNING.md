@@ -1,4 +1,4 @@
-# Learning Guide: English Helper (Phases 1–5)
+# Learning Guide: English Helper (Phases 1–6)
 
 A short, practical tour of what this project teaches about the PERN stack (PostgreSQL, Express, React, Node.js). The best way to learn: run the app, read the files in the order given, then do the exercises.
 
@@ -163,6 +163,34 @@ DATABASE (PostgreSQL)
 
 ---
 
+## Phase 6 — Business rules you can trust
+
+**Concepts:** pure functions for business rules · injecting time and randomness · idempotency keys · transactions and row locks · hiding data by construction.
+
+**Read (in this order):**
+1. [review/answerNormalization.ts](Backend/src/modules/review/answerNormalization.ts): three tiny functions that decide "is this answer right?"
+2. [review/selection.ts](Backend/src/modules/review/selection.ts): groups, random (Fisher–Yates), most mistaken (two tiers), newest. Note the `QUANTITY_STRATEGIES` table: one entry per mode
+3. [review/scoring.ts](Backend/src/modules/review/scoring.ts): from answers to totals and counter changes, without touching the database
+4. [review/review.service.ts](Backend/src/modules/review/review.service.ts): loads data, calls the pure modules, turns their failures into `AppError`s
+5. `recordSubmission` in [review/review.repository.ts](Backend/src/modules/review/review.repository.ts): the only place that writes statistics
+6. [review/review.mapper.ts](Backend/src/modules/review/review.mapper.ts): `ReviewQuestionDto` has no `word` field at all
+7. Tests: [selection.test.ts](Backend/src/modules/review/selection.test.ts), then [review.int.test.ts](Backend/tests/integration/review.int.test.ts) (look for "pre-check")
+
+**Why it's built this way**
+- **Rules as pure functions.** `selectWords` and `scoreSubmission` take data in and return decisions. They have no database, clock or `Math.random` inside, so 60+ unit tests run in milliseconds and every edge case (ties, empty vocabulary, deleted words) is one short test.
+- **Inject what changes.** The service receives `now()` and `random()`. In the app they are `new Date()` and `Math.random`; in tests they are fixed values or a seeded generator, so "random" results are reproducible.
+- **Idempotency key.** The WebApp creates a `submissionId` once per session and sends it with every retry. The database's primary key guarantees one record per id, so a double-click or a retry after a timeout can never count twice. The second request gets the stored result and `meta.replayed: true`.
+- **Pre-check + constraint.** The pre-check ("already stored?") handles the usual retry cheaply. It cannot stop two requests that arrive at the same moment; the unique constraint can. The integration test forces exactly that race by holding a row lock, and was checked to fail if the fallback is removed.
+- **Lock in a fixed order.** `FOR UPDATE … ORDER BY id` means two submissions over the same words wait for each other instead of deadlocking.
+- **Hide by construction.** The session API never sends the English word, so no UI bug or browser dev-tools trick can reveal it before submitting.
+
+**Try it** (in `Backend`, PowerShell):
+- In `selection.ts`, change the tier-1 comparator to sort `lastReviewedAt` descending. Run `npm test`. Which test names tell you what broke?
+- In `review.repository.ts`, delete the pre-check (`findStoredResult` before the transaction). Run `npm run test:integration`. Do the replay tests still pass? Why? (Hint: the constraint still catches duplicates.)
+- Call the API by hand: `GET http://127.0.0.1:3000/api/v1/review/options`, then `POST /review/selections` with `{"mode":"mostMistaken","quantity":3}`. Is `word` anywhere in the response?
+
+---
+
 ## Capstone exercise: add a `note` field
 
 Add an optional personal note (max 500 characters) to each word. It touches every layer, so it is the best way to check your understanding:
@@ -176,4 +204,4 @@ Add an optional personal note (max 500 characters) to each word. It touches ever
 
 You are done when `typecheck`, `lint`, `test`, `test:integration` and `build` all pass, and the note shows up in the browser.
 
-*(This is a practice exercise. Do it on a separate git branch, so it does not mix with the planned Phase 5 work.)*
+*(This is a practice exercise. Do it on a separate git branch, so it does not mix with the planned phase work.)*

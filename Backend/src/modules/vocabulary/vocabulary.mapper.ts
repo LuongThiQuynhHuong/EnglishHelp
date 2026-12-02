@@ -1,3 +1,5 @@
+import { toImageUrl } from '../../shared/http/requestUrl.js';
+
 import type { VocabularyRecord } from './vocabulary.repository.js';
 
 /** The API representation of a vocabulary (Backend/AI/Features/vocabulary.md). */
@@ -22,8 +24,7 @@ export function toVocabularyDto(record: VocabularyRecord, imageBaseUrl: string):
     word: record.word,
     vietnameseMeaning: record.vietnameseMeaning,
     englishMeaning: record.englishMeaning,
-    image:
-      record.imageKey === null ? null : `${imageBaseUrl}/${encodeURIComponent(record.imageKey)}`,
+    image: toImageUrl(imageBaseUrl, record.imageKey),
     createdAt: record.createdAt.toISOString(),
     updatedAt: record.updatedAt.toISOString(),
     reviewCount: record.reviewCount,

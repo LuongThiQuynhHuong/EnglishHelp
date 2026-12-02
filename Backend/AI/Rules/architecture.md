@@ -55,7 +55,9 @@ Backend/
 │       ├── health/             repository, service, routes
 │       ├── vocabulary/         routes, controller, service (incl. image lifecycle), repository, schemas, mapper
 │       ├── images/             ImageStorage interface, LocalImageStorage, validation, GET /images route
-│       └── review/  statistics/  settings/  backup/   (later phases)
+│       ├── review/             selection, answerNormalization, scoring (pure) + schemas, repository, service, mapper, controller, routes
+│       ├── settings/           repository (get; endpoints in Phase 8)
+│       └── statistics/  backup/   (later phases)
 ├── tests/integration/          *.int.test.ts + support/ (globalSetup, testContext, testDatabaseUrl)
 ├── tests/fixtures/             test-only data (e.g. signature-only image bytes)
 └── storage/images/             default IMAGE_STORAGE_DIR (gitignored user data)

@@ -70,3 +70,14 @@ export const SUPPORTED_LANGUAGES = ['en', 'vi'] as const;
 export const REVIEW_GROUP_SIZE_MIN = 5;
 export const REVIEW_GROUP_SIZE_MAX = 200;
 export const DEFAULT_REVIEW_GROUP_SIZE = 30;
+
+/**
+ * Most questions in one review session (selection quantity and submission answers). Equal to the
+ * largest group, so every group fits in one session.
+ */
+export const REVIEW_MAX_QUESTIONS = REVIEW_GROUP_SIZE_MAX;
+
+/** Selection modes. `group` takes a group index; the others take a quantity. */
+export const REVIEW_QUANTITY_MODES = ['random', 'mostMistaken', 'newest'] as const;
+export type ReviewQuantityMode = (typeof REVIEW_QUANTITY_MODES)[number];
+export type ReviewMode = 'group' | ReviewQuantityMode;

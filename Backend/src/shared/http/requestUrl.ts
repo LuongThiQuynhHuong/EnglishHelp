@@ -14,3 +14,8 @@ export function getImageBaseUrl(req: Request): string {
   const host = req.get('host') ?? 'localhost';
   return `${req.protocol}://${host}${API_PREFIX}/images`;
 }
+
+/** Absolute URL of a stored image, or null when there is none. The key itself stays internal. */
+export function toImageUrl(imageBaseUrl: string, imageKey: string | null): string | null {
+  return imageKey === null ? null : `${imageBaseUrl}/${encodeURIComponent(imageKey)}`;
+}

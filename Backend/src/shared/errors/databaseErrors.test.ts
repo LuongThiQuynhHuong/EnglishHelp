@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { isDatabaseUnavailableError } from './databaseErrors.js';
+import { isDatabaseUnavailableError, isUniqueViolationError } from './databaseErrors.js';
 
 /** Shapes captured from Prisma 7.10.1 + @prisma/adapter-pg (see databaseErrors.ts). */
 function prismaError(code: string, kind?: string) {
@@ -36,5 +36,23 @@ describe('isDatabaseUnavailableError', () => {
     ['null', null],
   ])('ignores %s', (_name, error) => {
     expect(isDatabaseUnavailableError(error)).toBe(false);
+  });
+});
+
+describe('isUniqueViolationError', () => {
+  it.each([
+    ['model query P2002', prismaError('P2002')],
+    ['raw query with adapter kind', prismaError('P2010', 'UniqueConstraintViolation')],
+  ])('detects %s', (_name, error) => {
+    expect(isUniqueViolationError(error)).toBe(true);
+  });
+
+  it.each([
+    ['record not found', prismaError('P2025')],
+    ['database unreachable', prismaError('P1001', 'DatabaseNotReachable')],
+    ['plain Error', new Error('boom')],
+    ['null', null],
+  ])('ignores %s', (_name, error) => {
+    expect(isUniqueViolationError(error)).toBe(false);
   });
 });

@@ -16,6 +16,11 @@ import { createHealthRouter } from './modules/health/health.routes.js';
 import { createHealthService } from './modules/health/health.service.js';
 import type { ImageStorage } from './modules/images/imageStorage.js';
 import { createImagesRouter } from './modules/images/images.routes.js';
+import { createReviewController } from './modules/review/review.controller.js';
+import { createReviewRepository } from './modules/review/review.repository.js';
+import { createReviewRouter } from './modules/review/review.routes.js';
+import { createReviewService } from './modules/review/review.service.js';
+import { createSettingsRepository } from './modules/settings/settings.repository.js';
 import { createVocabularyController } from './modules/vocabulary/vocabulary.controller.js';
 import { createVocabularyRepository } from './modules/vocabulary/vocabulary.repository.js';
 import { createVocabularyRouter } from './modules/vocabulary/vocabulary.routes.js';
@@ -119,6 +124,15 @@ function createApiRouter({ config, logger, prisma, imageStorage }: AppDependenci
   );
 
   router.use('/images', createImagesRouter(imageStorage));
+
+  const reviewService = createReviewService({
+    repository: createReviewRepository(prisma),
+    settings: createSettingsRepository(prisma),
+    now: () => new Date(),
+    random: Math.random,
+    logger,
+  });
+  router.use('/review', createReviewRouter(createReviewController(reviewService)));
 
   return router;
 }

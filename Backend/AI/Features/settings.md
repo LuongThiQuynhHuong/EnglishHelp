@@ -1,6 +1,6 @@
 # Feature: Settings
 
-**Status:** Planned (Phase 8) · UI: [WebApp settings](../../../WebApp/AI/Features/settings.md)
+**Status:** Planned (Phase 8). `settings.repository.ts → get()` already exists (Phase 6), because review groups need `reviewGroupSize`. · UI: [WebApp settings](../../../WebApp/AI/Features/settings.md)
 
 ## Requirements
 Persist the UI language and the review group size through the backend.

@@ -78,11 +78,11 @@ The migration also inserts the default settings row (`id 1`, `en`, `30`), so the
 ## Repositories
 - One repository per aggregate (`vocabulary.repository.ts`, `settings.repository.ts`, …). Only repositories import the Prisma client.
 - Repositories return plain typed objects (Prisma types or mapped domain types). They translate "not found" into `null` and let services decide whether that becomes `404`.
-- Sorting and tie-breaking that the spec defines (e.g. most mistaken) are expressed **in the query and also in the pure selection module**. Unit tests cover the pure version; integration tests confirm the query matches it.
+- Review ordering and tie-breaking (groups, most mistaken, newest) live **only** in the pure `review/selection.ts`, over candidates the repository loads ([review.md](../Features/review.md)). Integration tests confirm the results against PostgreSQL data.
 - Search: `ILIKE '%term%'` on `word`, `vietnamese_meaning` and `english_meaning`, with `%`/`_` in user input escaped. Accent-insensitive search (`unaccent`) and trigram indexes are possible later enhancements, not built now.
 
 ## Transactions
-- Review submission: insert `ReviewSubmission` **and** update every affected `Vocabulary` counter in one interactive transaction. A unique-key conflict on `ReviewSubmission.id` means a duplicate submission, so the transaction rolls back and the stored result is returned.
+- Review submission: lock the answered words (`FOR UPDATE … ORDER BY id`, so concurrent submissions queue instead of deadlocking), insert `ReviewSubmission`, **and** update every affected `Vocabulary` counter in one interactive transaction. A unique-key conflict on `ReviewSubmission.id` means a duplicate submission, so the transaction rolls back and the stored result is returned. The counter update is raw SQL so reviewing does not bump `updated_at` ([review.md](../Features/review.md#idempotent-submission)).
 - Import: all valid records are inserted in one transaction. Image files are written before it and deleted if it fails.
 - Image replace/delete: update the DB row first; delete the old file **after** commit. A failed file delete is logged and leaves an orphan file, never a broken reference.
 

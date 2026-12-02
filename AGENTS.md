@@ -61,7 +61,7 @@ Work happens in the phases listed below. After **each** phase:
 | 3 | Prisma schema and migrations, Docker Compose, Express foundation, `/health`, seed, integration-test harness | ✅ Done |
 | 4 | Vocabulary CRUD/list/detail/search API + WebApp integration | ✅ Done |
 | 5 | Image management + dictionary lookup | ✅ Done |
-| 6 | Review engine + unit tests | Planned |
+| 6 | Review engine + unit tests | ✅ Done |
 | 7 | Review UI, results, statistics, Home dashboard | Planned |
 | 8 | Settings + JSON import/export | Planned |
 | 9 | Integration testing, UI refinement, documentation sync | Planned |

@@ -40,6 +40,19 @@ export function isRecordNotFoundError(error: unknown): boolean {
   return isRecord(error) && error.code === 'P2025';
 }
 
+/**
+ * A unique constraint was violated (P2002, or the adapter's UniqueConstraintViolation kind).
+ * Used to detect a concurrent duplicate review submission.
+ */
+export function isUniqueViolationError(error: unknown): boolean {
+  if (!isRecord(error)) return false;
+  if (error.code === 'P2002') return true;
+  const meta = isRecord(error.meta) ? error.meta : undefined;
+  const adapterError = isRecord(meta?.driverAdapterError) ? meta.driverAdapterError : undefined;
+  const cause = isRecord(adapterError?.cause) ? adapterError.cause : undefined;
+  return cause?.kind === 'UniqueConstraintViolation';
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
