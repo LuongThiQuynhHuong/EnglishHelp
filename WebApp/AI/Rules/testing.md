@@ -8,6 +8,7 @@ Tooling: **Vitest** with `jsdom`, **@testing-library/react** and **@testing-libr
 - `server.deps.inline: [/@refinedev\//]` makes Refine go through Vite's resolver. Without it, Node loads a second copy of `react-router`, and Refine's hooks fail with "useLocation() may be used only in the context of a <Router>".
 - `unstubGlobals: true` restores `fetch` after each test.
 - `testTimeout: 15_000`: full-app page tests type into forms key by key, and the first one in a file pays for loading antd/Refine. Under parallel load that can exceed the 5 s default.
+- `configure({ asyncUtilTimeout: 5_000 })` in `setup.ts`: `findBy*`/`waitFor` wait up to 5 s, because pages are lazy-loaded and the first render in a file also imports the page module (over 1 s under full parallel load).
 - `URL.createObjectURL` is stubbed (`blob:test/<file name>`), because jsdom lacks it and the image picker uses it for previews.
 - File uploads: `userEvent.setup({ applyAccept: false })` + `user.upload(input, file)`. Disabling `applyAccept` proves the picker's own validation, since users can bypass `accept` in the file dialog. Multipart bodies are captured as `call.form` in `mockApi`.
 - Tests that need a clean `localStorage` clear it in `beforeEach`, because any language change writes the startup hint.
@@ -60,6 +61,14 @@ Mock HTTP at the `httpClient` / `fetch` boundary (`vi.fn()`). Do not add mock-se
 
 ## Manual end-to-end checklist
 Run before closing Phases 4, 7, 8 and 9, and record the results in the phase summary. Setup: PostgreSQL running, Backend `npm run dev`, WebApp `npm run dev`.
+
+**Phase 9 record (2026-12-02):** run against the production build (`vite preview`) and the built backend in headless Chrome:
+- ✅ 1 Connectivity: Home, Vocabulary, Review, Search and Settings render real data; no console errors or warnings.
+- ✅ 3 Backend stopped: the localized "not available" screen with Retry appears (recovery after restart not clicked in this run).
+- ✅ 11 Responsive (375px, mobile emulation): no horizontal scroll on Home, Vocabulary, Review setup, Review session and Settings; the menu-button overlap found here was fixed (see [ui-theme.md](ui-theme.md#layout-and-navigation)).
+- ✅ 7 (partly) Review: a session starts from setup; the English words are not in the page; Skip works. Submitting and double-click protection are covered by `ReviewFlow.test.tsx` and the backend integration tests, not by this browser run.
+- Covered by automated tests rather than the browser: 10 Export/import (`backup.int.test.ts`, `journey.int.test.ts`, `SettingsPage.test.tsx`).
+- Still to run by hand: 2, 4, 5, 6, 8, 9, 12, plus the interactive parts of 7 and 10.
 
 1. **Connectivity:** open `http://localhost:5173`. Home loads without console errors; the Network tab shows `/api/v1/health` returning `200`.
 2. **CRUD:** create a word with an image → it appears in the list and detail → edit it → delete it with confirmation → it is gone.

@@ -10,7 +10,7 @@ components/   presentational + small interactive pieces; props in, events out
 hooks/        feature hooks: wrap Refine hooks / TanStack Query / reducers, expose typed data + actions
 api/          feature API services: typed functions over the shared httpClient (one per endpoint)
 shared/api/   httpClient (fetch wrapper, envelope parsing, ApiError), error-code → i18n-key mapping
-app/          Refine wiring: dataProvider, i18nProvider, resources, routes, BackendStatusGate
+app/          Refine wiring: dataProvider, i18nProvider, resources, routes + layout, BackendStatusGate, SettingsLanguageSync
 ```
 Data flow: **UI → hooks/state → API services → REST API**. Components never call `fetch`, never build API URLs, and never contain business rules such as scoring or selection. Those live on the backend.
 
@@ -30,7 +30,7 @@ app/AppShell.tsx
                     <Refine dataProvider routerProvider i18nProvider notificationProvider resources options>
                       <BackendStatusGate>   GET /health; full-page localized error + Retry until it answers
                         <SettingsLanguageSync/>   GET /settings → the stored language wins
-                        <AppRoutes/>        all routes inside <ThemedLayout> (sider; drawer below lg)
+                        <AppRoutes/>        all routes inside <AppLayout> (ThemedLayout: sider, drawer below lg; phone header; Suspense)
                       <UnsavedChangesNotifier/>
 ```
 - `AppShell` holds everything except the router, so tests render it inside a memory data router (`createMemoryRouter`) at any path. Pages are still declared with `<Routes>` in `AppRoutes`; the data router exists for `useBlocker` (leave-review confirmation, including the Back button).
@@ -55,7 +55,7 @@ Main navigation order: **Home, Vocabulary, Review, Search, Settings**. Explain a
 ```text
 WebApp/src/
 ├── main.tsx · App.tsx
-├── app/            AppShell, AppRoutes, resources, i18nProvider, dataProvider, BackendStatusGate, queryRetry
+├── app/            AppShell, AppRoutes, AppLayout, lazyPage, resources, i18nProvider, dataProvider, BackendStatusGate, SettingsLanguageSync, queryRetry
 ├── config/         env.ts (Zod-validated import.meta.env), constants.ts (routes, limits, page size, debounce)
 ├── theme/          tokens.ts, antdTheme.ts, contrast.ts
 ├── i18n/           index.ts, resources.ts, languages.ts, locales/<lang>/<area>.json
@@ -82,6 +82,12 @@ A feature only creates the subfolders it needs. Imports from outside the current
 - Every data view handles loading, empty and error states. `ErrorState` shows the localized message and a Retry that refetches.
 - `apiRequest` and `apiDownload` (`shared/api/httpClient.ts`, for file responses such as the backup export) are the only `fetch` callers. A `FormData` body is sent as multipart (the browser sets the boundary); anything else is sent as JSON. Every failure becomes an `ApiError`: `kind: 'network'` (no response), `'api'` (error envelope with `code`, `status`, `details`) or `'invalid-response'`. `shared/api/errorMessages.ts` turns it into text (see [i18n.md](i18n.md#backend-error-codes)).
 - The data provider wraps failures in `DataProviderError` (a real `Error` implementing Refine's `HttpError`): translated `message`, `statusCode` (0 = unreachable), field `errors`, and the original `apiError`.
+
+## Bundling and code splitting
+- **Pages are lazy:** every route page is loaded with `lazyPage(() => import('…'), 'PageName')` (`app/lazyPage.ts`, `React.lazy` for named exports). The `Suspense` boundary sits inside `AppLayout`, so the menu stays visible while a page's chunk loads. The review layout (session provider) and `NotFoundPage` stay eager.
+- **Vendor chunks** (`vite.config.ts` → `build.rolldownOptions.output.codeSplitting.groups`): `react` (react, react-dom, react-router, scheduler), `antd` (antd, @ant-design, rc-*, dayjs), `refine` (@refinedev, @tanstack), `vendor` (everything else). Libraries change rarely, so browsers keep them cached across app updates.
+- Result (Phase 9): app entry ≈ 17 KB, pages 1–7 KB each; `antd` ≈ 1.06 MB (326 KB gzipped), `refine` ≈ 343 KB, `react` ≈ 313 KB, `vendor` ≈ 143 KB. `chunkSizeWarningLimit` is 1200 KB, so the warning only fires if a chunk grows beyond the expected Ant Design size.
+- `main.tsx` imports `antd/dist/reset.css` (Ant Design's CSS reset: no body margin, `box-sizing: border-box`).
 
 ## Configuration
 `src/config/env.ts` validates `import.meta.env` with Zod at startup: `VITE_API_BASE_URL` must be an http(s) URL (default `http://localhost:3000/api/v1`; a trailing slash is removed). The optional HTTPS dev-server cert paths `DEV_HTTPS_CERT_PATH` / `DEV_HTTPS_KEY_PATH` deliberately have **no** `VITE_` prefix: they are read only in `vite.config.ts` (Node side), and Vite never exposes non-`VITE_` variables to browser code. Both or neither must be set. See [Backend local-setup.md](../../../Backend/AI/Rules/local-setup.md#optional-https).

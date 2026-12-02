@@ -64,7 +64,7 @@ Work happens in the phases listed below. After **each** phase:
 | 6 | Review engine + unit tests | ✅ Done |
 | 7 | Review UI, results, statistics, Home dashboard | ✅ Done |
 | 8 | Settings + JSON import/export | ✅ Done |
-| 9 | Integration testing, UI refinement, documentation sync | Planned |
+| 9 | Integration testing, UI refinement, documentation sync | ✅ Done |
 
 ## Commands
 Run these from inside the project folder (`cd Backend` or `cd WebApp`). Requirements: Node.js ≥ 22.12 and npm. The backend also needs Docker Desktop (running) or an existing PostgreSQL. Full setup and all `db:*` commands are in [Backend/AI/Rules/local-setup.md](Backend/AI/Rules/local-setup.md).

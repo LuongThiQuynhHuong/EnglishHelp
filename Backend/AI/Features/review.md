@@ -1,6 +1,6 @@
 # Feature: Review Engine (selection, scoring, statistics)
 
-**Status:** ✅ Engine and API done (Phase 6) · UI planned (Phase 7) · UI: [WebApp review](../../../WebApp/AI/Features/review.md)
+**Status:** ✅ Implemented (engine and API Phase 6, UI Phase 7) · UI: [WebApp review](../../../WebApp/AI/Features/review.md)
 
 ## Overview
 1. The client asks for **options** (groups, eligible counts) and picks a mode and quantity.

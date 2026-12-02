@@ -1,10 +1,17 @@
 import '@/i18n/index.ts';
 
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { afterEach } from 'vitest';
 
 import { DEFAULT_LANGUAGE } from '@/config/constants.ts';
 import { i18n } from '@/i18n/index.ts';
+
+/**
+ * `findBy*` / `waitFor` wait up to 5 s instead of 1 s. Pages are lazy-loaded (src/app/lazyPage.ts),
+ * so the first render in a test file also imports the page module; under full parallel load
+ * that alone can take over a second. Passing tests are not slowed down by a longer limit.
+ */
+configure({ asyncUtilTimeout: 5_000 });
 
 /** Viewport width the tests pretend to have: desktop, so the sider menu is rendered inline. */
 const TEST_VIEWPORT_WIDTH = 1280;

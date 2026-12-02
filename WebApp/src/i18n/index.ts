@@ -16,7 +16,8 @@ import { resources } from './resources.ts';
  * i18next setup. Imported once for its side effect (main.tsx, test setup) before React renders.
  *
  * Resources are bundled JSON, so initialization is synchronous and works offline. The starting
- * language is the last-used one (startup hint) until the backend settings load (Phase 8).
+ * language is the last-used one (startup hint) until the backend settings load
+ * (app/SettingsLanguageSync.tsx).
  */
 void i18n.use(initReactI18next).init({
   resources,

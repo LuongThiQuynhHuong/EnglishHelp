@@ -82,6 +82,13 @@ export const dimensions = {
   numberInputWidth: 160,
   /** Short selects (language). */
   selectMinWidth: 200,
+  /**
+   * Header height on phones. Must equal the offset at which Refine's ThemedSider pins its
+   * drawer (menu) button (64px), so the button sits just below the header.
+   */
+  mobileHeaderHeight: 64,
+  /** Hairline borders drawn by our own components (antd draws its own). */
+  borderWidth: 1,
   /** Review answer input: wide enough for phrases, full width on phones. */
   answerInputMaxWidth: 480,
 } as const;

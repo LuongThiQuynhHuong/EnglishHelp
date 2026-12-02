@@ -23,7 +23,7 @@ Supporting tokens (all contrast-checked):
 | `borderSubtle` | `#E3E7DF` | Decorative dividers only (interactive borders use `secondary`) |
 | `success` / `warning` / `error` / `info` | `#2E7D32` / `#8A5300` / `#C62828` / `#1F6FB2` | Status text and icons |
 
-Other token groups: typography (system font stack, so no network fonts; base size **16px** for readability), a 4px-based `spacing` scale, `radius`, `shadows`, and `dimensions` (40px controls for touch, content max width 1200px).
+Other token groups: typography (system font stack, so no network fonts; base size **16px** for readability), a 4px-based `spacing` scale, `radius`, `shadows`, and `dimensions` (40px controls for touch, content max width 1200px, phone header height, input widths, hairline border width).
 
 ### Ant Design overrides (`antdTheme.ts`)
 Ant Design renders some text in `colorPrimary` by default. These overrides keep it readable; add one whenever a new component shows primary-colored text:
@@ -50,7 +50,8 @@ Ant Design renders some text in `colorPrimary` by default. These overrides keep 
 `src/theme/contrast.test.ts` enforces every pair above. A new color pair must be added both here and to that test.
 
 ## Layout and navigation
-- Refine `ThemedLayout` with a sider menu: **Home, Vocabulary, Review, Search, Settings**. On small screens (below the antd `md` breakpoint) the sider collapses into a drawer.
+- `AppLayout` (Refine `ThemedLayout`) with a sider menu: **Home, Vocabulary, Review, Search, Settings**. Below the antd `lg` breakpoint the sider becomes a drawer, opened by a floating menu button.
+- **Phones:** Refine pins that menu button 64px from the top, where its header would be, but its header only renders for logged-in users. `AppLayout` therefore renders its own phone-only header (`dimensions.mobileHeaderHeight`, app title), and the page content starts below the button (`controlHeight + spacing.xs`). Verified at 375px in headless Chrome (Phase 9): no horizontal scrolling, nothing overlapped.
 - Content width is capped for readability on large screens. Forms use a single column on mobile.
 - The review session is usable one-handed on a phone: large answer input, the primary action within thumb reach.
 

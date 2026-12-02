@@ -47,7 +47,7 @@ A record is **invalid** if any of these hold:
 - the same field rules as [vocabulary](vocabulary.md#business-rules) fail (required fields, lengths, after trimming);
 - `id` is not a UUID, or the timestamps are not ISO-8601;
 - statistics are negative or non-integer, or inconsistent: `correctCount + incorrectCount ≠ reviewCount`, or `lastReviewedAt` is null while `reviewCount > 0` (or vice versa);
-- `image` is present but fails the [image validation](images.md#validation) after base64 decoding (size limit = `IMAGE_MAX_BYTES`; MIME type, file-name extension and signature must agree).
+- `image` is present but fails the [image validation](images.md#validation-imagevalidationts-pure) after base64 decoding (size limit = `IMAGE_MAX_BYTES`; MIME type, file-name extension and signature must agree).
 
 Details: text is trimmed before length checks (the same Zod field rules as the API, shared via `vocabularyTextFields`); IDs may be in any case and are stored lower-case; timestamps are ISO-8601 with `Z` or an offset; counters are integers `0 … 2³¹−1`; base64 must be strict (no stray characters); a missing `image` key means no image; unknown extra fields are ignored. `field` in the issue is the first failing field path.
 

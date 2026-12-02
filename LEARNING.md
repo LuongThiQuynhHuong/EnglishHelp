@@ -1,4 +1,4 @@
-# Learning Guide: English Helper (Phases 1–8)
+# Learning Guide: English Helper (Phases 1–9)
 
 A short, practical tour of what this project teaches about the PERN stack (PostgreSQL, Express, React, Node.js). The best way to learn: run the app, read the files in the order given, then do the exercises.
 
@@ -246,6 +246,30 @@ DATABASE (PostgreSQL)
 - Export a backup, open it in an editor, change one word's `correctCount` so the numbers no longer add up, and import it. Which issue is reported, and for which record number?
 - Import the same unmodified backup twice. Why is every record a duplicate the second time, and which rule caught it (`DUPLICATE_ID` or `DUPLICATE_WORD`)?
 - In `backup.service.ts`, remove the `removeQuietly(savedKeys)` call. Which unit test fails, and what would a user find in `Backend/storage/images` after a failed import?
+
+---
+
+## Phase 9 — Shipping quality: bundle size, real browsers, whole journeys
+
+**Concepts:** route-level code splitting · vendor chunks and caching · `Suspense` · checking the real build in a real browser · an end-to-end integration test · keeping docs true.
+
+**Read:**
+1. [app/lazyPage.ts](WebApp/src/app/lazyPage.ts) and the top of [app/AppRoutes.tsx](WebApp/src/app/AppRoutes.tsx): each page becomes its own file in `dist/`
+2. `VENDOR_CHUNK_GROUPS` in [vite.config.ts](WebApp/vite.config.ts): libraries in their own long-cached files
+3. [app/AppLayout.tsx](WebApp/src/app/AppLayout.tsx): the `Suspense` boundary, and the phone header that fixed a real layout bug
+4. [tests/integration/journey.int.test.ts](Backend/tests/integration/journey.int.test.ts): six steps that only pass if every feature works with the others
+
+**Why it's built this way**
+- **Download what you use.** Before: one 1.9 MB JavaScript file. After: a 17 KB entry, a few KB per page, and library chunks the browser keeps cached when only app code changes. Run `npm run build` in `WebApp` and read the list of files it prints.
+- **`Suspense` inside the layout,** not around it: while a page's code loads, the menu stays on screen and only the content area shows a skeleton.
+- **Tests in jsdom are not a browser.** jsdom has no real layout, so a button covering content on phones can't fail a unit test. The production build was opened in headless Chrome at 375px, which showed Refine's menu button covering the page. The fix was a small phone header; the cause is explained in the `AppLayout` comment.
+- **Unit tests prove rules, a journey test proves the product.** Each feature has its own tests. `journey.int.test.ts` adds words, reviews, checks the dashboard, exports, wipes, imports, and checks the numbers are identical, all through HTTP, like the WebApp.
+- **Docs are code.** Every relative link in the Markdown docs was checked by a script, and each feature doc's status, code map and decisions match what was built.
+
+**Try it:**
+- In `WebApp`, run `npm run build` and note the size of `antd-*.js`. Change one translation text and build again: which file names change, and which stay the same (and stay cached)?
+- In Chrome DevTools, open the Network tab, load Home, then click Settings. Which new `.js` file is downloaded on that click?
+- Remove `<MobileHeader />` (pass no `Header` to `ThemedLayout`), run `npm run dev`, and switch DevTools to a phone size. What does the menu button cover?
 
 ---
 
