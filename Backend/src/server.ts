@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import type { Express } from 'express';
 
@@ -11,14 +13,26 @@ import { createLogger, type Logger } from './lib/logger.js';
 import { createPrismaClient } from './lib/prisma.js';
 import { createHealthRepository } from './modules/health/health.repository.js';
 import { createHealthService } from './modules/health/health.service.js';
+import { createLocalImageStorage } from './modules/images/localImageStorage.js';
 
 /**
  * Composition root and process entry point: the only module that reads `env` and creates the
- * real dependencies (logger, database client), then starts HTTP(S) and handles shutdown.
+ * real dependencies (logger, database client, image storage), then starts HTTP(S) and handles
+ * shutdown.
  */
+
+/** The Backend folder (parent of src/ in dev, of dist/ when built): base for relative paths. */
+const BACKEND_ROOT = fileURLToPath(new URL('..', import.meta.url));
+
 const logger = createLogger(env.NODE_ENV);
 const prisma = createPrismaClient(env.DATABASE_URL);
-const app = createApp({ config: { corsOrigins: env.CORS_ORIGINS }, logger, prisma });
+const imageStorage = createLocalImageStorage(resolve(BACKEND_ROOT, env.IMAGE_STORAGE_DIR));
+const app = createApp({
+  config: { corsOrigins: env.CORS_ORIGINS, imageMaxBytes: env.IMAGE_MAX_BYTES },
+  logger,
+  prisma,
+  imageStorage,
+});
 
 const { server, protocol } = createHttpServer(app, env, logger);
 

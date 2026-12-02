@@ -75,4 +75,7 @@ export const dimensions = {
   siderWidth: 220,
   /** Caps line length on wide screens for readability. */
   contentMaxWidth: 1200,
+  /** Vocabulary images: form preview and detail page. */
+  imagePreviewMaxWidth: 320,
+  imagePreviewMaxHeight: 240,
 } as const;

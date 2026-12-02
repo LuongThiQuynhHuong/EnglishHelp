@@ -7,7 +7,7 @@ describe('GET /api/v1/health', () => {
   const context = createTestContext();
 
   afterAll(async () => {
-    await context.prisma.$disconnect();
+    await context.dispose();
   });
 
   it('returns 200 with database up', async () => {
@@ -37,7 +37,7 @@ describe('GET /api/v1/health', () => {
         },
       });
     } finally {
-      await unreachable.prisma.$disconnect();
+      await unreachable.dispose();
     }
   });
 });

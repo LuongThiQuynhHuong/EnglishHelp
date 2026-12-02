@@ -16,8 +16,24 @@ describe('parseEnv', () => {
         PORT: 3000,
         DATABASE_URL,
         CORS_ORIGINS: ['http://localhost:5173'],
+        IMAGE_STORAGE_DIR: 'storage/images',
+        IMAGE_MAX_BYTES: 5 * 1024 * 1024,
       },
     });
+  });
+
+  it('accepts a custom image folder and size limit, but caps the limit', () => {
+    const result = parseEnv({
+      DATABASE_URL,
+      IMAGE_STORAGE_DIR: 'D:/data/img',
+      IMAGE_MAX_BYTES: '1048576',
+    });
+
+    expect(result.ok && [result.env.IMAGE_STORAGE_DIR, result.env.IMAGE_MAX_BYTES]).toEqual([
+      'D:/data/img',
+      1048576,
+    ]);
+    expect(parseEnv({ DATABASE_URL, IMAGE_MAX_BYTES: String(21 * 1024 * 1024) }).ok).toBe(false);
   });
 
   it('coerces PORT from a string', () => {

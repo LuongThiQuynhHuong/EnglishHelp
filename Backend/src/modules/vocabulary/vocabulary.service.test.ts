@@ -29,14 +29,25 @@ function fakeRepository(overrides: Partial<VocabularyRepository> = {}): Vocabula
     create: vi.fn(() => Promise.resolve(record)),
     update: vi.fn(() => Promise.resolve(record)),
     delete: vi.fn(() => Promise.resolve(record)),
+    replaceImageKey: vi.fn(() => Promise.resolve({ record, previousKey: null })),
     ...overrides,
   };
+}
+
+/** Text-field behavior only; the image lifecycle is covered in vocabulary.image.test.ts. */
+function serviceWith(repository: VocabularyRepository) {
+  return createVocabularyService({
+    repository,
+    imageStorage: { save: vi.fn(), read: vi.fn(), remove: vi.fn() },
+    maxImageBytes: 1024,
+    logger: { warn: vi.fn() },
+  });
 }
 
 describe('vocabulary service', () => {
   it('translates page/pageSize into skip/take and returns pagination meta', async () => {
     const list = vi.fn(() => Promise.resolve({ items: [record], total: 41 }));
-    const service = createVocabularyService({ repository: fakeRepository({ list }) });
+    const service = serviceWith(fakeRepository({ list }));
 
     const result = await service.list({
       q: 'app',
@@ -61,13 +72,13 @@ describe('vocabulary service', () => {
     ['update', (s: ReturnType<typeof createVocabularyService>) => s.update(ID, { word: 'x' })],
     ['delete', (s: ReturnType<typeof createVocabularyService>) => s.delete(ID)],
   ])('%s throws VOCABULARY_NOT_FOUND for an unknown id', async (_name, call) => {
-    const service = createVocabularyService({
-      repository: fakeRepository({
+    const service = serviceWith(
+      fakeRepository({
         findById: () => Promise.resolve(null),
         update: () => Promise.resolve(null),
         delete: () => Promise.resolve(null),
       }),
-    });
+    );
 
     const error: unknown = await call(service).catch((thrown: unknown) => thrown);
 

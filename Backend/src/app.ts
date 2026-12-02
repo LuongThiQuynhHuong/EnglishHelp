@@ -9,10 +9,13 @@ import { API_PREFIX, HEALTH_DB_TIMEOUT_MS, JSON_BODY_LIMIT } from './config/cons
 import type { Logger } from './lib/logger.js';
 import type { PrismaClient } from './lib/prisma.js';
 import { errorHandler } from './middleware/errorHandler.js';
+import { createImageUploadMiddleware } from './middleware/imageUpload.js';
 import { notFoundHandler } from './middleware/notFound.js';
 import { createHealthRepository } from './modules/health/health.repository.js';
 import { createHealthRouter } from './modules/health/health.routes.js';
 import { createHealthService } from './modules/health/health.service.js';
+import type { ImageStorage } from './modules/images/imageStorage.js';
+import { createImagesRouter } from './modules/images/images.routes.js';
 import { createVocabularyController } from './modules/vocabulary/vocabulary.controller.js';
 import { createVocabularyRepository } from './modules/vocabulary/vocabulary.repository.js';
 import { createVocabularyRouter } from './modules/vocabulary/vocabulary.routes.js';
@@ -21,25 +24,30 @@ import { createVocabularyService } from './modules/vocabulary/vocabulary.service
 export interface AppConfig {
   /** Exact browser origins allowed by CORS (from CORS_ORIGINS). */
   corsOrigins: readonly string[];
+  /** Per-image upload limit in bytes (from IMAGE_MAX_BYTES). */
+  imageMaxBytes: number;
 }
 
 export interface AppDependencies {
   config: AppConfig;
   logger: Logger;
   prisma: PrismaClient;
+  imageStorage: ImageStorage;
 }
 
 /**
  * Builds the Express application WITHOUT listening on a port.
  *
- * Why a factory: everything the app needs is passed in (config, logger, database client), so
- * integration tests mount the real app in-process with a test database, and nothing here reads
- * `process.env`. `server.ts` is the composition root that creates the real dependencies.
+ * Why a factory: everything the app needs is passed in (config, logger, database client, image
+ * storage), so integration tests mount the real app in-process with a test database and a
+ * temporary image folder, and nothing here reads `process.env`. `server.ts` is the composition
+ * root that creates the real dependencies.
  *
  * Middleware order matters: security headers and CORS first, then request logging (so every
  * request gets an id), body parsing, routes, 404, and finally the central error handler.
  */
-export function createApp({ config, logger, prisma }: AppDependencies): Express {
+export function createApp(dependencies: AppDependencies): Express {
+  const { config, logger } = dependencies;
   const app = express();
   app.disable('x-powered-by');
 
@@ -78,7 +86,7 @@ export function createApp({ config, logger, prisma }: AppDependencies): Express 
   );
   app.use(express.json({ limit: JSON_BODY_LIMIT }));
 
-  app.use(API_PREFIX, createApiRouter(prisma));
+  app.use(API_PREFIX, createApiRouter(dependencies));
 
   app.use(notFoundHandler);
   app.use(errorHandler);
@@ -87,7 +95,7 @@ export function createApp({ config, logger, prisma }: AppDependencies): Express 
 }
 
 /** All /api/v1 routes. Each feature module contributes one router. */
-function createApiRouter(prisma: PrismaClient): Router {
+function createApiRouter({ config, logger, prisma, imageStorage }: AppDependencies): Router {
   const router = Router();
 
   const healthService = createHealthService({
@@ -98,11 +106,19 @@ function createApiRouter(prisma: PrismaClient): Router {
 
   const vocabularyService = createVocabularyService({
     repository: createVocabularyRepository(prisma),
+    imageStorage,
+    maxImageBytes: config.imageMaxBytes,
+    logger,
   });
   router.use(
     '/vocabularies',
-    createVocabularyRouter(createVocabularyController(vocabularyService)),
+    createVocabularyRouter(
+      createVocabularyController(vocabularyService),
+      createImageUploadMiddleware(config.imageMaxBytes),
+    ),
   );
+
+  router.use('/images', createImagesRouter(imageStorage));
 
   return router;
 }

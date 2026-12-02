@@ -5,7 +5,10 @@ export interface MockRequest {
   method: string;
   path: string;
   query: URLSearchParams;
+  /** Parsed JSON body (undefined for multipart or no body). */
   body: unknown;
+  /** Multipart body (file uploads). */
+  form: FormData | undefined;
 }
 
 export type MockResponse = { status?: number; body?: unknown } | 'network-error';
@@ -31,6 +34,7 @@ export function mockApi(...handlers: MockHandler[]) {
         : url.pathname,
       query: url.searchParams,
       body: typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined,
+      form: init?.body instanceof FormData ? init.body : undefined,
     };
     calls.push(request);
 

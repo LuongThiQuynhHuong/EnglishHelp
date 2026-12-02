@@ -5,10 +5,11 @@ import { createTestContext, TEST_ALLOWED_ORIGIN } from './support/testContext.js
 
 /** Cross-cutting HTTP behavior every endpoint inherits from createApp(). */
 describe('HTTP foundation', () => {
-  const { app, prisma } = createTestContext();
+  const context = createTestContext();
+  const { app } = context;
 
   afterAll(async () => {
-    await prisma.$disconnect();
+    await context.dispose();
   });
 
   describe('unknown routes', () => {

@@ -41,6 +41,13 @@ Object.defineProperty(window, 'matchMedia', {
     }) satisfies MediaQueryList,
 });
 
+// jsdom has no object URLs; the image picker uses them for local previews.
+Object.defineProperty(URL, 'createObjectURL', {
+  writable: true,
+  value: (blob: Blob) => `blob:test/${blob instanceof File ? blob.name : 'blob'}`,
+});
+Object.defineProperty(URL, 'revokeObjectURL', { writable: true, value: () => undefined });
+
 afterEach(async () => {
   cleanup();
   window.localStorage.clear();

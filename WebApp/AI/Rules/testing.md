@@ -7,6 +7,9 @@ Tooling: **Vitest** with `jsdom`, **@testing-library/react** and **@testing-libr
 - The setup initializes i18n, polyfills `window.matchMedia` as a **1280px desktop** viewport (so Refine's sider renders inline, not as a drawer), and after each test cleans up the DOM, clears `localStorage` and resets the language to English.
 - `server.deps.inline: [/@refinedev\//]` makes Refine go through Vite's resolver. Without it, Node loads a second copy of `react-router`, and Refine's hooks fail with "useLocation() may be used only in the context of a <Router>".
 - `unstubGlobals: true` restores `fetch` after each test.
+- `testTimeout: 15_000`: full-app page tests type into forms key by key, and the first one in a file pays for loading antd/Refine. Under parallel load that can exceed the 5 s default.
+- `URL.createObjectURL` is stubbed (`blob:test/<file name>`), because jsdom lacks it and the image picker uses it for previews.
+- File uploads: `userEvent.setup({ applyAccept: false })` + `user.upload(input, file)`. Disabling `applyAccept` proves the picker's own validation, since users can bypass `accept` in the file dialog. Multipart bodies are captured as `call.form` in `mockApi`.
 - Tests that need a clean `localStorage` clear it in `beforeEach`, because any language change writes the startup hint.
 
 ## Fake backend for page tests (`src/test/`)
@@ -29,12 +32,12 @@ expect(currentLocation.pathname).toBe('/vocabulary/…');      // assert navigat
 - Set `DEBUG_PRINT_LIMIT=0` when running tests to keep failure output short (testing-library otherwise prints the whole DOM).
 
 ## Current coverage
-`theme/contrast.test.ts` (WCAG pairs) · `i18n/resources.test.ts` (key/variable parity) · `i18n/languages.test.ts` · `app/i18nProvider.test.ts` · `app/queryRetry.test.ts` · `app/dataProvider.test.ts` · `shared/api/httpClient.test.ts` · `shared/api/errorMessages.test.ts` · `shared/utils/highlight.test.ts` · `app/AppShell.test.tsx` (menu order, every route, Vietnamese switch, 404, backend unreachable + Retry, database down) · `features/vocabulary/pages/VocabularyPages.test.tsx` · `features/search/pages/SearchPage.test.tsx`.
+`theme/contrast.test.ts` (WCAG pairs) · `i18n/resources.test.ts` (key/variable parity) · `i18n/languages.test.ts` · `app/i18nProvider.test.ts` · `app/queryRetry.test.ts` · `app/dataProvider.test.ts` · `shared/api/httpClient.test.ts` · `shared/api/errorMessages.test.ts` · `shared/utils/highlight.test.ts` · `app/AppShell.test.tsx` (menu order, every route, Vietnamese switch, 404, backend unreachable + Retry, database down) · `features/vocabulary/pages/VocabularyPages.test.tsx` · `features/vocabulary/pages/VocabularyImages.test.tsx` · `features/vocabulary/imageFile.test.ts` · `features/dictionary/dictionaryLinks.test.ts` · `features/search/pages/SearchPage.test.tsx`.
 
 ## What to test
 | Area | Tests |
 |---|---|
-| `dictionaryLinks.ts` | Correct Oxford/Cambridge URLs; encoding of spaces, apostrophes and non-ASCII |
+| `dictionaryLinks.ts` | ✅ Correct Oxford/Cambridge URLs; encoding of spaces, apostrophes, `&=#` and non-ASCII |
 | Review session reducer | Every transition: navigation bounds, change answer, skip then revisit, submit lifecycle, reset, `submissionId` stable across retries |
 | `httpClient` / `errorMessages` | Envelope parsing; network failure → `ApiError{kind:'network'}`; code → translation key mapping; unknown code fallback |
 | Data provider | Refine params (pagination, sorters, filters/`q`) → query string; response → `{ data, total }` |

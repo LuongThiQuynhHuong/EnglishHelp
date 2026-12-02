@@ -35,6 +35,18 @@ describe('apiRequest', () => {
     expect(headers['Content-Type']).toBe('application/json');
   });
 
+  it('sends FormData as multipart, letting the browser set the Content-Type boundary', async () => {
+    const { calls, fetchMock } = mockApi(route('PUT', '/vocabularies/1/image', ok({ id: '1' })));
+    const form = new FormData();
+    form.append('image', new File(['x'], 'a.png', { type: 'image/png' }));
+
+    await apiRequest('/vocabularies/1/image', { method: 'PUT', body: form });
+
+    expect(calls[0]?.form?.get('image')).toBeInstanceOf(File);
+    const headers = fetchMock.mock.calls[0]?.[1]?.headers as Record<string, string>;
+    expect(headers['Content-Type']).toBeUndefined();
+  });
+
   it('resolves 204 No Content without a body', async () => {
     mockApi(route('DELETE', '/vocabularies/1', { status: 204 }));
 

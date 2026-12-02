@@ -1,6 +1,7 @@
 import { useForm } from '@refinedev/antd';
 import type { HttpError } from '@refinedev/core';
 import { Skeleton } from 'antd';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router';
 
@@ -9,15 +10,22 @@ import { ErrorState } from '@/shared/components/ErrorState.tsx';
 import { Page } from '@/shared/components/Page.tsx';
 
 import { VocabularyForm } from '../components/VocabularyForm.tsx';
+import { useFinishVocabularySave } from '../hooks/useFinishVocabularySave.ts';
 import { useVocabularyNotifications } from '../hooks/useVocabularyNotifications.ts';
-import type { Vocabulary, VocabularyFormValues } from '../types.ts';
+import type { ImageChange, Vocabulary, VocabularyFormValues } from '../types.ts';
 
-/** Edit a word's text. Only changed fields matter to the API (PATCH); counters are not editable. */
+/**
+ * Edit a word: PATCH the text, then apply the image change (replace / remove), then open the
+ * detail page. Counters are not editable.
+ */
 export function VocabularyEditPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { id = '' } = useParams<{ id: string }>();
   const notifications = useVocabularyNotifications();
+  const finishSave = useFinishVocabularySave();
+  const [imageChange, setImageChange] = useState<ImageChange>({ type: 'keep' });
+
   const { formProps, saveButtonProps, query } = useForm<
     Vocabulary,
     HttpError,
@@ -26,13 +34,17 @@ export function VocabularyEditPage() {
     resource: VOCABULARY_RESOURCE,
     action: 'edit',
     id,
-    redirect: 'show',
+    redirect: false,
     successNotification: notifications.success('updated'),
     errorNotification: notifications.error,
+    onMutationSuccess: ({ data }) => void finishSave(data, imageChange),
   });
 
-  const word = query?.data?.data.word;
-  const title = word === undefined ? t('common.edit') : t('vocabulary.editTitle', { word });
+  const vocabulary = query?.data?.data;
+  const title =
+    vocabulary === undefined
+      ? t('common.edit')
+      : t('vocabulary.editTitle', { word: vocabulary.word });
 
   if (query?.isError) {
     return (
@@ -55,6 +67,11 @@ export function VocabularyEditPage() {
           formProps={formProps}
           saveButtonProps={saveButtonProps}
           onCancel={() => void navigate(VOCABULARY_ROUTES.show(id))}
+          image={{
+            currentUrl: vocabulary?.image ?? null,
+            change: imageChange,
+            onChange: setImageChange,
+          }}
         />
       )}
     </Page>

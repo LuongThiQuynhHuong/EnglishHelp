@@ -46,6 +46,27 @@ export const VOCABULARY_LIMITS = {
   englishMeaningMax: 1000,
 } as const;
 
+/**
+ * Image upload limits, mirrored from the backend (IMAGE_TYPES, IMAGE_MAX_BYTES) for instant
+ * feedback before uploading. The backend re-validates MIME type, extension and file signature.
+ */
+export const IMAGE_UPLOAD = {
+  field: 'image',
+  maxBytes: 5 * 1024 * 1024,
+  acceptedTypes: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
+} as const;
+
+/**
+ * Dictionary search URLs; the encoded word is appended. Using the sites' search endpoints means
+ * phrases ("look after") and inflected forms are resolved by the dictionary itself.
+ */
+export const DICTIONARIES = {
+  oxford: { searchUrl: 'https://www.oxfordlearnersdictionaries.com/search/english/?q=' },
+  cambridge: {
+    searchUrl: 'https://dictionary.cambridge.org/search/direct/?datasetsearch=english&q=',
+  },
+} as const;
+
 /** Rows per page in the vocabulary table and search results. */
 export const DEFAULT_PAGE_SIZE = 20;
 

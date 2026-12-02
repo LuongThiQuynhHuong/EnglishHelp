@@ -14,7 +14,7 @@ export interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
   /** Undefined, null and empty-string values are omitted from the query string. */
   query?: Record<string, QueryValue>;
-  /** Serialized as JSON. */
+  /** Serialized as JSON, except FormData, which is sent as multipart (file uploads). */
   body?: unknown;
   signal?: AbortSignal;
 }
@@ -34,6 +34,8 @@ export async function apiRequest<T>(
   { method = 'GET', query, body, signal }: RequestOptions = {},
 ): Promise<ApiResponse<T>> {
   const url = buildUrl(path, query);
+  // For FormData the browser must set Content-Type itself (it adds the multipart boundary).
+  const isMultipart = body instanceof FormData;
 
   let response: Response;
   try {
@@ -42,9 +44,9 @@ export async function apiRequest<T>(
       signal,
       headers: {
         Accept: 'application/json',
-        ...(body !== undefined && { 'Content-Type': 'application/json' }),
+        ...(body !== undefined && !isMultipart && { 'Content-Type': 'application/json' }),
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : isMultipart ? body : JSON.stringify(body),
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error;

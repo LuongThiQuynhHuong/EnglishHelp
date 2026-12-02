@@ -36,5 +36,16 @@
     "created": "“{{word}}” was added.",
     "updated": "“{{word}}” was saved.",
     "deleted": "“{{word}}” was deleted."
+  },
+  "image": {
+    "label": "Image (optional)",
+    "choose": "Choose image",
+    "replace": "Replace image",
+    "remove": "Remove image",
+    "hint": "JPEG, PNG, WebP or GIF, up to {{maxMb}} MB.",
+    "invalidType": "Please choose a JPEG, PNG, WebP or GIF image.",
+    "tooLarge": "This image is too large. The maximum is {{maxMb}} MB.",
+    "alt": "Picture for “{{word}}”",
+    "saveFailed": "“{{word}}” was saved, but its image could not be saved: {{reason}}"
   }
 }

@@ -26,6 +26,9 @@ export default defineConfig(({ mode }) => {
       environment: 'jsdom',
       include: ['src/**/*.test.{ts,tsx}'],
       setupFiles: ['./src/test/setup.ts'],
+      // Page tests render the whole app and type into forms key by key; under parallel load the
+      // first one in a file (cold antd/Refine) can take several seconds. 5s default is too tight.
+      testTimeout: 15_000,
       restoreMocks: true,
       // Undo vi.stubGlobal (e.g. the fake `fetch` from src/test/mockApi.ts) after every test.
       unstubGlobals: true,

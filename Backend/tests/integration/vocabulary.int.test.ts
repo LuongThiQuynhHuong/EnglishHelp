@@ -20,14 +20,15 @@ interface VocabularyBody {
 const UNKNOWN_ID = '0193b1c2-0000-7000-8000-00000000abcd';
 
 describe('/api/v1/vocabularies', () => {
-  const { app, prisma } = createTestContext();
+  const context = createTestContext();
+  const { app, prisma } = context;
 
   beforeEach(async () => {
     await resetDatabase(prisma);
   });
 
   afterAll(async () => {
-    await prisma.$disconnect();
+    await context.dispose();
   });
 
   const apple = { word: 'apple', vietnameseMeaning: 'quả táo', englishMeaning: 'a round fruit' };

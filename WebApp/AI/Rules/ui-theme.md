@@ -65,7 +65,7 @@ Ant Design renders some text in `colorPrimary` by default. These overrides keep 
 | `HighlightedText` | Wraps search matches in `<mark>` |
 | `ComingSoon` | Temporary state for pages of later phases (remove as features land) |
 | `NotFoundPage` | Catch-all route (Refine `ErrorComponent`, translated) |
-| `VocabularyImage` | *(Phase 5)* Image with fallback, `alt` text and lazy loading |
+| `VocabularyImage` | A word's image: translated `alt`, lazy loading, click to enlarge, size capped by `dimensions.imagePreview*` |
 Add a shared component only when two or more features need it.
 
 ## Accessibility checklist

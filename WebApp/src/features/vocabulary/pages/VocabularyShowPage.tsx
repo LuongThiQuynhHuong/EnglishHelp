@@ -5,10 +5,12 @@ import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router';
 
 import { VOCABULARY_RESOURCE, VOCABULARY_ROUTES } from '@/config/constants.ts';
+import { DictionaryLinkButtons } from '@/features/dictionary/DictionaryLinkButtons.tsx';
 import { ConfirmDelete } from '@/shared/components/ConfirmDelete.tsx';
 import { ErrorState } from '@/shared/components/ErrorState.tsx';
 import { NewBadge } from '@/shared/components/NewBadge.tsx';
 import { Page } from '@/shared/components/Page.tsx';
+import { VocabularyImage } from '@/shared/components/VocabularyImage.tsx';
 import { isNewWord } from '@/shared/utils/isNewWord.ts';
 import { formatDate, formatDateTime } from '@/shared/utils/formatDate.ts';
 import { spacing } from '@/theme/tokens.ts';
@@ -16,7 +18,10 @@ import { spacing } from '@/theme/tokens.ts';
 import { useVocabularyNotifications } from '../hooks/useVocabularyNotifications.ts';
 import type { Vocabulary } from '../types.ts';
 
-/** Word detail: all fields, date added, review statistics; actions Edit and Delete (confirmed). */
+/**
+ * Word detail: image, all fields, date added, review statistics, dictionary links;
+ * actions Edit and Delete (confirmed).
+ */
 export function VocabularyShowPage() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
@@ -88,6 +93,14 @@ export function VocabularyShowPage() {
       <Flex vertical gap={spacing.lg}>
         {backLink}
         <Card>
+          {vocabulary.image !== null && (
+            <div style={{ marginBottom: spacing.md }}>
+              <VocabularyImage
+                src={vocabulary.image}
+                alt={t('vocabulary.image.alt', { word: vocabulary.word })}
+              />
+            </div>
+          )}
           <Descriptions column={1} layout="vertical" colon={false}>
             <Descriptions.Item label={t('vocabulary.fields.vietnameseMeaning')}>
               {vocabulary.vietnameseMeaning}
@@ -117,6 +130,9 @@ export function VocabularyShowPage() {
                 : formatDateTime(vocabulary.lastReviewedAt, i18n.language)}
             </Descriptions.Item>
           </Descriptions>
+        </Card>
+        <Card title={t('dictionary.title')}>
+          <DictionaryLinkButtons word={vocabulary.word} />
         </Card>
       </Flex>
     </Page>

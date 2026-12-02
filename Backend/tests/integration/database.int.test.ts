@@ -7,14 +7,15 @@ import { createTestContext, resetDatabase } from './support/testContext.js';
  * protect review statistics even if application code has a bug.
  */
 describe('database schema (migrations applied to the test database)', () => {
-  const { prisma } = createTestContext();
+  const context = createTestContext();
+  const { prisma } = context;
 
   beforeEach(async () => {
     await resetDatabase(prisma);
   });
 
   afterAll(async () => {
-    await prisma.$disconnect();
+    await context.dispose();
   });
 
   const newWord = { word: 'apple', vietnameseMeaning: 'quả táo', englishMeaning: 'a fruit' };
@@ -44,7 +45,7 @@ describe('database schema (migrations applied to the test database)', () => {
       const found = await other.prisma.vocabulary.findUnique({ where: { id: created.id } });
       expect(found?.word).toBe('apple');
     } finally {
-      await other.prisma.$disconnect();
+      await other.dispose();
     }
   });
 

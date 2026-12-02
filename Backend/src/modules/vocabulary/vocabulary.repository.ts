@@ -26,8 +26,16 @@ export interface VocabularyRepository {
   create(input: CreateVocabularyInput): Promise<VocabularyRecord>;
   /** Returns null when the id does not exist. */
   update(id: string, input: UpdateVocabularyInput): Promise<VocabularyRecord | null>;
-  /** Returns the deleted row (needed later for image cleanup), or null when it did not exist. */
+  /** Returns the deleted row (its imageKey is needed for file cleanup), or null if missing. */
   delete(id: string): Promise<VocabularyRecord | null>;
+  /**
+   * Sets (or clears, with null) the image key and reports the key it replaced.
+   * Returns null when the vocabulary does not exist.
+   */
+  replaceImageKey(
+    id: string,
+    imageKey: string | null,
+  ): Promise<{ record: VocabularyRecord; previousKey: string | null } | null>;
 }
 
 export function createVocabularyRepository(prisma: PrismaClient): VocabularyRepository {
@@ -66,6 +74,19 @@ export function createVocabularyRepository(prisma: PrismaClient): VocabularyRepo
         if (isRecordNotFoundError(error)) return null;
         throw error;
       }
+    },
+
+    replaceImageKey(id, imageKey) {
+      // Row lock (FOR UPDATE) so two concurrent uploads for the same word are serialized and
+      // each sees the key it really replaced; otherwise one replaced file could be orphaned.
+      return prisma.$transaction(async (tx) => {
+        const rows = await tx.$queryRaw<{ image_key: string | null }[]>`
+          SELECT image_key FROM vocabularies WHERE id = ${id}::uuid FOR UPDATE`;
+        const current = rows[0];
+        if (current === undefined) return null;
+        const record = await tx.vocabulary.update({ where: { id }, data: { imageKey } });
+        return { record, previousKey: current.image_key };
+      });
     },
   };
 }

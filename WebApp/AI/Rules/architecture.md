@@ -60,15 +60,15 @@ WebApp/src/
 ├── i18n/           index.ts, resources.ts, languages.ts, locales/<lang>/<area>.json
 ├── shared/
 │   ├── api/        ApiError, httpClient (apiRequest), errorMessages (code/issue → translated text)
-│   ├── components/ Page, EmptyState, ErrorState, ConfirmDelete, NewBadge, HighlightedText, ComingSoon, NotFoundPage
+│   ├── components/ Page, EmptyState, ErrorState, ConfirmDelete, NewBadge, HighlightedText, VocabularyImage, ComingSoon, NotFoundPage
 │   ├── forms/      zodRule (Zod schema → antd Form rule)
 │   ├── hooks/      useDebouncedValue
 │   └── utils/      formatDate, highlight, isNewWord
 ├── features/
 │   ├── home/        pages/, components/, hooks/, api/
-│   ├── vocabulary/  pages/, components/, hooks/, api/, schemas/, types.ts
+│   ├── vocabulary/  pages/, components/ (form, image picker), hooks/, api/ (image upload), types.ts
 │   ├── search/
-│   ├── dictionary/  dictionaryLinks.ts (+ test)
+│   ├── dictionary/  dictionaryLinks.ts (+ test), DictionaryLinkButtons.tsx
 │   ├── review/      pages/, components/, hooks/, api/, ReviewSessionProvider.tsx
 │   └── settings/    pages/, components/, hooks/, api/
 └── test/           setup.ts, mockApi.ts (fake backend), renderApp.tsx, fixtures.ts
@@ -80,7 +80,7 @@ Pages whose feature belongs to a later phase render `<ComingSoon />` inside `<Pa
 ## API availability and errors
 - `BackendStatusGate` calls `/health` at startup (no automatic retries). While it waits, it shows "Connecting…". On failure it shows a full-page localized error (network vs. `DATABASE_UNAVAILABLE`), a start-the-backend hint, and **Retry**.
 - Every data view handles loading, empty and error states. `ErrorState` shows the localized message and a Retry that refetches.
-- `apiRequest` (`shared/api/httpClient.ts`) is the only `fetch` caller. Every failure becomes an `ApiError`: `kind: 'network'` (no response), `'api'` (error envelope with `code`, `status`, `details`) or `'invalid-response'`. `shared/api/errorMessages.ts` turns it into text (see [i18n.md](i18n.md#backend-error-codes)).
+- `apiRequest` (`shared/api/httpClient.ts`) is the only `fetch` caller. A `FormData` body is sent as multipart (the browser sets the boundary); anything else is sent as JSON. Every failure becomes an `ApiError`: `kind: 'network'` (no response), `'api'` (error envelope with `code`, `status`, `details`) or `'invalid-response'`. `shared/api/errorMessages.ts` turns it into text (see [i18n.md](i18n.md#backend-error-codes)).
 - The data provider wraps failures in `DataProviderError` (a real `Error` implementing Refine's `HttpError`): translated `message`, `statusCode` (0 = unreachable), field `errors`, and the original `apiError`.
 
 ## Configuration

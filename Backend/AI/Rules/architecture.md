@@ -47,20 +47,23 @@ Backend/
 │   ├── config/                 envSchema.ts (pure, tested), env.ts (loads it), constants.ts
 │   ├── lib/                    prisma.ts (createPrismaClient factory), logger.ts (createLogger)
 │   ├── generated/prisma/       Prisma-generated client (gitignored; postinstall/build regenerate)
-│   ├── middleware/             errorHandler, notFound (+ upload later)
+│   ├── middleware/             errorHandler, notFound, imageUpload (multer, memory storage)
 │   ├── shared/
 │   │   ├── errors/             errorCodes, AppError, toAppError, databaseErrors
 │   │   └── http/               response (sendData/sendError), validation (withValidation)
 │   └── modules/
 │       ├── health/             repository, service, routes
-│       ├── vocabulary/  images/  review/  statistics/  settings/  backup/   (later phases)
+│       ├── vocabulary/         routes, controller, service (incl. image lifecycle), repository, schemas, mapper
+│       ├── images/             ImageStorage interface, LocalImageStorage, validation, GET /images route
+│       └── review/  statistics/  settings/  backup/   (later phases)
 ├── tests/integration/          *.int.test.ts + support/ (globalSetup, testContext, testDatabaseUrl)
+├── tests/fixtures/             test-only data (e.g. signature-only image bytes)
 └── storage/images/             default IMAGE_STORAGE_DIR (gitignored user data)
 ```
 A module only contains the files it needs. Unit tests sit next to the file they test (`selection.test.ts`). A route file may hold a trivial handler (like `health.routes.ts`); add a `*.controller.ts` once handlers do more than map a service result to HTTP.
 
 ## Composition and dependency injection
-- **Only `server.ts` reads `env`.** It creates the logger (`createLogger`) and the single Prisma client (`createPrismaClient`), then passes them to `createApp`.
+- **Only `server.ts` reads `env`.** It creates the logger (`createLogger`), the single Prisma client (`createPrismaClient`) and the image storage (`createLocalImageStorage`), then passes them to `createApp({ config, logger, prisma, imageStorage })`.
 - `createApp` wires each module: repository(prisma) → service(repository, …) → router(service). Modules export factory functions (`createXRepository`, `createXService`, `createXRouter`), never singletons, so tests can substitute any layer.
 - Importing `config/env.ts` from anywhere else is a bug: it would make the module unusable in tests and exit the process on a missing variable.
 

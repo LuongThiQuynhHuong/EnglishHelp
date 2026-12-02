@@ -18,6 +18,12 @@ export type Vocabulary = {
   lastReviewedAt: string | null;
 };
 
+/**
+ * What the user did with the image in the form. Images are not part of the JSON body: they are
+ * saved by separate requests after the text (PUT / DELETE /vocabularies/:id/image).
+ */
+export type ImageChange = { type: 'keep' } | { type: 'set'; file: File } | { type: 'remove' };
+
 /** The editable fields (create and edit forms). */
 export type VocabularyFormValues = Pick<
   Vocabulary,

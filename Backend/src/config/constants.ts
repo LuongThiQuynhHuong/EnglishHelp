@@ -41,6 +41,28 @@ export const VOCABULARY_SORT_FIELDS = [
   'lastReviewedAt',
 ] as const;
 
+/**
+ * Allowed image formats: stored extension → Content-Type. SVG is deliberately absent (it can
+ * contain scripts). An upload must agree on MIME type, file extension AND file signature.
+ */
+export const IMAGE_TYPES = {
+  jpg: 'image/jpeg',
+  png: 'image/png',
+  gif: 'image/gif',
+  webp: 'image/webp',
+} as const;
+export type ImageExtension = keyof typeof IMAGE_TYPES;
+
+/** Multipart field name for image uploads (PUT /vocabularies/:id/image). */
+export const IMAGE_UPLOAD_FIELD = 'image';
+
+/** Default per-image upload limit (IMAGE_MAX_BYTES), and the most the env may raise it to. */
+export const DEFAULT_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+export const IMAGE_MAX_BYTES_LIMIT = 20 * 1024 * 1024;
+
+/** Image keys are never reused for different content, so browsers may cache them forever. */
+export const IMAGE_CACHE_CONTROL = 'public, max-age=31536000, immutable';
+
 /** Languages the backend accepts in settings (WebApp has the matching translations). */
 export const SUPPORTED_LANGUAGES = ['en', 'vi'] as const;
 

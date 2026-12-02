@@ -54,7 +54,8 @@ To delete **all** data, including the test DB and volume: `docker compose down -
 | `POSTGRES_PORT` | `5432` | Host port Docker publishes (read by Compose). Keep both URLs in sync |
 | `CORS_ORIGINS` | `http://localhost:5173` | Comma-separated exact origins (no path or trailing slash) |
 | `HTTPS_CERT_PATH`, `HTTPS_KEY_PATH` | unset | Optional HTTPS; both or neither; relative to `Backend/` |
-| `IMAGE_STORAGE_DIR`, `IMAGE_MAX_BYTES` | `storage/images`, 5 MB | Phase 5 |
+| `IMAGE_STORAGE_DIR` | `storage/images` | Image folder; relative paths resolve against `Backend/`. Created at startup. Back it up together with the database (or use JSON export) |
+| `IMAGE_MAX_BYTES` | `5242880` (5 MB) | Per-image upload limit; at most 20 MB. Keep the WebApp's `IMAGE_UPLOAD.maxBytes` in sync |
 | `BACKUP_MAX_BYTES` | 100 MB | Phase 8 |
 
 WebApp (`WebApp/.env.local`): `VITE_API_BASE_URL` (default `http://localhost:3000/api/v1`), plus the optional `DEV_HTTPS_CERT_PATH` / `DEV_HTTPS_KEY_PATH`. These have no `VITE_` prefix on purpose, so they never reach browser code.

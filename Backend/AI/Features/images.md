@@ -1,6 +1,8 @@
 # Feature: Vocabulary Images
 
-**Status:** Planned (Phase 5) · UI: [WebApp vocabulary](../../../WebApp/AI/Features/vocabulary.md)
+**Status:** ✅ Implemented (Phase 5) · UI: [WebApp vocabulary](../../../WebApp/AI/Features/vocabulary.md)
+
+Code: `src/modules/images/` (`imageValidation.ts`, `imageStorage.ts`, `localImageStorage.ts`, `images.routes.ts`), `src/middleware/imageUpload.ts`, image methods in `src/modules/vocabulary/` (service `setImage` / `removeImage`, repository `replaceImageKey`).
 
 ## Requirements
 - An optional demonstration image per vocabulary, chosen from the user's device.
@@ -12,37 +14,55 @@
 ```ts
 // modules/images/imageStorage.ts
 interface ImageStorage {
-  save(data: Buffer, ext: ImageExtension): Promise<string>;   // returns new key "<uuidv7>.<ext>"
-  read(key: string): Promise<{ stream: Readable; size: number } | null>;
-  remove(key: string): Promise<void>;                         // idempotent: missing file is not an error
+  save(data: Uint8Array, extension: ImageExtension): Promise<string>; // new key "<uuid>.<ext>"
+  read(key: string): Promise<{ stream: Readable; size: number; extension } | null>;
+  remove(key: string): Promise<void>;                                 // idempotent
 }
 ```
-`LocalImageStorage` implements it on `IMAGE_STORAGE_DIR` (created at startup if missing). Services receive an `ImageStorage` and never import `fs`. A future `S3ImageStorage` or remote-URL source plugs in behind the same interface.
+- `createLocalImageStorage(dir)` implements it on disk. It creates the directory at startup, generates keys with `crypto.randomUUID()`, and writes with flag `wx` (never overwrites).
+- `server.ts` resolves `IMAGE_STORAGE_DIR` against the Backend folder (default `Backend/storage/images`, gitignored). Integration tests use a temporary folder per test file.
+- Services receive an `ImageStorage` and never import `fs`. A future cloud or remote implementation plugs in behind the same interface.
+- Keys are checked by `parseImageKey()` (`^<uuid>\.(jpg|png|gif|webp)$`, lowercase hex). The resolved path must also sit directly inside the storage folder (path-traversal defense).
 
-## Validation
+## Validation (`imageValidation.ts`, pure)
 | Check | Rule |
 |---|---|
-| Size | ≤ `IMAGE_MAX_BYTES` (default 5 MB) → else `413 IMAGE_TOO_LARGE` |
-| Type | MIME **and** extension in {jpeg/jpg, png, webp, gif} **and** magic bytes match: JPEG `FF D8 FF`, PNG `89 50 4E 47 0D 0A 1A 0A`, GIF `GIF87a`/`GIF89a`, WebP `RIFF....WEBP` → else `415 IMAGE_INVALID_TYPE` |
-| Count | Exactly one file in multipart field `image` |
+| Size | ≤ `IMAGE_MAX_BYTES` (default 5 MB, env may raise it up to 20 MB). Multer enforces it while receiving → `413 IMAGE_TOO_LARGE` with `details.maxBytes` |
+| Type | MIME **and** file-name extension **and** file signature must agree: JPEG `FF D8 FF`, PNG `89 50 4E 47 0D 0A 1A 0A`, GIF `GIF87a`/`GIF89a`, WebP `RIFF….WEBP` → else `415 IMAGE_INVALID_TYPE` |
+| Count / field | Exactly one file in multipart field `image`, no other fields. Missing file, wrong field name or extra fields → `400 VALIDATION_FAILED` (issue path `image`) |
 | SVG | Rejected (it can carry scripts) |
 
-The stored extension comes from the detected signature, not the client's file name.
+The stored extension and the served `Content-Type` come from the detected signature, never from the client. Images are not decoded: the browser renders them, and a corrupt-but-correctly-signed file just fails to display.
 
 ## Endpoints
 | Endpoint | Result |
 |---|---|
-| `PUT /vocabularies/:id/image` (multipart `image`) | `200 { data: Vocabulary }` with the new `image` URL. Replaces any existing image |
-| `DELETE /vocabularies/:id/image` | `200 { data: Vocabulary }` with `image: null`. `404 IMAGE_NOT_FOUND` if none |
-| `GET /images/:key` | The file, with the correct `Content-Type`, `Cache-Control: public, max-age=31536000, immutable` (keys never change content) and `Cross-Origin-Resource-Policy: cross-origin` (overrides helmet's `same-origin`, otherwise the WebApp on another origin cannot display it) · `404 IMAGE_NOT_FOUND` |
+| `PUT /vocabularies/:id/image` (multipart `image`) | `200 { data: Vocabulary }` with the new absolute `image` URL. Replaces any existing image · `404 VOCABULARY_NOT_FOUND` |
+| `DELETE /vocabularies/:id/image` | `200 { data: Vocabulary }` with `image: null` · `404 IMAGE_NOT_FOUND` if the word has none |
+| `GET /images/:key` | The bytes with `Content-Type` from the extension, `Content-Length`, `Cache-Control: public, max-age=31536000, immutable` (a key never changes content), and `Cross-Origin-Resource-Policy: cross-origin` (overrides helmet's `same-origin`, otherwise the WebApp could not display it) · unknown **or malformed** key → `404 IMAGE_NOT_FOUND` |
 
 ## Lifecycle (ordering matters)
-1. **Upload/replace:** validate → `storage.save` (new key) → update the DB row in a transaction → **after commit** remove the old key. If the DB update fails, remove the new key.
+1. **Upload/replace:** validate → `storage.save` (new key) → `replaceImageKey` → **after commit**, remove the old key. If the DB step fails or the word does not exist, the new file is removed.
 2. **Remove image:** set `imageKey = null` → after commit remove the file.
-3. **Delete vocabulary:** delete the row → after commit remove the file.
-4. **Import:** write all images → one DB transaction → on failure remove every file written by this import.
+3. **Delete vocabulary:** delete the row → after commit remove its file.
+4. **Import** (Phase 8): write all images → one DB transaction → on failure remove every file written by that import.
 5. A failed `remove` after commit is logged as a warning (an orphan file is harmless; a dangling DB reference is not).
 
+`replaceImageKey` runs in a transaction that locks the row (`SELECT … FOR UPDATE`). Two simultaneous uploads for the same word are therefore serialized, and each removes exactly the file it replaced.
+
 ## Tests
-Unit: signature detection for every allowed type plus spoofed MIME/extension; key format validation; path-traversal rejection.
-Integration: upload, replace (old file gone), delete image, delete vocabulary (file gone), invalid type/size errors, `GET /images/:key` headers.
+- Unit:
+  - `imageValidation.test.ts`: each signature; renamed text; mismatched MIME/extension/signature; SVG; size checked first.
+  - `localImageStorage.test.ts`: key format, save/read round trip, traversal attempts, idempotent remove.
+  - `vocabulary.image.test.ts`: the exact **order** of storage and DB calls for replace, first upload, invalid file, unknown word, DB failure, failed old-file delete (logged), remove, word delete.
+- Integration (`tests/integration/images.int.test.ts`):
+  - upload → one file on disk + absolute URL; GET returns identical bytes with the headers above;
+  - replace leaves exactly one file; remove and word-delete leave none;
+  - 415 / 413 / 400 cases leave nothing on disk; an unknown word leaves no orphan;
+  - unknown, malformed and traversal keys → 404.
+- Test images are signature-only byte sequences in `tests/fixtures/testImages.ts` (kept out of `src`, so they never reach `dist`).
+
+## Decisions log
+- 2026-12-02: Keys use `crypto.randomUUID()` (v4). Ordering is not needed for files, and no extra dependency is required.
+- 2026-12-02: Multer memory storage: bytes are validated before anything touches the disk, and the size limit bounds memory.
+- 2026-12-02: Row lock in `replaceImageKey` instead of last-write-wins, so concurrent replacements cannot orphan files.

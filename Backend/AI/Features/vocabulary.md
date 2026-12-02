@@ -1,6 +1,6 @@
 # Feature: Vocabulary (CRUD, list, search)
 
-**Status:** ✅ Implemented (Phase 4), except image cleanup on delete (Phase 5) · UI: [WebApp vocabulary](../../../WebApp/AI/Features/vocabulary.md), [search](../../../WebApp/AI/Features/search.md)
+**Status:** ✅ Implemented (Phases 4–5; images in [images.md](images.md)) · UI: [WebApp vocabulary](../../../WebApp/AI/Features/vocabulary.md), [search](../../../WebApp/AI/Features/search.md)
 
 Code: `src/modules/vocabulary/` (schemas → controller → service → repository, plus mapper).
 
@@ -52,7 +52,7 @@ Body: any subset of `{ word, vietnameseMeaning, englishMeaning }` with at least 
 ## Tests
 - Unit: `vocabulary.schemas.test.ts` (trim, lengths, all fields required, counters stripped, empty PATCH rejected, list query defaults/limits), `vocabulary.service.test.ts` (skip/take, 404s, DTO mapping and image URL), `escapeLikePattern.test.ts`.
 - Integration: `tests/integration/vocabulary.int.test.ts`. It covers CRUD round-trip, every-field validation report, counters ignored on POST/PATCH, duplicates allowed, pagination meta and past-the-end pages, sort by word, deterministic id tie-break, search on each field incl. Vietnamese case folding, literal `%`/`_`, blank search, search total.
-- Phase 5 adds: delete removes the image file.
+- Deleting a word also deletes its image file (see [images.md](images.md#tests)).
 
 ## Decisions log
 - 2026-12-01: Duplicate words allowed (user decision).

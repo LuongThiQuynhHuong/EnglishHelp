@@ -36,5 +36,16 @@
     "created": "Đã thêm “{{word}}”.",
     "updated": "Đã lưu “{{word}}”.",
     "deleted": "Đã xóa “{{word}}”."
+  },
+  "image": {
+    "label": "Hình ảnh (không bắt buộc)",
+    "choose": "Chọn ảnh",
+    "replace": "Đổi ảnh",
+    "remove": "Xóa ảnh",
+    "hint": "JPEG, PNG, WebP hoặc GIF, tối đa {{maxMb}} MB.",
+    "invalidType": "Vui lòng chọn ảnh JPEG, PNG, WebP hoặc GIF.",
+    "tooLarge": "Ảnh quá lớn. Kích thước tối đa là {{maxMb}} MB.",
+    "alt": "Hình minh họa cho “{{word}}”",
+    "saveFailed": "Đã lưu “{{word}}”, nhưng không lưu được ảnh: {{reason}}"
   }
 }

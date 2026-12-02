@@ -1,4 +1,4 @@
-# Learning Guide: English Helper (Phases 1–4)
+# Learning Guide: English Helper (Phases 1–5)
 
 A short, practical tour of what this project teaches about the PERN stack (PostgreSQL, Express, React, Node.js). The best way to learn: run the app, read the files in the order given, then do the exercises.
 
@@ -130,6 +130,36 @@ DATABASE (PostgreSQL)
 - In DevTools, block the request to `/api/v1/vocabularies` (right-click → *Block request URL*) and reload the Vocabulary page. What does the user see?
 - Search `50%` and then `a_b`. Read `escapeLikePattern.ts` and its test.
 - Break something on purpose, e.g. remove `.trim()` from `word` in `vocabulary.schemas.ts`, and run `npm test` and `npm run test:integration`. Which tests catch it?
+
+---
+
+## Phase 5 — File uploads and external links
+
+**Concepts:** multipart uploads · validating untrusted files · keeping disk and database consistent · storage behind an interface · opening external sites safely.
+
+**Read (backend):**
+1. [middleware/imageUpload.ts](Backend/src/middleware/imageUpload.ts): multer in memory, with limits
+2. [modules/images/imageValidation.ts](Backend/src/modules/images/imageValidation.ts): MIME + extension + **file signature**
+3. [modules/images/imageStorage.ts](Backend/src/modules/images/imageStorage.ts) → [localImageStorage.ts](Backend/src/modules/images/localImageStorage.ts): an interface and one implementation
+4. `setImage` in [vocabulary.service.ts](Backend/src/modules/vocabulary/vocabulary.service.ts) and `replaceImageKey` in [vocabulary.repository.ts](Backend/src/modules/vocabulary/vocabulary.repository.ts)
+5. [vocabulary.image.test.ts](Backend/src/modules/vocabulary/vocabulary.image.test.ts): tests that check the **order** of operations
+
+**Read (WebApp):**
+1. [components/VocabularyImagePicker.tsx](WebApp/src/features/vocabulary/components/VocabularyImagePicker.tsx): records intent, uploads nothing
+2. [hooks/useFinishVocabularySave.ts](WebApp/src/features/vocabulary/hooks/useFinishVocabularySave.ts): text first, then image, then navigate
+3. [features/dictionary/dictionaryLinks.ts](WebApp/src/features/dictionary/dictionaryLinks.ts): one function builds every dictionary URL
+
+**Why it's built this way**
+- **Never trust what the client says a file is.** A text file renamed `photo.png` and sent as `image/png` is still rejected, because its first bytes are not a PNG signature. SVG is refused entirely, since it can contain scripts.
+- **Order beats cleverness.** The sequence *write new file → update DB → delete old file* means that whatever fails, the database never points at a missing file. At worst a harmless orphan file is left, and it gets logged.
+- **A row lock** (`SELECT … FOR UPDATE`) stops two simultaneous uploads from both treating the same image as "the old one".
+- **Program to an interface.** The service only knows `ImageStorage`. Moving images to cloud storage later means writing one new class, without touching the service or the tests.
+- `target="_blank"` links get `rel="noopener noreferrer"`, so the dictionary site cannot reach back into our page.
+
+**Try it:**
+- Rename a `.txt` file to `.png` and upload it. What does the WebApp say? Now look at `Backend/storage/images`: was anything written?
+- Upload an image, replace it, then delete the word. Watch the files in `Backend/storage/images` after each step.
+- In `vocabulary.service.ts`, move "delete the old file" *before* `replaceImageKey`, then run `npm test`. Which test explains why that order is wrong?
 
 ---
 
