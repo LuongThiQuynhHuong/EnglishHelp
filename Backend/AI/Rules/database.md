@@ -78,7 +78,7 @@ The migration also inserts the default settings row (`id 1`, `en`, `30`), so the
 ## Repositories
 - One repository per aggregate (`vocabulary.repository.ts`, `settings.repository.ts`, …). Only repositories import the Prisma client.
 - Repositories return plain typed objects (Prisma types or mapped domain types). They translate "not found" into `null` and let services decide whether that becomes `404`.
-- Review ordering and tie-breaking (groups, most mistaken, newest) live **only** in the pure `review/selection.ts`, over candidates the repository loads ([review.md](../Features/review.md)). Integration tests confirm the results against PostgreSQL data.
+- Review ordering and tie-breaking (groups, most mistaken, newest) live in the pure `review/selection.ts`, over candidates the repository loads ([review.md](../Features/review.md)). The one exception is the Home "most mistaken" list, which repeats tier 1 in a Prisma `orderBy` ([statistics.md](../Features/statistics.md)); `statistics.int.test.ts` pins that order.
 - Search: `ILIKE '%term%'` on `word`, `vietnamese_meaning` and `english_meaning`, with `%`/`_` in user input escaped. Accent-insensitive search (`unaccent`) and trigram indexes are possible later enhancements, not built now.
 
 ## Transactions

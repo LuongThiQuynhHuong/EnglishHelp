@@ -81,3 +81,6 @@ export const REVIEW_MAX_QUESTIONS = REVIEW_GROUP_SIZE_MAX;
 export const REVIEW_QUANTITY_MODES = ['random', 'mostMistaken', 'newest'] as const;
 export type ReviewQuantityMode = (typeof REVIEW_QUANTITY_MODES)[number];
 export type ReviewMode = 'group' | ReviewQuantityMode;
+
+/** Length of the Home dashboard lists (most mistaken, recently added). */
+export const DASHBOARD_LIST_LIMIT = 5;

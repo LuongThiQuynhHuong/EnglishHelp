@@ -1,6 +1,6 @@
 # Feature: Statistics (Home dashboard)
 
-**Status:** Planned (Phase 7) · UI: [WebApp home](../../../WebApp/AI/Features/home.md)
+**Status:** ✅ Implemented (Phase 7) · UI: [WebApp home](../../../WebApp/AI/Features/home.md)
 
 ## Requirements
 The Home dashboard shows total vocabulary, reviewed and unreviewed words, the most mistaken words, recently added words, and a Quick Start Review. Keep it simple.
@@ -21,5 +21,12 @@ The Home dashboard shows total vocabulary, reviewed and unreviewed words, the mo
 - List length: `DASHBOARD_LIST_LIMIT = 5` (`config/constants.ts`).
 - Quick Start Review is a client action and needs no extra endpoint. It uses [`/review/selections`](review.md).
 
+- One read-only transaction (two counts, two lists), so the numbers and lists come from the same snapshot. `unreviewedWords` is derived as `totalWords − reviewedWords`.
+- The `mostMistaken` order is expressed in the Prisma query (it needs only the top 5 with their words), so it repeats tier 1 of `review/selection.ts` in SQL. `statistics.int.test.ts` checks it, including the tie-breakers. If the tier-1 rule changes, change both.
+
+## Code map
+`modules/statistics/`: `statistics.repository.ts` · `statistics.service.ts` · `statistics.routes.ts` (small enough to have no separate controller, like `/health`).
+
 ## Tests
-Integration: counts with a mix of reviewed and new words; list ordering and limit; empty database returns zeros and empty arrays.
+- Unit: `statistics.service.test.ts` (derived unreviewed count, list limit).
+- Integration: `statistics.int.test.ts`: empty database → zeros and empty arrays; counts with reviewed and New words; most-mistaken order, tie-breaking and limit (New and mastered words excluded); recently added order and limit.

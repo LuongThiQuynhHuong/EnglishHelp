@@ -21,6 +21,9 @@ import { createReviewRepository } from './modules/review/review.repository.js';
 import { createReviewRouter } from './modules/review/review.routes.js';
 import { createReviewService } from './modules/review/review.service.js';
 import { createSettingsRepository } from './modules/settings/settings.repository.js';
+import { createStatisticsRepository } from './modules/statistics/statistics.repository.js';
+import { createStatisticsRouter } from './modules/statistics/statistics.routes.js';
+import { createStatisticsService } from './modules/statistics/statistics.service.js';
 import { createVocabularyController } from './modules/vocabulary/vocabulary.controller.js';
 import { createVocabularyRepository } from './modules/vocabulary/vocabulary.repository.js';
 import { createVocabularyRouter } from './modules/vocabulary/vocabulary.routes.js';
@@ -133,6 +136,11 @@ function createApiRouter({ config, logger, prisma, imageStorage }: AppDependenci
     logger,
   });
   router.use('/review', createReviewRouter(createReviewController(reviewService)));
+
+  router.use(
+    '/statistics',
+    createStatisticsRouter(createStatisticsService(createStatisticsRepository(prisma))),
+  );
 
   return router;
 }

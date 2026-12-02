@@ -21,7 +21,7 @@ afterAll(() => context.dispose());               // disconnect + delete temp ima
 const response = await request(app).get('/api/v1/health');   // supertest, in-process
 ```
 
-Current integration coverage: `health.int.test.ts` (200, 503 with an unreachable DB), `http.int.test.ts` (404 envelope, malformed JSON, 1 MB limit, CORS allow/deny/preflight, helmet + request id), `database.int.test.ts` (UUIDv7, defaults, persistence across connections, duplicates allowed, every CHECK constraint), `vocabulary.int.test.ts` (see [vocabulary.md](../Features/vocabulary.md#tests)), `images.int.test.ts` (see [images.md](../Features/images.md#tests)), `review.int.test.ts` (see [review.md](../Features/review.md#tests)).
+Current integration coverage: `health.int.test.ts` (200, 503 with an unreachable DB), `http.int.test.ts` (404 envelope, malformed JSON, 1 MB limit, CORS allow/deny/preflight, helmet + request id), `database.int.test.ts` (UUIDv7, defaults, persistence across connections, duplicates allowed, every CHECK constraint), `vocabulary.int.test.ts` (see [vocabulary.md](../Features/vocabulary.md#tests)), `images.int.test.ts` (see [images.md](../Features/images.md#tests)), `review.int.test.ts` (see [review.md](../Features/review.md#tests)), `statistics.int.test.ts` (see [statistics.md](../Features/statistics.md#tests)).
 
 ## Test types
 | Type | Location | Runs against | Purpose |

@@ -1,0 +1,17 @@
+/**
+ * A UUID v4 identifying one review session's submission (the backend's idempotency key).
+ *
+ * `crypto.randomUUID` exists only in secure contexts (https or localhost). Opening the app over
+ * plain http from another device on the LAN is not one, so fall back to `getRandomValues`,
+ * which is available everywhere.
+ */
+export function createSubmissionId(): string {
+  // Typed as optional because browsers omit it outside secure contexts.
+  const { randomUUID } = crypto as Partial<Pick<Crypto, 'randomUUID'>>;
+  if (randomUUID !== undefined) return randomUUID.call(crypto);
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40; // version 4
+  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80; // RFC 4122 variant
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}

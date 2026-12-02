@@ -78,4 +78,8 @@ export const dimensions = {
   /** Vocabulary images: form preview and detail page. */
   imagePreviewMaxWidth: 320,
   imagePreviewMaxHeight: 240,
+  /** Number inputs (custom review quantity). */
+  numberInputWidth: 160,
+  /** Review answer input: wide enough for phrases, full width on phones. */
+  answerInputMaxWidth: 480,
 } as const;

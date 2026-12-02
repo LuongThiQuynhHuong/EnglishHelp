@@ -1,0 +1,94 @@
+{
+  "setup": {
+    "modeLabel": "Bạn muốn ôn tập theo cách nào?",
+    "modes": {
+      "group": {
+        "label": "Theo nhóm",
+        "description": "Các từ theo thứ tự bạn đã thêm, mỗi nhóm {{size}} từ."
+      },
+      "random": {
+        "label": "Ngẫu nhiên",
+        "description": "Các từ được chọn ngẫu nhiên."
+      },
+      "mostMistaken": {
+        "label": "Sai nhiều nhất",
+        "description": "Các từ bạn trả lời sai nhiều nhất trước, sau đó là các từ Mới chưa ôn tập."
+      },
+      "newest": {
+        "label": "Mới thêm nhất",
+        "description": "Các từ bạn thêm gần đây nhất."
+      }
+    },
+    "available_one": "Có {{count}} từ",
+    "available_other": "Có {{count}} từ",
+    "groupCount_one": "{{count}} nhóm",
+    "groupCount_other": "{{count}} nhóm",
+    "unavailable": "Chưa có từ nào cho cách ôn tập này.",
+    "unavailableMostMistaken": "Không có từ sai và không có từ Mới. Tuyệt vời!",
+    "groupLabel": "Chọn một nhóm",
+    "group_one": "Nhóm {{index}} · {{count}} từ · thêm từ {{from}} đến {{to}}",
+    "group_other": "Nhóm {{index}} · {{count}} từ · thêm từ {{from}} đến {{to}}",
+    "quantityLabel": "Bao nhiêu từ?",
+    "custom": "Số tùy chọn",
+    "quantityRange": "Nhập một số nguyên từ 1 đến {{max}}.",
+    "start": "Bắt đầu ôn tập",
+    "empty": {
+      "title": "Chưa có gì để ôn tập",
+      "description": "Hãy thêm vài từ trước, sau đó quay lại để ôn tập."
+    }
+  },
+  "session": {
+    "title": "Phiên ôn tập",
+    "progress": "Câu {{current}} / {{total}}",
+    "counts": "Đã trả lời {{answered}} · Bỏ qua {{skipped}}",
+    "answerLabel": "Nhập từ tiếng Anh",
+    "answerPlaceholder": "Câu trả lời của bạn",
+    "imageAlt": "Hình minh họa cho từ này",
+    "previous": "Câu trước",
+    "next": "Câu sau",
+    "skip": "Bỏ qua",
+    "submit": "Nộp bài",
+    "navigatorLabel": "Danh sách câu hỏi",
+    "navigatorItem": "Câu {{number}}: {{status}}",
+    "confirmSubmit": {
+      "title": "Nộp bài?",
+      "unanswered_one": "Còn {{count}} câu chưa trả lời. Các câu này sẽ được tính là bỏ qua.",
+      "unanswered_other": "Còn {{count}} câu chưa trả lời. Các câu này sẽ được tính là bỏ qua.",
+      "ok": "Nộp bài",
+      "cancel": "Tiếp tục ôn tập"
+    },
+    "submitFailed": "Bài của bạn chưa được nộp. Bạn có thể thử lại một cách an toàn.",
+    "leave": {
+      "title": "Rời khỏi phiên ôn tập?",
+      "content": "Câu trả lời của bạn chưa được nộp và sẽ bị mất.",
+      "ok": "Rời đi",
+      "cancel": "Ở lại"
+    },
+    "starting": "Đang chuẩn bị phiên ôn tập…",
+    "startFailed": "Không thể bắt đầu phiên ôn tập.",
+    "backToSetup": "Quay lại thiết lập ôn tập"
+  },
+  "status": {
+    "answered": "đã trả lời",
+    "skipped": "đã bỏ qua",
+    "unanswered": "chưa trả lời",
+    "correct": "Đúng",
+    "incorrect": "Sai"
+  },
+  "results": {
+    "title": "Kết quả",
+    "total": "Số câu",
+    "correct": "Đúng",
+    "incorrect": "Sai",
+    "skipped": "Bỏ qua",
+    "score": "Điểm",
+    "incorrectTitle": "Các câu trả lời sai",
+    "skippedTitle": "Các câu đã bỏ qua",
+    "yourAnswer": "Bạn trả lời: {{answer}}",
+    "allCorrect": "Tất cả câu trả lời đều đúng. Làm tốt lắm!",
+    "removed_one": "{{count}} từ đã bị xóa trong lúc ôn tập và không được tính.",
+    "removed_other": "{{count}} từ đã bị xóa trong lúc ôn tập và không được tính.",
+    "reviewAgain": "Ôn tập lại",
+    "backToSetup": "Quay lại thiết lập ôn tập"
+  }
+}

@@ -21,15 +21,17 @@
 ## Review session reducer
 The session is the most complex client state, so it lives in one reducer with explicit, unit-tested transitions.
 
+`features/review/state/reviewSessionReducer.ts`:
 ```ts
 type ReviewSessionState =
   | { status: 'idle' }
-  | { status: 'active'; submissionId: string; items: ReviewItem[]; currentIndex: number;
-      answers: Record<string, string>; submit: 'idle' | 'submitting' | { error: ApiError } }
-  | { status: 'completed'; result: ReviewResult };
+  | { status: 'active'; request: SelectionRequest; submissionId: string; items: ReviewQuestion[];
+      currentIndex: number; answers: Record<string, string>; skipped: Record<string, true>;
+      submit: { state: 'idle' } | { state: 'submitting' } | { state: 'failed'; error: unknown } }
+  | { status: 'completed'; request: SelectionRequest; result: ReviewResult };
 
 type ReviewSessionAction =
-  | { type: 'start'; items: ReviewItem[]; submissionId: string }
+  | { type: 'start'; request: SelectionRequest; items: ReviewQuestion[]; submissionId: string }
   | { type: 'answer'; vocabularyId: string; value: string }
   | { type: 'goTo'; index: number } | { type: 'next' } | { type: 'previous' }
   | { type: 'skip' }                       // clears the current answer and moves on; the item can be revisited
@@ -37,7 +39,13 @@ type ReviewSessionAction =
   | { type: 'submitSucceeded'; result: ReviewResult }
   | { type: 'reset' };
 ```
-- Answers stay in this state until the final submit. Free navigation and changing answers are allowed; skipped questions can be revisited.
+- Answers stay in this state until the final submit. Free navigation and changing answers are allowed; skipped questions can be revisited. Typing a non-blank answer clears the skipped mark.
+- While `submitting`, every editing action is ignored, so the answers sent are exactly the answers shown. A failure keeps the session editable.
+- `request` is kept so **Review again** can ask for an equivalent new session.
+- Selectors: `getQuestionStatus` (answered / skipped / unanswered), `countQuestionStatuses`, `toSubmittedAnswers` (blank → `null`).
 - `submissionId` is created once at `start` (`crypto.randomUUID()`) and reused for every retry of the same session, which makes the backend idempotent ([review](../../../Backend/AI/Features/review.md#idempotent-submission)).
 - The submit button is disabled while `submitting`, so one click sends one request.
-- Leaving `/review/*` (or starting a new session) resets the state. A page reload loses an in-progress session; this is accepted because the session is transient by spec. Navigating away from an active session asks for confirmation.
+- Leaving `/review/*` unmounts the provider and drops the state; arriving at the setup page also resets a leftover session; starting a new session replaces it. A page reload loses an in-progress session; this is accepted because the session is transient by spec. Navigating away from an active session asks for confirmation (`useLeaveReviewGuard`).
+
+## Non-CRUD query keys
+`shared/api/queryKeys.ts` names the TanStack keys (`reviewOptions`, `statisticsOverview`) so one feature can invalidate another's data. A review submission invalidates both, plus the vocabulary list/detail via Refine `useInvalidate`.

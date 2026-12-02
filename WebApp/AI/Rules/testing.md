@@ -21,7 +21,7 @@ const { calls } = mockApi(
   route('POST', '/vocabularies', apiError(400, 'VALIDATION_FAILED', { issues })),
   () => 'network-error',                                     // simulate a stopped backend
 );
-renderApp('/vocabulary');                                    // MemoryRouter + AppShell
+const { router } = renderApp('/vocabulary');                 // memory data router + AppShell
 await screen.findByText('apple');
 expect(calls[1]?.query.get('sortBy')).toBe('createdAt');     // assert what was sent
 expect(currentLocation.pathname).toBe('/vocabulary/…');      // assert navigation
@@ -29,21 +29,25 @@ expect(currentLocation.pathname).toBe('/vocabulary/…');      // assert navigat
 - Handlers are tried in order; unmatched requests get `404 ROUTE_NOT_FOUND`.
 - `vocabularyFixture(overrides)` builds API-shaped words.
 - Navigation is a React transition, so assert URLs inside `waitFor`.
+- `router.navigate(-1)` simulates the browser Back button (used for the leave-review guard).
+- antd confirm dialogs: find them with `findAllByRole('dialog')` and use the newest; a closed one can linger during its exit animation.
+- antd `Statistic` splits decimals into separate elements: assert on the statistic's `textContent`.
+- Icon buttons include the icon's label in their accessible name ("send Submit"), so match with `/Submit$/`.
 - Set `DEBUG_PRINT_LIMIT=0` when running tests to keep failure output short (testing-library otherwise prints the whole DOM).
 
 ## Current coverage
-`theme/contrast.test.ts` (WCAG pairs) · `i18n/resources.test.ts` (key/variable parity) · `i18n/languages.test.ts` · `app/i18nProvider.test.ts` · `app/queryRetry.test.ts` · `app/dataProvider.test.ts` · `shared/api/httpClient.test.ts` · `shared/api/errorMessages.test.ts` · `shared/utils/highlight.test.ts` · `app/AppShell.test.tsx` (menu order, every route, Vietnamese switch, 404, backend unreachable + Retry, database down) · `features/vocabulary/pages/VocabularyPages.test.tsx` · `features/vocabulary/pages/VocabularyImages.test.tsx` · `features/vocabulary/imageFile.test.ts` · `features/dictionary/dictionaryLinks.test.ts` · `features/search/pages/SearchPage.test.tsx`.
+`theme/contrast.test.ts` (WCAG pairs) · `i18n/resources.test.ts` (key/variable parity) · `i18n/languages.test.ts` · `app/i18nProvider.test.ts` · `app/queryRetry.test.ts` · `app/dataProvider.test.ts` · `shared/api/httpClient.test.ts` · `shared/api/errorMessages.test.ts` · `shared/utils/highlight.test.ts` · `app/AppShell.test.tsx` (menu order, every route, Vietnamese switch, 404, backend unreachable + Retry, database down) · `features/vocabulary/pages/VocabularyPages.test.tsx` · `features/vocabulary/pages/VocabularyImages.test.tsx` · `features/vocabulary/imageFile.test.ts` · `features/dictionary/dictionaryLinks.test.ts` · `features/search/pages/SearchPage.test.tsx` · `features/review/state/reviewSessionReducer.test.ts` · `features/review/setupRules.test.ts` · `features/review/pages/ReviewFlow.test.tsx` · `features/home/pages/HomePage.test.tsx`.
 
 ## What to test
 | Area | Tests |
 |---|---|
 | `dictionaryLinks.ts` | ✅ Correct Oxford/Cambridge URLs; encoding of spaces, apostrophes, `&=#` and non-ASCII |
-| Review session reducer | Every transition: navigation bounds, change answer, skip then revisit, submit lifecycle, reset, `submissionId` stable across retries |
+| Review session reducer | ✅ Every transition: navigation bounds, change answer, skip then revisit, submit lifecycle, reset, `submissionId` stable across retries |
 | `httpClient` / `errorMessages` | Envelope parsing; network failure → `ApiError{kind:'network'}`; code → translation key mapping; unknown code fallback |
 | Data provider | Refine params (pagination, sorters, filters/`q`) → query string; response → `{ data, total }` |
 | i18n resources | `vi` has exactly the same keys and interpolation variables as `en`; no empty values |
 | Theme | Every documented color pair meets its WCAG threshold |
-| Critical components | Review session (word hidden until results, progress, skip/revisit), delete confirmation, `ErrorState` Retry, `BackendStatusGate` error screen |
+| Critical components | ✅ Review session (word hidden until results, progress, skip/revisit, leave guard), delete confirmation, `ErrorState` Retry, `BackendStatusGate` error screen |
 
 Mock HTTP at the `httpClient` / `fetch` boundary (`vi.fn()`). Do not add mock-server libraries without a documented reason.
 

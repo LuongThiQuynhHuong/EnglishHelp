@@ -1,6 +1,6 @@
 # Feature: Home Dashboard
 
-**Status:** Route and page shell done (Phase 2, shows `ComingSoon`); content planned for Phase 7 · API: [Backend statistics](../../../Backend/AI/Features/statistics.md)
+**Status:** ✅ Implemented (Phase 7) · API: [Backend statistics](../../../Backend/AI/Features/statistics.md)
 
 ## Requirements
 Keep it simple. Show:
@@ -12,11 +12,13 @@ Keep it simple. Show:
 | Quick Start Review | One primary button | Starts a session immediately (below) |
 
 ## Quick Start Review
-- Mode `random`, quantity = `min(QUICK_START_QUANTITY (10), eligible.random)` (`config/constants.ts`). It skips the setup page and goes straight to `/review/session`.
+- Mode `random`, quantity = `min(QUICK_START_QUANTITY (10), totalWords)` (`config/constants.ts`; every word is eligible for random). It skips the setup page: Home navigates to `/review/session` with the request in router state, and the session page starts it ([review.md](review.md#2-session--reviewsession)). Home therefore never touches the review session provider.
 - Disabled with an explanatory hint when the vocabulary is empty.
 
 ## States
-Loading skeletons · `EmptyState` when there are no words (call-to-action: "Add your first word" → `/vocabulary/create`) · `ErrorState` with Retry.
+Loading skeletons · `EmptyState` when there are no words (call-to-action: "Add your first word" → `/vocabulary/create`), with Quick Start still visible but disabled · `ErrorState` with Retry.
+
+Data: `features/home/api/statisticsApi.ts` via TanStack `useQuery` (`QUERY_KEYS.statisticsOverview`, refreshed after every review submission).
 
 ## Tests
-Renders the totals and lists from mocked data; empty state; Quick Start disabled with no words.
+`pages/HomePage.test.tsx`: totals, lists and links from mocked data; Quick Start sends `{ mode: 'random', quantity: min(10, total) }` and opens the session; empty state with Quick Start disabled; error + Retry.

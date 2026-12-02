@@ -1,0 +1,23 @@
+{
+  "totals": {
+    "total": "Tổng số từ",
+    "reviewed": "Đã ôn tập",
+    "unreviewed": "Chưa ôn tập (Mới)"
+  },
+  "mostMistaken": {
+    "title": "Sai nhiều nhất",
+    "mistakes_one": "{{count}} lần sai",
+    "mistakes_other": "{{count}} lần sai",
+    "empty": "Chưa có lần trả lời sai nào."
+  },
+  "recentlyAdded": {
+    "title": "Mới thêm gần đây"
+  },
+  "quickStart": {
+    "title": "Ôn tập nhanh",
+    "description_one": "Ôn tập ngay {{count}} từ ngẫu nhiên.",
+    "description_other": "Ôn tập ngay {{count}} từ ngẫu nhiên.",
+    "button": "Bắt đầu ôn tập",
+    "disabledHint": "Hãy thêm một từ trước khi ôn tập."
+  }
+}

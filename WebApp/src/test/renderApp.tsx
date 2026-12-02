@@ -1,6 +1,6 @@
 import { render } from '@testing-library/react';
 import { useEffect } from 'react';
-import { MemoryRouter, useLocation, type Location } from 'react-router';
+import { createMemoryRouter, RouterProvider, useLocation, type Location } from 'react-router';
 
 import { AppShell } from '@/app/AppShell.tsx';
 
@@ -20,12 +20,25 @@ function LocationSpy({ onChange }: { onChange: (location: Location) => void }) {
   return null;
 }
 
-/** Renders the full app (providers, gate, layout, routes) at `path`. Mock the API first. */
+/**
+ * Renders the full app (providers, gate, layout, routes) at `path`, in a memory DATA router
+ * like the real one in App.tsx (so `useBlocker` works). Mock the API first.
+ * The returned `router` can simulate the browser Back button: `router.navigate(-1)`.
+ */
 export function renderApp(path = '/') {
-  return render(
-    <MemoryRouter initialEntries={[path]}>
-      <AppShell />
-      <LocationSpy onChange={recordLocation} />
-    </MemoryRouter>,
+  const router = createMemoryRouter(
+    [
+      {
+        path: '*',
+        element: (
+          <>
+            <AppShell />
+            <LocationSpy onChange={recordLocation} />
+          </>
+        ),
+      },
+    ],
+    { initialEntries: [path] },
   );
+  return { ...render(<RouterProvider router={router} />), router };
 }

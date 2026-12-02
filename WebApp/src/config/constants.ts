@@ -73,3 +73,19 @@ export const DEFAULT_PAGE_SIZE = 20;
 /** Search: wait this long after the last keystroke before querying the API. */
 export const SEARCH_DEBOUNCE_MS = 300;
 export const SEARCH_QUERY_MAX_LENGTH = 100;
+
+/** Review flow routes (WebApp/AI/Features/review.md). All share one session provider. */
+export const REVIEW_ROUTES = {
+  setup: ROUTES.review,
+  session: `${ROUTES.review}/session`,
+  results: `${ROUTES.review}/results`,
+} as const;
+
+/** Quantity presets on the review setup page; any other number is a custom quantity. */
+export const REVIEW_QUANTITY_PRESETS = [10, 20, 30] as const;
+
+/** Most questions in one session, mirrored from the backend REVIEW_MAX_QUESTIONS. */
+export const REVIEW_MAX_QUESTIONS = 200;
+
+/** Home "Quick Start Review": a random session of up to this many words. */
+export const QUICK_START_QUANTITY = 10;

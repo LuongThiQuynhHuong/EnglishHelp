@@ -1,0 +1,23 @@
+{
+  "totals": {
+    "total": "Total words",
+    "reviewed": "Reviewed",
+    "unreviewed": "Not reviewed yet (New)"
+  },
+  "mostMistaken": {
+    "title": "Most mistaken",
+    "mistakes_one": "{{count}} mistake",
+    "mistakes_other": "{{count}} mistakes",
+    "empty": "No mistakes so far."
+  },
+  "recentlyAdded": {
+    "title": "Recently added"
+  },
+  "quickStart": {
+    "title": "Quick Start Review",
+    "description_one": "Review {{count}} random word right now.",
+    "description_other": "Review {{count}} random words right now.",
+    "button": "Start review",
+    "disabledHint": "Add a word first to start reviewing."
+  }
+}

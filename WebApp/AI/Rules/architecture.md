@@ -23,7 +23,7 @@ Data flow: **UI → hooks/state → API services → REST API**. Components neve
 ## Provider tree
 ```text
 main.tsx      import '@/i18n/index.ts'   (synchronous i18next init, before React renders)
-App.tsx       <BrowserRouter>
+App.tsx       createBrowserRouter([{ path: '*', element: <AppShell/> }]) → <RouterProvider>   (data router: needed by useBlocker)
 app/AppShell.tsx
                 <ConfigProvider theme={antdTheme} locale={ANTD_LOCALES[language]}>   tokens + antd locale
                   <AntdApp>                                                          message/notification/modal context
@@ -32,7 +32,7 @@ app/AppShell.tsx
                         <AppRoutes/>        all routes inside <ThemedLayout> (sider; drawer below lg)
                       <UnsavedChangesNotifier/>
 ```
-- `AppShell` holds everything except the router, so tests render it inside a `MemoryRouter` at any path.
+- `AppShell` holds everything except the router, so tests render it inside a memory data router (`createMemoryRouter`) at any path. Pages are still declared with `<Routes>` in `AppRoutes`; the data router exists for `useBlocker` (leave-review confirmation, including the Back button).
 - `useRefineI18nProvider()` (`app/i18nProvider.ts`) is rebuilt on language change, so Refine's own texts re-render.
 - `useAppResources()` (`app/resources.tsx`) defines the menu with translated `meta.label`s. Refine deep-compares the `resources` prop, so labels switch language immediately.
 - **`options.disableTelemetry: true` is mandatory.** Refine telemetry calls an external service, and the app must work offline and send nothing anywhere.
@@ -44,7 +44,7 @@ app/AppShell.tsx
 |---|---|---|
 | `/` | Home dashboard | [home](../Features/home.md) |
 | `/vocabulary` · `/vocabulary/create` · `/vocabulary/:id` · `/vocabulary/:id/edit` | List · Create · Detail · Edit | [vocabulary](../Features/vocabulary.md) |
-| `/review` → `/review/session` → `/review/results` | Setup → Session → Results | [review](../Features/review.md) |
+| `/review` → `/review/session` → `/review/results` | Setup → Session → Results (one `ReviewLayout` route holds the session provider) | [review](../Features/review.md) |
 | `/search` | Search | [search](../Features/search.md) |
 | `/settings` | Settings + import/export | [settings](../Features/settings.md), [import-export](../Features/import-export.md) |
 
@@ -59,17 +59,17 @@ WebApp/src/
 ├── theme/          tokens.ts, antdTheme.ts, contrast.ts
 ├── i18n/           index.ts, resources.ts, languages.ts, locales/<lang>/<area>.json
 ├── shared/
-│   ├── api/        ApiError, httpClient (apiRequest), errorMessages (code/issue → translated text)
+│   ├── api/        ApiError, httpClient (apiRequest), errorMessages (code/issue → translated text), queryKeys (non-CRUD TanStack keys)
 │   ├── components/ Page, EmptyState, ErrorState, ConfirmDelete, NewBadge, HighlightedText, VocabularyImage, ComingSoon, NotFoundPage
 │   ├── forms/      zodRule (Zod schema → antd Form rule)
 │   ├── hooks/      useDebouncedValue
 │   └── utils/      formatDate, highlight, isNewWord
 ├── features/
-│   ├── home/        pages/, components/, hooks/, api/
+│   ├── home/        pages/HomePage, api/statisticsApi
 │   ├── vocabulary/  pages/, components/ (form, image picker), hooks/, api/ (image upload), types.ts
 │   ├── search/
 │   ├── dictionary/  dictionaryLinks.ts (+ test), DictionaryLinkButtons.tsx
-│   ├── review/      pages/, components/, hooks/, api/, ReviewSessionProvider.tsx
+│   ├── review/      pages/, components/, hooks/, api/, state/ (reducer, context, provider), setupRules, startRequest
 │   └── settings/    pages/, components/, hooks/, api/
 └── test/           setup.ts, mockApi.ts (fake backend), renderApp.tsx, fixtures.ts
 ```

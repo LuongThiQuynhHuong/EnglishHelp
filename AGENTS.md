@@ -62,7 +62,7 @@ Work happens in the phases listed below. After **each** phase:
 | 4 | Vocabulary CRUD/list/detail/search API + WebApp integration | ✅ Done |
 | 5 | Image management + dictionary lookup | ✅ Done |
 | 6 | Review engine + unit tests | ✅ Done |
-| 7 | Review UI, results, statistics, Home dashboard | Planned |
+| 7 | Review UI, results, statistics, Home dashboard | ✅ Done |
 | 8 | Settings + JSON import/export | Planned |
 | 9 | Integration testing, UI refinement, documentation sync | Planned |
 

@@ -1,4 +1,4 @@
-# Learning Guide: English Helper (Phases 1–6)
+# Learning Guide: English Helper (Phases 1–7)
 
 A short, practical tour of what this project teaches about the PERN stack (PostgreSQL, Express, React, Node.js). The best way to learn: run the app, read the files in the order given, then do the exercises.
 
@@ -188,6 +188,33 @@ DATABASE (PostgreSQL)
 - In `selection.ts`, change the tier-1 comparator to sort `lastReviewedAt` descending. Run `npm test`. Which test names tell you what broke?
 - In `review.repository.ts`, delete the pre-check (`findStoredResult` before the transaction). Run `npm run test:integration`. Do the replay tests still pass? Why? (Hint: the constraint still catches duplicates.)
 - Call the API by hand: `GET http://127.0.0.1:3000/api/v1/review/options`, then `POST /review/selections` with `{"mode":"mostMistaken","quantity":3}`. Is `word` anywhere in the response?
+
+---
+
+## Phase 7 — Complex client state with a reducer
+
+**Concepts:** `useReducer` for multi-step UI · context scoped to a route · selectors · server state vs. session state · blocking navigation · passing intent through router state.
+
+**Read (in this order):**
+1. [review/state/reviewSessionReducer.ts](WebApp/src/features/review/state/reviewSessionReducer.ts): the whole session as one state machine (`idle → active → completed`)
+2. [reviewSessionReducer.test.ts](WebApp/src/features/review/state/reviewSessionReducer.test.ts): every transition, without rendering anything
+3. [review/state/ReviewSessionProvider.tsx](WebApp/src/features/review/state/ReviewSessionProvider.tsx) and the `/review` route in [app/AppRoutes.tsx](WebApp/src/app/AppRoutes.tsx): why the session lives exactly as long as you stay under `/review`
+4. [review/hooks/useSubmitReview.ts](WebApp/src/features/review/hooks/useSubmitReview.ts): the client half of "never count twice"
+5. [review/hooks/useLeaveReviewGuard.ts](WebApp/src/features/review/hooks/useLeaveReviewGuard.ts) + [App.tsx](WebApp/src/App.tsx): `useBlocker`, and why it needs a data router
+6. [home/pages/HomePage.tsx](WebApp/src/features/home/pages/HomePage.tsx) → `QuickStartCard`, then [review/startRequest.ts](WebApp/src/features/review/startRequest.ts)
+7. Backend: [modules/statistics/](Backend/src/modules/statistics/): a read-only endpoint in three small files
+
+**Why it's built this way**
+- **One reducer, explicit actions.** A session has many moving parts (current question, answers, skips, submit status). Putting every change behind a named action (`skip`, `goTo`, `submitFailed`…) makes illegal states hard to reach: for example, every editing action is ignored while submitting.
+- **Server state ≠ session state.** Options and statistics come from TanStack Query (cached, refetched, invalidated). The in-progress answers are not server data yet, so they live in the reducer and are sent once.
+- **Two guards against double counting.** The UI disables Submit and a `useRef` drops a second click that arrives before React re-renders. Even if both failed, the backend's `submissionId` (Phase 6) would replay instead of counting again.
+- **Intent through router state.** Home does not reach into the review feature's state. It navigates to `/review/session` carrying "please start `{ mode: 'random', quantity }`", and the review feature decides what to do with it. Router state survives reloads, so it is validated like any other input.
+- **Hide by construction, again.** Even the image's `alt` text is neutral, because "Picture for apple" would give the answer away to a screen reader.
+
+**Try it:**
+- In the reducer, remove the `submitting` check in the `default:` branch. Which tests fail, and what bug would a user see?
+- Start a review, then press the browser Back button. Now press F5 on the session page. Why do you get different prompts? (Hint: `useBlocker` vs. `beforeunload`.)
+- Add a fourth Home tile, "Reviewed today". Which layer needs the new number first: the WebApp, the API, or the database?
 
 ---
 

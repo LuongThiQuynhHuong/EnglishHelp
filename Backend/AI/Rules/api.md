@@ -79,7 +79,7 @@ Base path: **`/api/v1`**. JSON only, except multipart uploads (images, import fi
 | `GET /review/options` ✅ | Group list + eligible counts per mode | [review](../Features/review.md) |
 | `POST /review/selections` ✅ | Select words for a session (no English word) | [review](../Features/review.md) |
 | `POST /review/submissions` ✅ | Score + persist statistics (idempotent) | [review](../Features/review.md) |
-| `GET /statistics/overview` | Home dashboard numbers and lists | [statistics](../Features/statistics.md) |
+| `GET /statistics/overview` ✅ | Home dashboard numbers and lists | [statistics](../Features/statistics.md) |
 | `GET /settings`, `PATCH /settings` | Language and review group size | [settings](../Features/settings.md) |
 | `GET /backup/export` | Download versioned JSON backup | [backup](../Features/backup.md) |
 | `POST /backup/import` | Upload JSON backup (multipart `file`) | [backup](../Features/backup.md) |
