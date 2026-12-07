@@ -10,13 +10,15 @@ const bank = vocabularyFixture({
   word: 'bank',
   vietnameseMeaning: 'Ngân hàng',
   englishMeaning: 'keeps money',
+  wordClass: 'noun',
+  ipa: '/bæŋk/',
 });
 
 /** Fake search: returns `bank` for any term contained in it, nothing otherwise. */
 const searchRoute = route('GET', '/vocabularies', (request: MockRequest) => {
   const q = request.query.get('q') ?? '';
-  const hit = [bank.word, bank.vietnameseMeaning, bank.englishMeaning].some((field) =>
-    field.toLowerCase().includes(q.toLowerCase()),
+  const hit = [bank.word, bank.vietnameseMeaning, bank.englishMeaning, bank.ipa ?? ''].some(
+    (field) => field.toLowerCase().includes(q.toLowerCase()),
   );
   const items = hit ? [bank] : [];
   return ok(items, { page: 1, pageSize: 20, total: items.length });
@@ -50,6 +52,14 @@ describe('Search page', () => {
 
     const searchCalls = calls.filter((call) => call.path === '/vocabularies');
     expect(searchCalls.map((call) => call.query.get('q'))).toEqual(['ngân']);
+  });
+
+  it('shows the IPA and word class of each result and highlights an IPA match', async () => {
+    mockApi(healthy, searchRoute);
+    renderApp('/search?q=bæŋ');
+
+    expect(await screen.findByText('Noun')).toBeTruthy();
+    expect([...document.querySelectorAll('mark')].map((mark) => mark.textContent)).toEqual(['bæŋ']);
   });
 
   it('says so when nothing matches', async () => {

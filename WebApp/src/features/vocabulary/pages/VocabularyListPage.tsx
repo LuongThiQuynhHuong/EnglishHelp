@@ -9,6 +9,7 @@ import { EmptyState } from '@/shared/components/EmptyState.tsx';
 import { ErrorState } from '@/shared/components/ErrorState.tsx';
 import { NewBadge } from '@/shared/components/NewBadge.tsx';
 import { Page } from '@/shared/components/Page.tsx';
+import { WordClassTag } from '@/shared/components/WordClassTag.tsx';
 import { isNewWord } from '@/shared/utils/isNewWord.ts';
 import { formatDate } from '@/shared/utils/formatDate.ts';
 import { spacing } from '@/theme/tokens.ts';
@@ -68,13 +69,26 @@ export function VocabularyListPage() {
           sorter
           defaultSortOrder={getDefaultSortOrder('word', sorters)}
           render={(_, record) => (
-            <Flex gap={spacing.xs} align="center" wrap>
-              <Link to={VOCABULARY_ROUTES.show(record.id)}>
-                <Typography.Text strong>{record.word}</Typography.Text>
-              </Link>
-              {isNewWord(record) && <NewBadge />}
+            <Flex vertical>
+              <Flex gap={spacing.xs} align="center" wrap>
+                <Link to={VOCABULARY_ROUTES.show(record.id)}>
+                  <Typography.Text strong>{record.word}</Typography.Text>
+                </Link>
+                {isNewWord(record) && <NewBadge />}
+              </Flex>
+              {record.ipa !== null && (
+                <Typography.Text type="secondary">{record.ipa}</Typography.Text>
+              )}
             </Flex>
           )}
+        />
+        <Table.Column<Vocabulary>
+          dataIndex="wordClass"
+          title={t('vocabulary.fields.wordClass')}
+          responsive={['sm']}
+          render={(_, record) =>
+            record.wordClass !== null && <WordClassTag wordClass={record.wordClass} />
+          }
         />
         <Table.Column<Vocabulary>
           dataIndex="vietnameseMeaning"

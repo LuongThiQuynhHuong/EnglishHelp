@@ -22,10 +22,18 @@ function fileInput(): HTMLInputElement {
   return input;
 }
 
+/** Pastes instead of typing key by key: this test file is the slowest under parallel load. */
+async function fillField(label: string, text: string) {
+  await user.click(await screen.findByLabelText(label));
+  await user.paste(text);
+}
+
 async function fillWord() {
-  await user.type(await screen.findByLabelText('English word'), 'apple');
-  await user.type(screen.getByLabelText('Vietnamese meaning'), 'quả táo');
-  await user.type(screen.getByLabelText('English meaning'), 'a round fruit');
+  await fillField('English word', 'apple');
+  await user.click(screen.getByLabelText('Word class'));
+  await user.click(await screen.findByTitle('Noun'));
+  await fillField('Vietnamese meaning', 'quả táo');
+  await fillField('English meaning', 'a round fruit');
 }
 
 describe('Vocabulary images', () => {

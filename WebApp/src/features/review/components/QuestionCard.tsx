@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { NewBadge } from '@/shared/components/NewBadge.tsx';
 import { VocabularyImage } from '@/shared/components/VocabularyImage.tsx';
+import { WordClassTag } from '@/shared/components/WordClassTag.tsx';
 import { spacing, typography } from '@/theme/tokens.ts';
 
 import type { ReviewQuestion } from '../types.ts';
@@ -15,7 +16,8 @@ interface QuestionCardProps {
 }
 
 /**
- * One question: the clues (Vietnamese meaning, English meaning, image) and the answer area.
+ * One question: the clues (word class, Vietnamese meaning, English meaning, image) and the
+ * answer area.
  * The English word itself is not part of `ReviewQuestion`, so it cannot leak here.
  */
 export function QuestionCard({ question, children }: QuestionCardProps) {
@@ -29,6 +31,11 @@ export function QuestionCard({ question, children }: QuestionCardProps) {
         </div>
       )}
       <Descriptions column={1} layout="vertical" colon={false}>
+        {question.wordClass !== null && (
+          <Descriptions.Item label={t('vocabulary.fields.wordClass')}>
+            <WordClassTag wordClass={question.wordClass} />
+          </Descriptions.Item>
+        )}
         <Descriptions.Item label={t('vocabulary.fields.vietnameseMeaning')}>
           <span style={{ fontSize: typography.fontSize.xl }}>{question.vietnameseMeaning}</span>
         </Descriptions.Item>

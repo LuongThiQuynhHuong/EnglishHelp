@@ -17,6 +17,7 @@ import { ErrorState } from '@/shared/components/ErrorState.tsx';
 import { HighlightedText } from '@/shared/components/HighlightedText.tsx';
 import { NewBadge } from '@/shared/components/NewBadge.tsx';
 import { Page } from '@/shared/components/Page.tsx';
+import { WordClassTag } from '@/shared/components/WordClassTag.tsx';
 import { isNewWord } from '@/shared/utils/isNewWord.ts';
 import { useDebouncedValue } from '@/shared/hooks/useDebouncedValue.ts';
 import { spacing } from '@/theme/tokens.ts';
@@ -24,7 +25,7 @@ import { spacing } from '@/theme/tokens.ts';
 const QUERY_PARAM = 'q';
 
 /**
- * Search by English word, Vietnamese meaning or English meaning (one input, case-insensitive,
+ * Search by English word, Vietnamese meaning, English meaning, IPA or word class (one input, case-insensitive,
  * done by the backend). The term lives in the URL (?q=…) so reload and back/forward work; input
  * is debounced so typing sends one request.
  */
@@ -116,10 +117,16 @@ export function SearchPage() {
                     <HighlightedText text={item.word} query={term} />
                   </Link>
                   {isNewWord(item) && <NewBadge />}
+                  {item.wordClass !== null && <WordClassTag wordClass={item.wordClass} />}
                 </Flex>
               }
               description={
                 <Flex vertical gap={spacing.xxs}>
+                  {item.ipa !== null && (
+                    <span>
+                      <HighlightedText text={item.ipa} query={term} />
+                    </span>
+                  )}
                   <span>
                     <HighlightedText text={item.vietnameseMeaning} query={term} />
                   </span>

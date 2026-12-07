@@ -1,3 +1,5 @@
+import type { WordClass } from '@/config/constants.ts';
+
 /**
  * Review API shapes (contract: Backend/AI/Features/review.md). Dates are ISO strings.
  * A question deliberately has no `word`: the API never sends it before submission.
@@ -28,6 +30,8 @@ export interface ReviewQuestion {
   id: string;
   vietnameseMeaning: string;
   englishMeaning: string;
+  /** A clue that narrows the answer. IPA is never sent: it would give the word away. */
+  wordClass: WordClass | null;
   image: string | null;
   isNew: boolean;
 }
@@ -50,6 +54,8 @@ export interface ReviewResultItem {
   word: string;
   vietnameseMeaning: string;
   englishMeaning: string;
+  wordClass: WordClass | null;
+  ipa: string | null;
   image: string | null;
   submittedAnswer: string | null;
   status: ReviewItemStatus;

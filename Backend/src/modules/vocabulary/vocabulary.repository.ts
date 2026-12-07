@@ -92,7 +92,7 @@ export function createVocabularyRepository(prisma: PrismaClient): VocabularyRepo
 }
 
 /**
- * Case-insensitive substring match (ILIKE) on the word OR either meaning. PostgreSQL's
+ * Case-insensitive substring match (ILIKE) on the word, either meaning, IPA or word class. PostgreSQL's
  * case folding handles Vietnamese ("NGÂN" finds "ngân"). Wildcards in user input are escaped.
  */
 function buildSearchFilter(search: string | undefined): Prisma.VocabularyWhereInput | undefined {
@@ -103,6 +103,9 @@ function buildSearchFilter(search: string | undefined): Prisma.VocabularyWhereIn
       { word: { contains, mode: 'insensitive' } },
       { vietnameseMeaning: { contains, mode: 'insensitive' } },
       { englishMeaning: { contains, mode: 'insensitive' } },
+      { ipa: { contains, mode: 'insensitive' } },
+      // Matches the stored English key ("noun"), not the translated label.
+      { wordClass: { contains, mode: 'insensitive' } },
     ],
   };
 }

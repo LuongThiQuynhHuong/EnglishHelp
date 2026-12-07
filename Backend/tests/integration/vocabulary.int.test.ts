@@ -1,6 +1,8 @@
 import request from 'supertest';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { WORD_CLASSES } from '../../src/config/constants.js';
+
 import { createTestContext, resetDatabase } from './support/testContext.js';
 
 interface VocabularyBody {
@@ -8,6 +10,8 @@ interface VocabularyBody {
   word: string;
   vietnameseMeaning: string;
   englishMeaning: string;
+  wordClass: string | null;
+  ipa: string | null;
   image: string | null;
   createdAt: string;
   updatedAt: string;
@@ -31,7 +35,13 @@ describe('/api/v1/vocabularies', () => {
     await context.dispose();
   });
 
-  const apple = { word: 'apple', vietnameseMeaning: 'quả táo', englishMeaning: 'a round fruit' };
+  const apple = {
+    word: 'apple',
+    vietnameseMeaning: 'quả táo',
+    englishMeaning: 'a round fruit',
+    wordClass: 'noun',
+    ipa: '/ˈæp.əl/',
+  };
 
   async function create(body: Record<string, unknown> = apple): Promise<VocabularyBody> {
     const response = await request(app).post('/api/v1/vocabularies').send(body).expect(201);
@@ -57,6 +67,8 @@ describe('/api/v1/vocabularies', () => {
         word: '  apple ',
         vietnameseMeaning: ' quả táo ',
         englishMeaning: ' a round fruit ',
+        wordClass: 'noun',
+        ipa: ' /ˈæp.əl/ ',
       });
 
       expect(created).toMatchObject({
@@ -77,9 +89,34 @@ describe('/api/v1/vocabularies', () => {
       expect([created.reviewCount, created.correctCount]).toEqual([0, 0]);
     });
 
+    it('requires a word class but not an IPA', async () => {
+      const withoutBoth = {
+        word: apple.word,
+        vietnameseMeaning: apple.vietnameseMeaning,
+        englishMeaning: apple.englishMeaning,
+      };
+
+      const missingClass = await request(app).post('/api/v1/vocabularies').send(withoutBoth);
+      const created = await create({ ...withoutBoth, wordClass: 'verb' });
+
+      expect(missingClass.status).toBe(400);
+      expect(missingClass.body).toMatchObject({
+        error: { details: { issues: [{ location: 'body', path: 'wordClass' }] } },
+      });
+      expect(created).toMatchObject({ wordClass: 'verb', ipa: null });
+    });
+
+    it('stores a blank IPA as null', async () => {
+      const created = await create({ ...apple, ipa: '   ' });
+
+      expect(created.ipa).toBeNull();
+      const stored = await prisma.vocabulary.findUniqueOrThrow({ where: { id: created.id } });
+      expect(stored.ipa).toBeNull();
+    });
+
     it('allows the same word twice with different meanings', async () => {
-      await create({ word: 'bank', vietnameseMeaning: 'ngân hàng', englishMeaning: 'money place' });
-      await create({ word: 'bank', vietnameseMeaning: 'bờ sông', englishMeaning: 'river side' });
+      await create({ ...apple, word: 'bank', vietnameseMeaning: 'ngân hàng' });
+      await create({ ...apple, word: 'bank', vietnameseMeaning: 'bờ sông' });
 
       expect(await prisma.vocabulary.count({ where: { word: 'bank' } })).toBe(2);
     });
@@ -87,7 +124,12 @@ describe('/api/v1/vocabularies', () => {
     it('reports every invalid field at once', async () => {
       const response = await request(app)
         .post('/api/v1/vocabularies')
-        .send({ word: '   ', englishMeaning: 'x'.repeat(1001) });
+        .send({
+          word: '   ',
+          englishMeaning: 'x'.repeat(1001),
+          wordClass: 'Noun',
+          ipa: 'x'.repeat(101),
+        });
 
       expect(response.status).toBe(400);
       expect(response.body).toEqual({
@@ -113,6 +155,18 @@ describe('/api/v1/vocabularies', () => {
                 path: 'englishMeaning',
                 code: 'too_big',
                 params: { maximum: 1000, inclusive: true, origin: 'string' },
+              },
+              {
+                location: 'body',
+                path: 'wordClass',
+                code: 'invalid_value',
+                params: { values: [...WORD_CLASSES] },
+              },
+              {
+                location: 'body',
+                path: 'ipa',
+                code: 'too_big',
+                params: { maximum: 100, inclusive: true, origin: 'string' },
               },
             ],
           },
@@ -163,6 +217,43 @@ describe('/api/v1/vocabularies', () => {
       expect(updated).toMatchObject({ ...apple, englishMeaning: 'a sweet fruit' });
       expect(Date.parse(updated.updatedAt)).toBeGreaterThanOrEqual(Date.parse(created.updatedAt));
       expect(updated.createdAt).toBe(created.createdAt);
+    });
+
+    it('changes the word class and sets then clears the IPA without touching other fields', async () => {
+      const created = await create();
+      const patch = (body: Record<string, unknown>) =>
+        request(app).patch(`/api/v1/vocabularies/${created.id}`).send(body).expect(200);
+
+      const reclassified = (await patch({ wordClass: 'verb' })).body as { data: VocabularyBody };
+      const cleared = (await patch({ ipa: '' })).body as { data: VocabularyBody };
+
+      expect(reclassified.data).toMatchObject({
+        wordClass: 'verb',
+        ipa: '/ˈæp.əl/',
+        word: 'apple',
+      });
+      expect(cleared.data).toMatchObject({ wordClass: 'verb', ipa: null, word: 'apple' });
+    });
+
+    it('rejects a word class outside the list', async () => {
+      const created = await create();
+
+      await request(app)
+        .patch(`/api/v1/vocabularies/${created.id}`)
+        .send({ wordClass: 'Noun' })
+        .expect(400);
+    });
+
+    it('reads a word stored before word classes existed as null/null', async () => {
+      await insertWords(['legacy']);
+      const stored = await prisma.vocabulary.findFirstOrThrow({ where: { word: 'legacy' } });
+
+      const response = await request(app).get(`/api/v1/vocabularies/${stored.id}`).expect(200);
+
+      expect((response.body as { data: VocabularyBody }).data).toMatchObject({
+        wordClass: null,
+        ipa: null,
+      });
     });
 
     it('never changes review counters, even when sent', async () => {
@@ -268,13 +359,26 @@ describe('/api/v1/vocabularies', () => {
 
   describe('GET /?q= (search)', () => {
     beforeEach(async () => {
-      await create({ word: 'bank', vietnameseMeaning: 'Ngân hàng', englishMeaning: 'keeps money' });
+      await create({
+        word: 'bank',
+        vietnameseMeaning: 'Ngân hàng',
+        englishMeaning: 'keeps money',
+        wordClass: 'noun',
+        ipa: '/bæŋk/',
+      });
       await create({
         word: 'river',
         vietnameseMeaning: 'con sông',
         englishMeaning: 'flowing water',
+        wordClass: 'noun',
+        ipa: '/ˈrɪv.ər/',
       });
-      await create({ word: 'discount', vietnameseMeaning: 'giảm 50%', englishMeaning: 'a_b deal' });
+      await create({
+        word: 'discount',
+        vietnameseMeaning: 'giảm 50%',
+        englishMeaning: 'a_b deal',
+        wordClass: 'verb',
+      });
     });
 
     async function search(q: string): Promise<string[]> {
@@ -287,6 +391,9 @@ describe('/api/v1/vocabularies', () => {
       ['the Vietnamese meaning, case-insensitively', 'NGÂN', ['bank']],
       ['the English meaning', 'water', ['river']],
       ['a substring present in several words', 'n', ['bank', 'discount', 'river']],
+      ['the IPA', 'ˈrɪv', ['river']],
+      ['an IPA fragment with special symbols', 'bæŋ', ['bank']],
+      ['the word class key', 'VERB', ['discount']],
     ])('matches %s', async (_name, q, expected) => {
       expect(await search(q)).toEqual(expected);
     });

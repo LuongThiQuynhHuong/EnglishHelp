@@ -31,6 +31,7 @@ const questions: ReviewQuestion[] = KEYS.map((key) => ({
   id: ID[key],
   vietnameseMeaning: words[key].vi,
   englishMeaning: words[key].en,
+  wordClass: 'noun',
   image: null,
   isNew: key === 'cat',
 }));
@@ -68,6 +69,8 @@ function scored(request: MockRequest): ReviewResult {
       word: word?.word ?? '?',
       vietnameseMeaning: word?.vi ?? '',
       englishMeaning: word?.en ?? '',
+      wordClass: 'noun',
+      ipa: '/ipa/',
       image: null,
       submittedAnswer: answer,
       status,
@@ -231,6 +234,9 @@ describe('Review session', () => {
 
     expect(screen.getByText('quả táo')).toBeTruthy();
     expect(screen.getByText('a round fruit')).toBeTruthy();
+    // The word class is a clue; the IPA is never part of a question (it would give the word away).
+    expect(screen.getByText('Noun')).toBeTruthy();
+    expect(screen.queryByText('/ipa/')).toBeNull();
     expect(screen.queryByText('apple')).toBeNull();
     expect(screen.getByText('0 answered · 0 skipped')).toBeTruthy();
   });
@@ -273,6 +279,9 @@ describe('Review session', () => {
       expect.stringContaining(`/vocabulary/${ID.bank}`),
     );
     expect(screen.getByText('Your answer: bunk')).toBeTruthy();
+    // The results reveal the word, so both the word class and the IPA are shown.
+    expect(within(incorrect).getByText('Noun')).toBeTruthy();
+    expect(within(incorrect).getByText('/ipa/')).toBeTruthy();
     const skipped = cardTitled('Skipped questions');
     expect(within(skipped).getByText('cat')).toBeTruthy();
     // Statistic renders the integer and decimal parts in separate elements.

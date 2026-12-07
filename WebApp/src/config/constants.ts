@@ -44,7 +44,27 @@ export const VOCABULARY_LIMITS = {
   wordMax: 100,
   vietnameseMeaningMax: 500,
   englishMeaningMax: 1000,
+  ipaMax: 100,
 } as const;
+
+/**
+ * Word classes (parts of speech), mirrored from the backend WORD_CLASSES. The API stores and
+ * returns these snake_case keys; the labels are translations (`vocabulary.wordClass.<key>`).
+ */
+export const WORD_CLASSES = [
+  'noun',
+  'verb',
+  'adjective',
+  'adverb',
+  'pronoun',
+  'preposition',
+  'conjunction',
+  'interjection',
+  'determiner',
+  'phrasal_verb',
+  'idiom',
+] as const;
+export type WordClass = (typeof WORD_CLASSES)[number];
 
 /**
  * Image upload limits, mirrored from the backend (IMAGE_TYPES, IMAGE_MAX_BYTES) for instant

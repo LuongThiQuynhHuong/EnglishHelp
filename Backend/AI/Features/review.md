@@ -62,7 +62,7 @@ For each submitted item:
 
 ### `POST /review/selections`
 Body: `{ mode: 'group', groupIndex }` or `{ mode: 'random'|'mostMistaken'|'newest', quantity }`.
-`200 { data: { mode, items: [{ id, vietnameseMeaning, englishMeaning, image, isNew }] } }`. **No `word` field.**
+`200 { data: { mode, items: [{ id, vietnameseMeaning, englishMeaning, wordClass, image, isNew }] } }`. **No `word` field and no `ipa` field:** the IPA would give the English word away, so only the word class (`WordClass | null`) is offered as a clue.
 Errors: `400 VALIDATION_FAILED`, `422 REVIEW_GROUP_NOT_FOUND | REVIEW_QUANTITY_EXCEEDS_AVAILABLE | REVIEW_NO_WORDS_AVAILABLE`.
 
 ### `POST /review/submissions`
@@ -73,6 +73,7 @@ Body: `{ submissionId: uuid, answers: [{ vocabularyId: uuid, answer: string | nu
   "submissionId": "…", "submittedAt": "ISO",
   "totalQuestions": 20, "correctCount": 14, "incorrectCount": 4, "skippedCount": 2, "percentage": 70.0,
   "items": [{ "vocabularyId": "…", "word": "…", "vietnameseMeaning": "…", "englishMeaning": "…",
+              "wordClass": "noun|…|null", "ipa": "…|null",
               "image": "…|null", "submittedAnswer": "…|null", "status": "correct|incorrect|skipped" }],
   "removedVocabularyIds": []
 } }
@@ -83,11 +84,12 @@ Body: `{ submissionId: uuid, answers: [{ vocabularyId: uuid, answer: string | nu
 
 ## Tests
 Required coverage: [testing.md](../Rules/testing.md#required-unit-coverage-spec-9).
-- Unit: `selection.test.ts` (grouping, shifts on add/delete, random without duplicates with a seeded RNG, most-mistaken tiers and tie-breaking, newest, eligible counts), `answerNormalization.test.ts`, `scoring.test.ts` (statuses, skipped, deleted words, percentage rounding), `review.schemas.test.ts`, `review.service.test.ts` (duplicate submission with an in-memory repository, corrupt stored result, mappers hide `word`).
-- Integration: `review.int.test.ts`: options; every mode against PostgreSQL; 422 errors; selection omits `word`; counters persisted with `updatedAt` unchanged; replay; 5 concurrent identical submissions → exactly one applied; a duplicate forced past the pre-check (held row lock) replays via the unique constraint; concurrent different submissions over the same words do not deadlock; deleted words reported.
+- Unit: `selection.test.ts` (grouping, shifts on add/delete, random without duplicates with a seeded RNG, most-mistaken tiers and tie-breaking, newest, eligible counts), `answerNormalization.test.ts`, `scoring.test.ts` (statuses, skipped, deleted words, percentage rounding), `review.schemas.test.ts`, `review.service.test.ts` (duplicate submission with an in-memory repository, corrupt stored result, a result stored before word class/IPA existed replays them as `null`, mappers hide `word` and `ipa`).
+- Integration: `review.int.test.ts`: options; every mode against PostgreSQL; 422 errors; selection omits `word` and `ipa` but carries `wordClass`; results carry `wordClass` and `ipa`; counters persisted with `updatedAt` unchanged; replay; 5 concurrent identical submissions → exactly one applied; a duplicate forced past the pre-check (held row lock) replays via the unique constraint; concurrent different submissions over the same words do not deadlock; deleted words reported.
 
 ## Decisions log
 - 2026-12-01: Most Mistaken = tier 1 mistaken, then tier 2 New, excluding reviewed-without-mistakes (user decision).
 - 2026-12-01: Sessions are not persisted. The `submissionId` idempotency key resolves "session state in frontend" vs. "no double counting".
+- 2026-12-07: A question carries `wordClass` as a clue but never `ipa`; the result (built only after submission) carries both. Results stored before these fields existed are replayed with `null`.
 - 2026-12-01: The selection response omits the English word, so it is hidden until submission by construction.
 - 2026-12-02 (Phase 6): selection runs in memory over lightweight candidates; quantity capped at 200; reviewing does not change `updatedAt`; answered words are locked `FOR UPDATE` in id order during submission; `meta.replayed: false` is sent on first submission too.

@@ -78,6 +78,7 @@ describe('Home dashboard', () => {
               id: BANK_ID,
               vietnameseMeaning: 'ngân hàng',
               englishMeaning: 'keeps money',
+              wordClass: 'noun',
               image: null,
               isNew: false,
             },

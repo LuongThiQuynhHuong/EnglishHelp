@@ -11,6 +11,7 @@ import { ErrorState } from '@/shared/components/ErrorState.tsx';
 import { NewBadge } from '@/shared/components/NewBadge.tsx';
 import { Page } from '@/shared/components/Page.tsx';
 import { VocabularyImage } from '@/shared/components/VocabularyImage.tsx';
+import { WordClassTag } from '@/shared/components/WordClassTag.tsx';
 import { isNewWord } from '@/shared/utils/isNewWord.ts';
 import { formatDate, formatDateTime } from '@/shared/utils/formatDate.ts';
 import { spacing } from '@/theme/tokens.ts';
@@ -102,6 +103,16 @@ export function VocabularyShowPage() {
             </div>
           )}
           <Descriptions column={1} layout="vertical" colon={false}>
+            {vocabulary.wordClass !== null && (
+              <Descriptions.Item label={t('vocabulary.fields.wordClass')}>
+                <WordClassTag wordClass={vocabulary.wordClass} />
+              </Descriptions.Item>
+            )}
+            {vocabulary.ipa !== null && (
+              <Descriptions.Item label={t('vocabulary.fields.ipa')}>
+                {vocabulary.ipa}
+              </Descriptions.Item>
+            )}
             <Descriptions.Item label={t('vocabulary.fields.vietnameseMeaning')}>
               {vocabulary.vietnameseMeaning}
             </Descriptions.Item>

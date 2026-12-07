@@ -4,6 +4,7 @@ import {
   REVIEW_MAX_QUESTIONS,
   REVIEW_QUANTITY_MODES,
   VOCABULARY_LIMITS,
+  WORD_CLASSES,
 } from '../../config/constants.js';
 
 /**
@@ -65,6 +66,15 @@ export const storedReviewResultSchema = z.object({
       word: z.string(),
       vietnameseMeaning: z.string(),
       englishMeaning: z.string(),
+      // Results stored before these fields existed lack them: replay them as null.
+      wordClass: z
+        .enum(WORD_CLASSES)
+        .nullish()
+        .transform((value) => value ?? null),
+      ipa: z
+        .string()
+        .nullish()
+        .transform((value) => value ?? null),
       imageKey: z.string().nullable(),
       submittedAnswer: z.string().nullable(),
       status: z.enum(['correct', 'incorrect', 'skipped']),

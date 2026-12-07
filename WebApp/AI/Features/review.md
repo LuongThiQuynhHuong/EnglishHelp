@@ -29,6 +29,7 @@ Rules:
 - Submit confirms when questions are unanswered ("3 questions unanswered — they will count as skipped").
 - Submit disables itself while the request is in flight, and a ref in `useSubmitReview` drops a second click that lands before React re-renders. On error, a localized message appears with **Retry**, which reuses the same `submissionId`, so it can never double-count.
 - Leaving the session (menu, links or the browser **Back** button) asks for confirmation (`hooks/useLeaveReviewGuard.ts`, React Router `useBlocker`; this is why `App.tsx` uses a data router). Reload/close triggers the browser's own `beforeunload` prompt. Reloading loses the session (transient by design).
+- The question shows the **word class** as a clue (tag, only when the word has one). The **IPA is never shown** in a question: it spells out the English word. `ReviewQuestion` has `wordClass` and no `ipa`.
 - The image has a neutral `alt` ("Picture for this word"): naming the word would give the answer away.
 - Direct access without an active session redirects to `/review`.
 - **Quick Start** (Home) navigates here with the selection request in router state (`startRequest.ts`, validated with Zod); this page starts it, then replaces the history entry so a reload does not start another session.
@@ -36,7 +37,7 @@ Rules:
 ## 3. Results — `/review/results`
 From the submission response:
 - Total questions, correct, incorrect, skipped/unanswered, percentage (one decimal).
-- **Incorrect answers** list: correct word, submitted answer, Vietnamese and English meaning. Each links to the word detail.
+- **Incorrect answers** list: correct word with its word class tag, IPA (the word is revealed now), submitted answer, Vietnamese and English meaning. Each links to the word detail.
 - A skipped list (same fields, with no submitted answer).
 - Actions: **Review again** (same selection request, new selection and new `submissionId`) and **Back to review setup**. Words removed during the session are shown as a note.
 - After a successful submit, the statistics overview, review options and vocabulary queries are invalidated.
@@ -48,4 +49,4 @@ From the submission response:
 ## Tests
 - `state/reviewSessionReducer.test.ts`: every transition (bounds, change answer, skip then revisit, frozen while submitting, failure keeps the `submissionId`, completion keeps the request) and the selectors.
 - `setupRules.test.ts`: availability, quantity limits and defaults, router-state validation, `submissionId` format and fallback.
-- `pages/ReviewFlow.test.tsx` (full app, fake backend): modes, counts and disabled presets; start (quantity and group); 422 message; empty state; redirect without a session; the word is never shown; answer → Skip → revisit → confirm → results (payload, incorrect and skipped lists, score, link to the word); one request for a double click; failed submit + Retry with the same `submissionId`; leave guard via menu (Stay / Leave) and via Back; an abandoned session is not shown again; Review again.
+- `pages/ReviewFlow.test.tsx` (full app, fake backend): modes, counts and disabled presets; start (quantity and group); 422 message; empty state; redirect without a session; the word is never shown, the word class clue is shown and the IPA is not; answer → Skip → revisit → confirm → results (payload, incorrect and skipped lists with word class and IPA, score, link to the word); one request for a double click; failed submit + Retry with the same `submissionId`; leave guard via menu (Stay / Leave) and via Back; an abandoned session is not shown again; Review again.

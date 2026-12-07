@@ -68,7 +68,8 @@ export function createReviewRepository(prisma: PrismaClient): ReviewRepository {
           // order, so two submissions over the same words wait for each other, never deadlock.
           const words = await tx.$queryRaw<ScoredWord[]>`
             SELECT id::text AS "id", word, vietnamese_meaning AS "vietnameseMeaning",
-                   english_meaning AS "englishMeaning", image_key AS "imageKey"
+                   english_meaning AS "englishMeaning", word_class AS "wordClass", ipa,
+                   image_key AS "imageKey"
             FROM vocabularies
             WHERE id = ANY(${[...vocabularyIds]}::uuid[])
             ORDER BY id

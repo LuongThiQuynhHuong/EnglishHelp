@@ -17,6 +17,7 @@ const question = (id: string): ReviewQuestion => ({
   id,
   vietnameseMeaning: `vi ${id}`,
   englishMeaning: `en ${id}`,
+  wordClass: null,
   image: null,
   isNew: false,
 });

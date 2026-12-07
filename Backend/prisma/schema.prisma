@@ -24,6 +24,11 @@ model Vocabulary {
   word              String    @db.VarChar(100)
   vietnameseMeaning String    @map("vietnamese_meaning") @db.VarChar(500)
   englishMeaning    String    @map("english_meaning") @db.VarChar(1000)
+  /// One of WORD_CLASSES (config/constants.ts). Nullable only so rows created before the column
+  /// existed survive; the API requires it on create.
+  wordClass         String?   @map("word_class") @db.VarChar(20)
+  /// International Phonetic Alphabet transcription, e.g. "/ˈæp.əl/". Optional free text.
+  ipa               String?   @db.VarChar(100)
   /// Storage key of the image ("<uuid>.<ext>"); the API exposes a URL instead.
   imageKey          String?   @map("image_key") @db.VarChar(255)
   reviewCount       Int       @default(0) @map("review_count")

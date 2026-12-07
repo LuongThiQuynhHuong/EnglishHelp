@@ -9,6 +9,7 @@ interface QuestionBody {
   id: string;
   vietnameseMeaning: string;
   englishMeaning: string;
+  wordClass: string | null;
   image: string | null;
   isNew: boolean;
 }
@@ -24,6 +25,8 @@ interface ResultBody {
   items: {
     vocabularyId: string;
     word: string;
+    wordClass: string | null;
+    ipa: string | null;
     image: string | null;
     submittedAnswer: string | null;
     status: string;
@@ -48,7 +51,14 @@ describe('/api/v1/review', () => {
 
   /** Inserts words oldest first (one minute apart) and returns their ids in that order. */
   async function insertWords(
-    words: { word: string; incorrect?: number; correct?: number; imageKey?: string }[],
+    words: {
+      word: string;
+      incorrect?: number;
+      correct?: number;
+      imageKey?: string;
+      wordClass?: string;
+      ipa?: string;
+    }[],
   ): Promise<string[]> {
     const ids: string[] = [];
     for (const [index, entry] of words.entries()) {
@@ -60,6 +70,8 @@ describe('/api/v1/review', () => {
           word: entry.word,
           vietnameseMeaning: `nghĩa ${entry.word}`,
           englishMeaning: `meaning of ${entry.word}`,
+          wordClass: entry.wordClass ?? null,
+          ipa: entry.ipa ?? null,
           imageKey: entry.imageKey ?? null,
           reviewCount: incorrect + correct,
           correctCount: correct,
@@ -127,7 +139,9 @@ describe('/api/v1/review', () => {
 
   describe('POST /selections', () => {
     it('returns questions WITHOUT the English word, with image URL and New flag', async () => {
-      const [appleId] = await insertWords([{ word: 'apple', imageKey: 'abc.png' }]);
+      const [appleId] = await insertWords([
+        { word: 'apple', imageKey: 'abc.png', wordClass: 'noun', ipa: '/ˈæp.əl/' },
+      ]);
 
       const response = await select({ mode: 'newest', quantity: 1 }).expect(200);
       const data = (response.body as { data: { mode: string; items: QuestionBody[] } }).data;
@@ -138,6 +152,7 @@ describe('/api/v1/review', () => {
           id: appleId,
           vietnameseMeaning: 'nghĩa apple',
           englishMeaning: 'meaning of apple',
+          wordClass: 'noun',
           image: data.items[0]?.image,
           isNew: true,
         },
@@ -146,6 +161,9 @@ describe('/api/v1/review', () => {
         /^http:\/\/127\.0\.0\.1:\d+\/api\/v1\/images\/abc\.png$/,
       );
       expect(JSON.stringify(response.body)).not.toContain('"word"');
+      // The IPA would give the word away, so a question never carries it.
+      expect(JSON.stringify(response.body)).not.toContain('ipa');
+      expect(JSON.stringify(response.body)).not.toContain('ˈæp');
     });
 
     it('returns a group in createdAt order', async () => {
@@ -231,7 +249,7 @@ describe('/api/v1/review', () => {
   describe('POST /submissions', () => {
     async function setup() {
       const [apple, bank, cat] = await insertWords([
-        { word: 'apple', imageKey: 'k.png' },
+        { word: 'apple', imageKey: 'k.png', wordClass: 'noun', ipa: '/ˈæp.əl/' },
         { word: 'bank', incorrect: 1, correct: 1 },
         { word: 'look after' },
       ]);
@@ -282,6 +300,12 @@ describe('/api/v1/review', () => {
         ['look after', null, 'skipped'],
       ]);
       expect(data.items[0]?.image).toMatch(/\/api\/v1\/images\/k\.png$/);
+      // The word is revealed in the result, so its class and IPA are too (null when never set).
+      expect(data.items.map((item) => [item.wordClass, item.ipa])).toEqual([
+        ['noun', '/ˈæp.əl/'],
+        [null, null],
+        [null, null],
+      ]);
 
       const submittedAt = new Date(data.submittedAt);
       expect(await counters(apple)).toMatchObject({

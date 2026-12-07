@@ -16,6 +16,8 @@
 
 Code: `features/settings/api/backupApi.ts`, `components/BackupCard.tsx`, `components/ImportResultModal.tsx`.
 
+Backup files carry `wordClass` and `ipa` per record (additive within format v1); the WebApp needs no change for them. Older files without those fields still import, and the words then show no word class until they are edited (see [vocabulary.md](vocabulary.md#form-rules)).
+
 The WebApp does **not** parse or validate the backup itself. The backend is authoritative, so behavior stays identical for future clients.
 
 ## Tests

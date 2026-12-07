@@ -50,6 +50,8 @@ describe('/api/v1/backup', () => {
         word: 'apple',
         vietnameseMeaning: 'quả táo',
         englishMeaning: 'a round fruit',
+        wordClass: 'noun',
+        ipa: '/ˈæp.əl/',
         reviewCount: 3,
         correctCount: 2,
         incorrectCount: 1,
@@ -62,6 +64,7 @@ describe('/api/v1/backup', () => {
         word: 'bank',
         vietnameseMeaning: 'ngân hàng',
         englishMeaning: 'keeps money',
+        wordClass: 'noun',
         createdAt: new Date('2026-11-02T08:00:00.000Z'),
       },
     });
@@ -108,6 +111,8 @@ describe('/api/v1/backup', () => {
       expect(file.vocabularies.map((v) => v.word)).toEqual(['apple', 'bank']);
       expect(file.vocabularies[0]).toMatchObject({
         id: appleId,
+        wordClass: 'noun',
+        ipa: '/ˈæp.əl/',
         reviewCount: 3,
         correctCount: 2,
         incorrectCount: 1,
@@ -116,6 +121,7 @@ describe('/api/v1/backup', () => {
         image: { mimeType: 'image/png', dataBase64: TEST_IMAGE_BYTES.png.toString('base64') },
       });
       expect(file.vocabularies[1]?.image).toBeNull();
+      expect(file.vocabularies[1]).toMatchObject({ wordClass: 'noun', ipa: null });
     });
 
     it('exports an empty vocabulary', async () => {
@@ -164,6 +170,52 @@ describe('/api/v1/backup', () => {
       });
       expect(await snapshot()).toEqual(before);
       expect(context.storedImages()).toHaveLength(1);
+    });
+
+    it('imports word class and IPA, accepts a file from before they existed, rejects a bad class', async () => {
+      const record = (id: string, word: string, extra: Record<string, unknown> = {}) => ({
+        id,
+        word,
+        vietnameseMeaning: `nghĩa ${word}`,
+        englishMeaning: `meaning of ${word}`,
+        createdAt: '2026-11-05T00:00:00.000Z',
+        updatedAt: '2026-11-05T00:00:00.000Z',
+        reviewCount: 0,
+        correctCount: 0,
+        incorrectCount: 0,
+        lastReviewedAt: null,
+        image: null,
+        ...extra,
+      });
+      const file = {
+        version: 1,
+        vocabularies: [
+          record('0193b1c2-0000-7000-8000-000000000201', 'river', {
+            wordClass: 'noun',
+            ipa: ' /ˈrɪv.ər/ ',
+          }),
+          record('0193b1c2-0000-7000-8000-000000000202', 'old'),
+          record('0193b1c2-0000-7000-8000-000000000203', 'odd', { wordClass: 'Noun' }),
+        ],
+      };
+
+      const response = await importBackup(JSON.stringify(file)).expect(200);
+
+      expect(response.body).toMatchObject({
+        data: {
+          imported: 2,
+          invalid: 1,
+          issues: [{ index: 2, reason: 'INVALID_FIELD', field: 'wordClass' }],
+        },
+      });
+      const stored = await prisma.vocabulary.findMany({
+        orderBy: { word: 'asc' },
+        select: { word: true, wordClass: true, ipa: true },
+      });
+      expect(stored).toEqual([
+        { word: 'old', wordClass: null, ipa: null },
+        { word: 'river', wordClass: 'noun', ipa: '/ˈrɪv.ər/' },
+      ]);
     });
 
     it('imports the valid records of a file and reports the rest', async () => {

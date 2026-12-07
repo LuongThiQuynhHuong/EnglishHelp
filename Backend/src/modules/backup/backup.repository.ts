@@ -8,6 +8,8 @@ export interface ImportedVocabularyRow {
   word: string;
   vietnameseMeaning: string;
   englishMeaning: string;
+  wordClass: string | null;
+  ipa: string | null;
   imageKey: string | null;
   createdAt: Date;
   updatedAt: Date;

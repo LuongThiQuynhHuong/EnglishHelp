@@ -22,6 +22,8 @@ function record(
     word,
     vietnameseMeaning: `vi ${word}`,
     englishMeaning: `en ${word}`,
+    wordClass: 'noun',
+    ipa: `/${word}/`,
     imageKey: null,
     reviewCount: 0,
     correctCount: 0,
@@ -184,6 +186,37 @@ describe('review service: submit', () => {
     });
   });
 
+  it('replays a result stored before word class and IPA existed, with both as null', async () => {
+    const fake = fakeRepository([apple]);
+    fake.submissions.set(SUBMISSION_ID, {
+      submissionId: SUBMISSION_ID,
+      submittedAt: NOW.toISOString(),
+      totalQuestions: 1,
+      correctCount: 1,
+      incorrectCount: 0,
+      skippedCount: 0,
+      percentage: 100,
+      removedVocabularyIds: [],
+      items: [
+        {
+          vocabularyId: 'id-a',
+          word: 'apple',
+          vietnameseMeaning: 'vi apple',
+          englishMeaning: 'en apple',
+          imageKey: null,
+          submittedAnswer: 'apple',
+          status: 'correct',
+        },
+      ],
+    });
+    const service = serviceWith(fake.repository);
+
+    const { replayed, result } = await service.submit({ submissionId: SUBMISSION_ID, answers });
+
+    expect(replayed).toBe(true);
+    expect(result.items[0]).toMatchObject({ wordClass: null, ipa: null });
+  });
+
   it('fails with INTERNAL_ERROR (and logs) when a stored result is unreadable', async () => {
     const fake = fakeRepository([apple]);
     fake.submissions.set(SUBMISSION_ID, { not: 'a result' });
@@ -215,10 +248,13 @@ describe('review mappers', () => {
       id: 'id-a',
       vietnameseMeaning: 'vi apple',
       englishMeaning: 'en apple',
+      wordClass: 'noun',
       image: `${base}/k.png`,
       isNew: true,
     });
     expect(JSON.stringify(question)).not.toContain('"apple"');
+    // The IPA would give the word away, so it must not be in the question either.
+    expect(JSON.stringify(question)).not.toContain('/apple/');
   });
 
   it('marks reviewed words as not new', () => {
@@ -242,6 +278,8 @@ describe('review mappers', () => {
             word: 'apple',
             vietnameseMeaning: 'v',
             englishMeaning: 'e',
+            wordClass: 'noun',
+            ipa: '/ˈæp.əl/',
             imageKey: 'k.png',
             submittedAnswer: 'apple',
             status: 'correct',

@@ -33,7 +33,12 @@ describe('vocabulary images', () => {
   async function createWord(): Promise<string> {
     const response = await request(app)
       .post('/api/v1/vocabularies')
-      .send({ word: 'apple', vietnameseMeaning: 'quả táo', englishMeaning: 'a fruit' })
+      .send({
+        word: 'apple',
+        vietnameseMeaning: 'quả táo',
+        englishMeaning: 'a fruit',
+        wordClass: 'noun',
+      })
       .expect(201);
     return (response.body as { data: VocabularyBody }).data.id;
   }

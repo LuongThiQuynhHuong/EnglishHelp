@@ -12,6 +12,8 @@ const validRecord = {
   word: 'bank',
   vietnameseMeaning: 'ngân hàng',
   englishMeaning: 'keeps money',
+  wordClass: 'noun',
+  ipa: '/bæŋk/',
   createdAt: '2026-11-01T00:00:00.000Z',
   updatedAt: '2026-11-02T00:00:00.000Z',
   reviewCount: 3,
@@ -70,6 +72,8 @@ describe('validateBackupRecord', () => {
         word: 'bank',
         vietnameseMeaning: 'ngân hàng',
         englishMeaning: 'keeps money',
+        wordClass: 'noun',
+        ipa: '/bæŋk/',
         createdAt: new Date('2026-11-01T00:00:00.000Z'),
         updatedAt: new Date('2026-11-02T00:00:00.000Z'),
         reviewCount: 3,
@@ -79,6 +83,22 @@ describe('validateBackupRecord', () => {
         image: null,
       },
     });
+  });
+
+  it('imports a file written before word class and IPA existed, with both as null', () => {
+    const oldRecord: Record<string, unknown> = { ...validRecord };
+    delete oldRecord.wordClass;
+    delete oldRecord.ipa;
+
+    const result = validateBackupRecord(oldRecord, options);
+
+    expect(result.ok && [result.record.wordClass, result.record.ipa]).toEqual([null, null]);
+  });
+
+  it('treats null and blank values for the new fields as none', () => {
+    const result = validateBackupRecord({ ...validRecord, wordClass: null, ipa: '  ' }, options);
+
+    expect(result.ok && [result.record.wordClass, result.record.ipa]).toEqual([null, null]);
   });
 
   it('accepts a never-reviewed record and treats a missing image as no image', () => {
@@ -110,6 +130,8 @@ describe('validateBackupRecord', () => {
       'vietnameseMeaning',
     ],
     ['a word over 100 characters', { ...validRecord, word: 'x'.repeat(101) }, 'word'],
+    ['a word class that is not in the list', { ...validRecord, wordClass: 'Noun' }, 'wordClass'],
+    ['an IPA over 100 characters', { ...validRecord, ipa: 'x'.repeat(101) }, 'ipa'],
     ['an id that is not a UUID', { ...validRecord, id: '42' }, 'id'],
     ['a date that is not ISO-8601', { ...validRecord, createdAt: '01/11/2026' }, 'createdAt'],
     ['a negative counter', { ...validRecord, correctCount: -1 }, 'correctCount'],

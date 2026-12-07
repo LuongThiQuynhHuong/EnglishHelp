@@ -13,6 +13,8 @@ const record: VocabularyRecord = {
   word: 'apple',
   vietnameseMeaning: 'quả táo',
   englishMeaning: 'a fruit',
+  wordClass: 'noun',
+  ipa: '/ˈæp.əl/',
   imageKey: null,
   reviewCount: 0,
   correctCount: 0,
@@ -94,6 +96,8 @@ describe('toVocabularyDto', () => {
       word: 'apple',
       vietnameseMeaning: 'quả táo',
       englishMeaning: 'a fruit',
+      wordClass: 'noun',
+      ipa: '/ˈæp.əl/',
       image: null,
       createdAt: '2026-12-01T00:00:00.000Z',
       updatedAt: '2026-12-01T00:00:00.000Z',
@@ -102,6 +106,12 @@ describe('toVocabularyDto', () => {
       incorrectCount: 0,
       lastReviewedAt: null,
     });
+  });
+
+  it('exposes a stored word class that is no longer in the list as null', () => {
+    const dto = toVocabularyDto({ ...record, wordClass: 'legacy' }, 'http://h/api/v1/images');
+
+    expect(dto.wordClass).toBeNull();
   });
 
   it('builds an absolute image URL from the storage key', () => {

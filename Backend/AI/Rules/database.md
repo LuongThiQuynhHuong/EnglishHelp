@@ -23,6 +23,8 @@ model Vocabulary {
   word              String    @db.VarChar(100)
   vietnameseMeaning String    @map("vietnamese_meaning") @db.VarChar(500)
   englishMeaning    String    @map("english_meaning") @db.VarChar(1000)
+  wordClass         String?   @map("word_class") @db.VarChar(20)   // one of WORD_CLASSES; nullable only for rows that predate it
+  ipa               String?   @db.VarChar(100)                      // optional IPA transcription
   imageKey          String?   @map("image_key") @db.VarChar(255)   // storage reference; API exposes `image` URL
   reviewCount       Int       @default(0) @map("review_count")
   correctCount      Int       @default(0) @map("correct_count")
@@ -79,7 +81,7 @@ The migration also inserts the default settings row (`id 1`, `en`, `30`), so the
 - One repository per aggregate (`vocabulary.repository.ts`, `settings.repository.ts`, …). Only repositories import the Prisma client.
 - Repositories return plain typed objects (Prisma types or mapped domain types). They translate "not found" into `null` and let services decide whether that becomes `404`.
 - Review ordering and tie-breaking (groups, most mistaken, newest) live in the pure `review/selection.ts`, over candidates the repository loads ([review.md](../Features/review.md)). The one exception is the Home "most mistaken" list, which repeats tier 1 in a Prisma `orderBy` ([statistics.md](../Features/statistics.md)); `statistics.int.test.ts` pins that order.
-- Search: `ILIKE '%term%'` on `word`, `vietnamese_meaning` and `english_meaning`, with `%`/`_` in user input escaped. Accent-insensitive search (`unaccent`) and trigram indexes are possible later enhancements, not built now.
+- Search: `ILIKE '%term%'` on `word`, `vietnamese_meaning`, `english_meaning`, `ipa` and `word_class`, with `%`/`_` in user input escaped. Accent-insensitive search (`unaccent`) and trigram indexes are possible later enhancements, not built now.
 
 ## Transactions
 - Review submission: lock the answered words (`FOR UPDATE … ORDER BY id`, so concurrent submissions queue instead of deadlocking), insert `ReviewSubmission`, **and** update every affected `Vocabulary` counter in one interactive transaction. A unique-key conflict on `ReviewSubmission.id` means a duplicate submission, so the transaction rolls back and the stored result is returned. The counter update is raw SQL so reviewing does not bump `updated_at` ([review.md](../Features/review.md#idempotent-submission)).
@@ -93,6 +95,9 @@ Connectivity failures map to `503 DATABASE_UNAVAILABLE` via `shared/errors/datab
 `npm run db:seed` runs `prisma/seed.ts`, which inserts 13 sample words (no images):
 - creation dates one day apart, for groups and "newest";
 - a mix of reviewed and never-reviewed words, for New badges and the most-mistaken tiers;
-- "bank" twice with different meanings, to show that duplicate words are allowed.
+- "bank" twice with different meanings, to show that duplicate words are allowed;
+- a word class and an IPA on every word (including a `phrasal_verb`).
+
+Migration `20261207130000_backfill_sample_word_class_and_ipa` fills word class and IPA for these same sample words in a database that was seeded before the columns existed. It matches on word + Vietnamese meaning, updates only rows where both columns are still empty, and leaves `updated_at` alone, so words you added yourself are never touched. Keep its values in step with `SEED_WORDS`.
 
 It is idempotent (it does nothing if any vocabulary exists) and refuses to run against production or any `*_test` database.

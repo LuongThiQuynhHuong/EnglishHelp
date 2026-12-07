@@ -1,7 +1,7 @@
-import { Button, Card, Flex, Form, Input, type ButtonProps, type FormProps } from 'antd';
+import { Button, Card, Flex, Form, Input, Select, type ButtonProps, type FormProps } from 'antd';
 import { useTranslation } from 'react-i18next';
 
-import { VOCABULARY_LIMITS } from '@/config/constants.ts';
+import { VOCABULARY_LIMITS, WORD_CLASSES } from '@/config/constants.ts';
 import { zodRule } from '@/shared/forms/zodRule.ts';
 import { spacing } from '@/theme/tokens.ts';
 
@@ -38,6 +38,10 @@ export function VocabularyForm({
   // (first render, or while the edit page loads), so the fallback is needed at runtime.
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
   const word = Form.useWatch('word', formProps.form) ?? '';
+  const wordClassOptions = WORD_CLASSES.map((value) => ({
+    value,
+    label: t(`vocabulary.wordClass.${value}`),
+  }));
 
   return (
     <Card>
@@ -53,6 +57,26 @@ export function VocabularyForm({
             maxLength={VOCABULARY_LIMITS.wordMax}
             showCount
             placeholder={t('vocabulary.placeholders.word')}
+          />
+        </Form.Item>
+        <Form.Item
+          name="wordClass"
+          label={t('vocabulary.fields.wordClass')}
+          rules={[zodRule(shape.wordClass)]}
+          required
+        >
+          {/* Only 11 options, so no virtual scrolling: every option is a real element. */}
+          <Select
+            options={wordClassOptions}
+            placeholder={t('vocabulary.placeholders.wordClass')}
+            virtual={false}
+          />
+        </Form.Item>
+        <Form.Item name="ipa" label={t('vocabulary.fields.ipa')} rules={[zodRule(shape.ipa)]}>
+          <Input
+            maxLength={VOCABULARY_LIMITS.ipaMax}
+            showCount
+            placeholder={t('vocabulary.placeholders.ipa')}
           />
         </Form.Item>
         <Form.Item

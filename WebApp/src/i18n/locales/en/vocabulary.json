@@ -7,6 +7,8 @@
     "word": "English word",
     "vietnameseMeaning": "Vietnamese meaning",
     "englishMeaning": "English meaning",
+    "wordClass": "Word class",
+    "ipa": "IPA (pronunciation)",
     "createdAt": "Date added",
     "reviewCount": "Times reviewed",
     "correctCount": "Correct",
@@ -16,7 +18,9 @@
   "placeholders": {
     "word": "e.g. look after",
     "vietnameseMeaning": "e.g. chăm sóc, trông nom",
-    "englishMeaning": "e.g. to take care of somebody or something"
+    "englishMeaning": "e.g. to take care of somebody or something",
+    "wordClass": "Select a word class",
+    "ipa": "e.g. /ˈæp.əl/"
   },
   "statistics": "Review statistics",
   "statisticsShort": "Correct / incorrect",
@@ -47,5 +51,18 @@
     "tooLarge": "This image is too large. The maximum is {{maxMb}} MB.",
     "alt": "Picture for “{{word}}”",
     "saveFailed": "“{{word}}” was saved, but its image could not be saved: {{reason}}"
+  },
+  "wordClass": {
+    "noun": "Noun",
+    "verb": "Verb",
+    "adjective": "Adjective",
+    "adverb": "Adverb",
+    "pronoun": "Pronoun",
+    "preposition": "Preposition",
+    "conjunction": "Conjunction",
+    "interjection": "Interjection",
+    "determiner": "Determiner",
+    "phrasal_verb": "Phrasal verb",
+    "idiom": "Idiom"
   }
 }

@@ -4,10 +4,12 @@ import {
   BACKUP_FORMAT_VERSION,
   BACKUP_IMAGE_FILE_NAME_MAX,
   INT32_MAX,
+  WORD_CLASSES,
   type ImageExtension,
+  type WordClass,
 } from '../../config/constants.js';
 import { validateImage } from '../images/imageValidation.js';
-import { vocabularyTextFields } from '../vocabulary/vocabulary.schemas.js';
+import { ipa, vocabularyTextFields } from '../vocabulary/vocabulary.schemas.js';
 
 /**
  * Backup format version 1 (Backend/AI/Features/backup.md). Pure: text in, decisions out.
@@ -62,6 +64,13 @@ const base64 = z.string().regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-
 const recordSchema = z.object({
   id: z.uuid().transform((value) => value.toLowerCase()),
   ...vocabularyTextFields,
+  // Added after the first v1 files were written, so a missing value means "none" (null), not an
+  // error: old backups must keep importing. A present but unknown word class is still invalid.
+  wordClass: z
+    .enum(WORD_CLASSES)
+    .nullish()
+    .transform((value) => value ?? null),
+  ipa,
   createdAt: timestamp,
   updatedAt: timestamp,
   reviewCount: counter,
@@ -85,6 +94,8 @@ export interface ValidBackupRecord {
   word: string;
   vietnameseMeaning: string;
   englishMeaning: string;
+  wordClass: WordClass | null;
+  ipa: string | null;
   createdAt: Date;
   updatedAt: Date;
   reviewCount: number;
@@ -143,6 +154,8 @@ export function validateBackupRecord(
       word: value.word,
       vietnameseMeaning: value.vietnameseMeaning,
       englishMeaning: value.englishMeaning,
+      wordClass: value.wordClass,
+      ipa: value.ipa,
       createdAt: new Date(value.createdAt),
       updatedAt: new Date(value.updatedAt),
       reviewCount: value.reviewCount,

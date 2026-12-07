@@ -42,12 +42,42 @@ describe('user journey across all features', () => {
 
   it('1. adds words (one with an image) and finds them by search', async () => {
     const words = [
-      { word: 'apple', vietnameseMeaning: 'quả táo', englishMeaning: 'a round fruit' },
-      { word: 'bank', vietnameseMeaning: 'ngân hàng', englishMeaning: 'keeps money' },
-      { word: 'bank', vietnameseMeaning: 'bờ sông', englishMeaning: 'the side of a river' },
-      { word: 'look after', vietnameseMeaning: 'chăm sóc', englishMeaning: 'take care of' },
-      { word: 'journey', vietnameseMeaning: 'chuyến đi', englishMeaning: 'a long trip' },
-      { word: 'curious', vietnameseMeaning: 'tò mò', englishMeaning: 'wanting to know' },
+      {
+        word: 'apple',
+        vietnameseMeaning: 'quả táo',
+        englishMeaning: 'a round fruit',
+        wordClass: 'noun',
+      },
+      {
+        word: 'bank',
+        vietnameseMeaning: 'ngân hàng',
+        englishMeaning: 'keeps money',
+        wordClass: 'noun',
+      },
+      {
+        word: 'bank',
+        vietnameseMeaning: 'bờ sông',
+        englishMeaning: 'the side of a river',
+        wordClass: 'noun',
+      },
+      {
+        word: 'look after',
+        vietnameseMeaning: 'chăm sóc',
+        englishMeaning: 'take care of',
+        wordClass: 'phrasal_verb',
+      },
+      {
+        word: 'journey',
+        vietnameseMeaning: 'chuyến đi',
+        englishMeaning: 'a long trip',
+        wordClass: 'noun',
+      },
+      {
+        word: 'curious',
+        vietnameseMeaning: 'tò mò',
+        englishMeaning: 'wanting to know',
+        wordClass: 'adjective',
+      },
     ];
     for (const body of words) {
       const created = (await api.post('/vocabularies').send(body).expect(201)).body as Envelope<{

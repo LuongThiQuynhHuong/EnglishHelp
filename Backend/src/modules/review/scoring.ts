@@ -1,3 +1,5 @@
+import { toWordClass, type WordClass } from '../../config/constants.js';
+
 import { isCorrectAnswer, isSkippedAnswer } from './answerNormalization.js';
 
 /**
@@ -17,6 +19,8 @@ export interface ScoredWord {
   word: string;
   vietnameseMeaning: string;
   englishMeaning: string;
+  wordClass: string | null;
+  ipa: string | null;
   imageKey: string | null;
 }
 
@@ -30,6 +34,9 @@ export type ReviewResultItem = {
   word: string;
   vietnameseMeaning: string;
   englishMeaning: string;
+  /** Safe to reveal here: the result is only built after the answers are submitted. */
+  wordClass: WordClass | null;
+  ipa: string | null;
   /** Storage key; the HTTP layer turns it into a URL for the request's origin. */
   imageKey: string | null;
   /** Trimmed answer, or null when skipped. */
@@ -89,6 +96,8 @@ export function scoreSubmission(input: {
       word: word.word,
       vietnameseMeaning: word.vietnameseMeaning,
       englishMeaning: word.englishMeaning,
+      wordClass: toWordClass(word.wordClass),
+      ipa: word.ipa,
       imageKey: word.imageKey,
       submittedAnswer: status === 'skipped' || answer === null ? null : answer.trim(),
       status,

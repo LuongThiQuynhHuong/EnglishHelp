@@ -5,7 +5,15 @@ import { calculatePercentage, scoreSubmission, type ScoredWord } from './scoring
 const NOW = new Date('2026-12-02T10:00:00.000Z');
 
 function scoredWord(id: string, word: string, imageKey: string | null = null): ScoredWord {
-  return { id, word, vietnameseMeaning: `vi ${word}`, englishMeaning: `en ${word}`, imageKey };
+  return {
+    id,
+    word,
+    vietnameseMeaning: `vi ${word}`,
+    englishMeaning: `en ${word}`,
+    wordClass: 'noun',
+    ipa: `/${word}/`,
+    imageKey,
+  };
 }
 
 const apple = scoredWord('id-apple', 'apple', 'k.png');
@@ -75,6 +83,8 @@ describe('scoreSubmission', () => {
         word: 'river',
         vietnameseMeaning: 'vi river',
         englishMeaning: 'en river',
+        wordClass: 'noun',
+        ipa: '/river/',
         imageKey: null,
         submittedAnswer: 'x',
         status: 'incorrect',
@@ -84,6 +94,8 @@ describe('scoreSubmission', () => {
         word: 'apple',
         vietnameseMeaning: 'vi apple',
         englishMeaning: 'en apple',
+        wordClass: 'noun',
+        ipa: '/apple/',
         imageKey: 'k.png',
         submittedAnswer: 'apple',
         status: 'correct',

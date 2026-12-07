@@ -17,6 +17,8 @@ function stored(id: string, word: string, imageKey: string | null = null): Vocab
     word,
     vietnameseMeaning: `vi ${word}`,
     englishMeaning: `en ${word}`,
+    wordClass: 'noun',
+    ipa: `/${word}/`,
     imageKey,
     reviewCount: 0,
     correctCount: 0,
@@ -116,6 +118,33 @@ describe('backup export', () => {
       dataBase64: TEST_IMAGE_BYTES.png.toString('base64'),
     });
     expect(document.vocabularies[1]?.image).toBeNull();
+  });
+
+  it('exports word class and IPA, with null for a word that has neither', async () => {
+    const { service } = setup({}, [
+      stored(ID(1), 'apple'),
+      { ...stored(ID(2), 'bank'), wordClass: null, ipa: null },
+    ]);
+
+    const document = JSON.parse(await collect((await service.exportBackup()).chunks)) as {
+      vocabularies: { wordClass: unknown; ipa: unknown }[];
+    };
+
+    expect(document.vocabularies.map(({ wordClass, ipa }) => ({ wordClass, ipa }))).toEqual([
+      { wordClass: 'noun', ipa: '/apple/' },
+      { wordClass: null, ipa: null },
+    ]);
+  });
+
+  it('exports a word whose stored class is no longer in the list as null', async () => {
+    const { service } = setup({}, [{ ...stored(ID(1), 'apple'), wordClass: 'legacy' }]);
+
+    const document = JSON.parse(await collect((await service.exportBackup()).chunks)) as {
+      vocabularies: { wordClass: unknown }[];
+    };
+
+    // A value the import would reject must not be written into a file meant for re-import.
+    expect(document.vocabularies[0]?.wordClass).toBeNull();
   });
 
   it('exports an empty vocabulary as valid JSON', async () => {

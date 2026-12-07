@@ -23,7 +23,33 @@ export const VOCABULARY_LIMITS = {
   wordMax: 100,
   vietnameseMeaningMax: 500,
   englishMeaningMax: 1000,
+  wordClassMax: 20,
+  ipaMax: 100,
 } as const;
+
+/**
+ * Word classes (parts of speech) a vocabulary may have; stored as these keys. The WebApp mirrors
+ * the list and translates each key. wordClassMax above must fit the longest key.
+ */
+export const WORD_CLASSES = [
+  'noun',
+  'verb',
+  'adjective',
+  'adverb',
+  'pronoun',
+  'preposition',
+  'conjunction',
+  'interjection',
+  'determiner',
+  'phrasal_verb',
+  'idiom',
+] as const;
+export type WordClass = (typeof WORD_CLASSES)[number];
+
+/** Narrows a stored string: rows written by a newer/older app may hold a value not in the list. */
+export function toWordClass(value: string | null): WordClass | null {
+  return WORD_CLASSES.find((wordClass) => wordClass === value) ?? null;
+}
 
 /** Max length of the `q` search term. */
 export const SEARCH_QUERY_MAX_LENGTH = 100;

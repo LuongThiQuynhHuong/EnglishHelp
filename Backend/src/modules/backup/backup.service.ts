@@ -5,6 +5,7 @@ import {
   BACKUP_FORMAT_VERSION,
   IMAGE_TYPES,
   IMPORT_ISSUES_LIMIT,
+  toWordClass,
 } from '../../config/constants.js';
 import type { Logger } from '../../lib/logger.js';
 import { AppError } from '../../shared/errors/AppError.js';
@@ -110,6 +111,8 @@ export function createBackupService({
             word: record.word,
             vietnameseMeaning: record.vietnameseMeaning,
             englishMeaning: record.englishMeaning,
+            wordClass: toWordClass(record.wordClass),
+            ipa: record.ipa,
             createdAt: record.createdAt.toISOString(),
             updatedAt: record.updatedAt.toISOString(),
             reviewCount: record.reviewCount,
@@ -209,6 +212,8 @@ function toRow(record: ValidBackupRecord, imageKey: string | null): ImportedVoca
     word: record.word,
     vietnameseMeaning: record.vietnameseMeaning,
     englishMeaning: record.englishMeaning,
+    wordClass: record.wordClass,
+    ipa: record.ipa,
     imageKey,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,

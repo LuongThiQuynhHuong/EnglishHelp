@@ -1,3 +1,5 @@
+import type { WordClass } from '@/config/constants.ts';
+
 /**
  * Vocabulary as returned by the API (contract: Backend/AI/Features/vocabulary.md).
  * A `type` (not an `interface`) so it satisfies Refine's `BaseRecord` index signature.
@@ -8,6 +10,10 @@ export type Vocabulary = {
   word: string;
   vietnameseMeaning: string;
   englishMeaning: string;
+  /** Null for words saved before word classes existed; the edit form then requires one. */
+  wordClass: WordClass | null;
+  /** International Phonetic Alphabet pronunciation, free text; null when not entered. */
+  ipa: string | null;
   /** Absolute image URL, or null. */
   image: string | null;
   createdAt: string;
@@ -28,4 +34,8 @@ export type ImageChange = { type: 'keep' } | { type: 'set'; file: File } | { typ
 export type VocabularyFormValues = Pick<
   Vocabulary,
   'word' | 'vietnameseMeaning' | 'englishMeaning'
->;
+> & {
+  /** Required in the form (unlike `Vocabulary.wordClass`, which is null on legacy rows). */
+  wordClass: WordClass;
+  ipa?: string | null;
+};

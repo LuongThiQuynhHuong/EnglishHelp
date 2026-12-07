@@ -7,6 +7,8 @@ export function vocabularyFixture(overrides: Partial<Vocabulary> = {}): Vocabula
     word: 'apple',
     vietnameseMeaning: 'quả táo',
     englishMeaning: 'a round fruit',
+    wordClass: 'noun',
+    ipa: '/ˈæp.əl/',
     image: null,
     createdAt: '2026-11-20T08:00:00.000Z',
     updatedAt: '2026-11-20T08:00:00.000Z',

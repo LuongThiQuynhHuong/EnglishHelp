@@ -1,3 +1,4 @@
+import { toWordClass, type WordClass } from '../../config/constants.js';
 import { toImageUrl } from '../../shared/http/requestUrl.js';
 import type { VocabularyRecord } from '../vocabulary/vocabulary.repository.js';
 
@@ -13,6 +14,8 @@ export interface ReviewQuestionDto {
   id: string;
   vietnameseMeaning: string;
   englishMeaning: string;
+  /** A clue that does not give the word away. `ipa` is deliberately not sent (it would). */
+  wordClass: WordClass | null;
   image: string | null;
   isNew: boolean;
 }
@@ -43,6 +46,7 @@ export function toReviewQuestionDto(
     id: record.id,
     vietnameseMeaning: record.vietnameseMeaning,
     englishMeaning: record.englishMeaning,
+    wordClass: toWordClass(record.wordClass),
     image: toImageUrl(imageBaseUrl, record.imageKey),
     isNew: isNeverReviewed(record),
   };

@@ -12,6 +12,7 @@ import { Link, Navigate, useNavigate } from 'react-router';
 import { REVIEW_ROUTES, VOCABULARY_ROUTES } from '@/config/constants.ts';
 import { getErrorMessage } from '@/shared/api/errorMessages.ts';
 import { Page } from '@/shared/components/Page.tsx';
+import { WordClassTag } from '@/shared/components/WordClassTag.tsx';
 import { colors, spacing } from '@/theme/tokens.ts';
 
 import { useStartReview } from '../hooks/useStartReview.ts';
@@ -149,9 +150,17 @@ function ResultList({ title, items }: { title: string; items: ReviewResultItem[]
                   <MinusCircleOutlined aria-label={t('review.status.skipped')} />
                 )
               }
-              title={<Link to={VOCABULARY_ROUTES.show(item.vocabularyId)}>{item.word}</Link>}
+              title={
+                <Flex gap={spacing.xs} align="center" wrap>
+                  <Link to={VOCABULARY_ROUTES.show(item.vocabularyId)}>{item.word}</Link>
+                  {item.wordClass !== null && <WordClassTag wordClass={item.wordClass} />}
+                </Flex>
+              }
               description={
                 <Flex vertical>
+                  {item.ipa !== null && (
+                    <Typography.Text type="secondary">{item.ipa}</Typography.Text>
+                  )}
                   {item.submittedAnswer !== null && (
                     <Typography.Text>
                       {t('review.results.yourAnswer', { answer: item.submittedAnswer })}

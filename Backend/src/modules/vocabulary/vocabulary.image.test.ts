@@ -19,6 +19,8 @@ const record = (imageKey: string | null): VocabularyRecord => ({
   word: 'apple',
   vietnameseMeaning: 'quả táo',
   englishMeaning: 'a fruit',
+  wordClass: 'noun',
+  ipa: null,
   imageKey,
   reviewCount: 0,
   correctCount: 0,

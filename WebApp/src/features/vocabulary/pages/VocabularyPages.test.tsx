@@ -11,11 +11,19 @@ const bank = vocabularyFixture({
   id: '0193b1c2-0000-7000-8000-000000000002',
   word: 'bank',
   vietnameseMeaning: 'ngân hàng',
+  wordClass: null,
+  ipa: null,
   reviewCount: 3,
   correctCount: 1,
   incorrectCount: 2,
   lastReviewedAt: '2026-11-30T10:00:00.000Z',
 });
+
+/** Opens the antd Select and picks an option by its (English) label. */
+async function chooseWordClass(label: string): Promise<void> {
+  await userEvent.click(screen.getByLabelText('Word class'));
+  await userEvent.click(await screen.findByTitle(label));
+}
 
 const listOf = (...items: (typeof apple)[]) =>
   route('GET', '/vocabularies', ok(items, { page: 1, pageSize: 20, total: items.length }));
@@ -31,6 +39,10 @@ describe('Vocabulary list', () => {
     expect(appleRow && within(appleRow).getByText('New')).toBeTruthy();
     expect(bankRow && within(bankRow).queryByText('New')).toBeNull();
     expect(bankRow && within(bankRow).getByText('1 / 2')).toBeTruthy();
+    // Word class tag and IPA under the word; a legacy word without them shows neither.
+    expect(appleRow && within(appleRow).getByText('Noun')).toBeTruthy();
+    expect(appleRow && within(appleRow).getByText('/ˈæp.əl/')).toBeTruthy();
+    expect(bankRow && within(bankRow).queryByText('Noun')).toBeNull();
 
     const listCall = calls.find((call) => call.path === '/vocabularies');
     expect(Object.fromEntries(listCall?.query ?? [])).toMatchObject({
@@ -80,7 +92,8 @@ describe('Create word', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Save' }));
 
     await waitFor(() => {
-      expect(screen.getAllByText('This field is required.')).toHaveLength(3);
+      // word, word class, Vietnamese meaning, English meaning (IPA is optional).
+      expect(screen.getAllByText('This field is required.')).toHaveLength(4);
     });
     expect(calls.some((call) => call.method === 'POST')).toBe(false);
   });
@@ -95,6 +108,8 @@ describe('Create word', () => {
     renderApp('/vocabulary/create');
 
     await userEvent.type(await screen.findByLabelText('English word'), 'look after');
+    await chooseWordClass('Phrasal verb');
+    await userEvent.type(screen.getByLabelText('IPA (pronunciation)'), '/lʊk ˈɑːftə/');
     await userEvent.type(screen.getByLabelText('Vietnamese meaning'), 'chăm sóc');
     await userEvent.type(screen.getByLabelText('English meaning'), 'to take care of');
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -103,6 +118,8 @@ describe('Create word', () => {
     expect(currentLocation.pathname).toBe(`/vocabulary/${created.id}`);
     expect(calls.find((call) => call.method === 'POST')?.body).toEqual({
       word: 'look after',
+      wordClass: 'phrasal_verb',
+      ipa: '/lʊk ˈɑːftə/',
       vietnameseMeaning: 'chăm sóc',
       englishMeaning: 'to take care of',
     });
@@ -122,6 +139,7 @@ describe('Create word', () => {
     renderApp('/vocabulary/create');
 
     await userEvent.type(await screen.findByLabelText('English word'), 'x');
+    await chooseWordClass('Noun');
     await userEvent.type(screen.getByLabelText('Vietnamese meaning'), 'y');
     await userEvent.type(screen.getByLabelText('English meaning'), 'z');
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -139,6 +157,14 @@ describe('Word detail', () => {
     expect(screen.getByText('ngân hàng')).toBeTruthy();
     expect(screen.getByText('Times reviewed')).toBeTruthy();
     expect(screen.queryByText('New')).toBeNull();
+  });
+
+  it('shows the word class and IPA when present', async () => {
+    mockApi(healthy, route('GET', `/vocabularies/${apple.id}`, ok(apple)));
+    renderApp(`/vocabulary/${apple.id}`);
+
+    expect(await screen.findByText('Noun')).toBeTruthy();
+    expect(screen.getByText('/ˈæp.əl/')).toBeTruthy();
   });
 
   it('marks a never-reviewed word as New and shows "Never" as last reviewed', async () => {
@@ -211,5 +237,40 @@ describe('Edit word', () => {
     expect(calls.find((call) => call.method === 'PATCH')?.body).toMatchObject({
       englishMeaning: 'a sweet fruit',
     });
+  });
+
+  it('pre-fills word class and IPA, and sends them back on save', async () => {
+    const { calls } = mockApi(
+      healthy,
+      route('GET', `/vocabularies/${apple.id}`, ok(apple)),
+      route('PATCH', `/vocabularies/${apple.id}`, ok(apple)),
+    );
+    renderApp(`/vocabulary/${apple.id}/edit`);
+
+    expect(await screen.findByDisplayValue('/ˈæp.əl/')).toBeTruthy();
+    expect(screen.getByTitle('Noun')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      expect(calls.some((call) => call.method === 'PATCH')).toBe(true);
+    });
+    expect(calls.find((call) => call.method === 'PATCH')?.body).toMatchObject({
+      wordClass: 'noun',
+      ipa: '/ˈæp.əl/',
+    });
+  });
+
+  it('forces a word class on a word saved before word classes existed', async () => {
+    const { calls } = mockApi(healthy, route('GET', `/vocabularies/${bank.id}`, ok(bank)));
+    renderApp(`/vocabulary/${bank.id}/edit`);
+
+    await screen.findByDisplayValue('bank');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    // Only the word class is missing: IPA stays optional even though the API sent null.
+    await waitFor(() => {
+      expect(screen.getAllByText('This field is required.')).toHaveLength(1);
+    });
+    expect(calls.some((call) => call.method === 'PATCH')).toBe(false);
   });
 });

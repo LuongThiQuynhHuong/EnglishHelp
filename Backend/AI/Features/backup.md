@@ -18,6 +18,8 @@
       "word": "bank",
       "vietnameseMeaning": "ngân hàng",
       "englishMeaning": "an organization that keeps money",
+      "wordClass": "noun",                 // optional; one of WORD_CLASSES, or null
+      "ipa": "/bæŋk/",                     // optional; or null
       "createdAt": "ISO", "updatedAt": "ISO",
       "reviewCount": 3, "correctCount": 2, "incorrectCount": 1, "lastReviewedAt": "ISO|null",
       "image": { "fileName": "bank.png", "mimeType": "image/png", "dataBase64": "iVBORw0…" }   // or null
@@ -44,7 +46,7 @@
 
 ### Step 2: per-record validation (an invalid record is skipped and reported; others continue)
 A record is **invalid** if any of these hold:
-- the same field rules as [vocabulary](vocabulary.md#business-rules) fail (required fields, lengths, after trimming);
+- the same field rules as [vocabulary](vocabulary.md#business-rules) fail (required fields, lengths, after trimming). The exception is `wordClass` and `ipa`: they are optional in a backup, and a missing, `null` or blank value means "none" (see Versioning). A `wordClass` that is present but not in the list, or an `ipa` over 100 characters, is `INVALID_FIELD`;
 - `id` is not a UUID, or the timestamps are not ISO-8601;
 - statistics are negative or non-integer, or inconsistent: `correctCount + incorrectCount ≠ reviewCount`, or `lastReviewedAt` is null while `reviewCount > 0` (or vice versa);
 - `image` is present but fails the [image validation](images.md#validation-imagevalidationts-pure) after base64 decoding (size limit = `IMAGE_MAX_BYTES`; MIME type, file-name extension and signature must agree).
@@ -65,16 +67,17 @@ Write the images for the records that will be imported, then insert all of them 
 `200 { data: { imported, duplicates, invalid, issues: [{ index, reason, field? }] } }`. `index` is the 0-based record position. `reason` is a stable code (`INVALID_FIELD`, `INCONSISTENT_STATISTICS`, `INVALID_IMAGE`, `DUPLICATE_ID`, `DUPLICATE_WORD`) that the WebApp localizes. `issues` is sorted by `index` and capped at 100 entries (`IMPORT_ISSUES_LIMIT`); the counts are always exact.
 
 ## Versioning
-`version` is an integer. A future v2 adds `backupSchema.v2.ts` plus a `v1 → v2` upgrader, so old files keep importing.
+`version` is an integer. `wordClass` and `ipa` were added **within v1** (additive fields are allowed, see [api.md](../Rules/api.md)): files written before them have neither key and still import, with both stored as `null`. An older app version importing a newer file ignores the two keys, so they are lost on that path. A future v2 adds `backupSchema.v2.ts` plus a `v1 → v2` upgrader, so old files keep importing.
 
 ## Code map
 `modules/backup/`: `backupSchema.v1.ts` (file + record validation, pure) · `duplicateDetection.ts` (pure) · `backup.repository.ts` · `backup.service.ts` (export generator, import steps 1–4) · `backup.routes.ts`. Upload parsing: `middleware/fileUpload.ts`.
 
 ## Tests
 - Unit: `backupSchema.v1.test.ts` (every file-level error, BOM, valid record, each invalid field, inconsistent statistics, every kind of bad image), `duplicateDetection.test.ts` (by id and by normalized word + meaning, against the DB and within the file, same word with another meaning allowed), `backup.service.test.ts` (export document and file name, missing image file, export → import round trip, issue order and cap, images stored before insert and removed when the insert fails, invalid UTF-8).
-- Integration (`backup.int.test.ts`): export headers (incl. CORS-exposed count) and content; export → wipe → import restores ids, timestamps, statistics and image bytes; re-import reports every record as duplicate and changes nothing; a mixed file imports only the valid records; each file-level error → `400` with the database untouched; `413` over the limit; missing file.
+- Integration (`backup.int.test.ts`): export headers (incl. CORS-exposed count) and content; export → wipe → import restores ids, timestamps, statistics and image bytes; re-import reports every record as duplicate and changes nothing; a mixed file imports only the valid records; a file from before word class and IPA imports with `null`/`null`, and an unknown word class is `INVALID_FIELD`; export carries both fields; each file-level error → `400` with the database untouched; `413` over the limit; missing file.
 
 ## Decisions log
 - 2026-12-01: Duplicate rule = same ID, or same normalized word + Vietnamese meaning (user decision).
 - 2026-12-01: Records with inconsistent statistics or invalid images are rejected, not "repaired", to keep the import predictable.
+- 2026-12-07: Word class and IPA are exported and imported inside v1 (no version bump). The duplicate key is **unchanged** (`word` + Vietnamese meaning), so two records that differ only in word class are still treated as duplicates: known limit, not changed.
 - 2026-12-02 (Phase 8): a repeated id within the same file is a `DUPLICATE_ID` (first occurrence wins); a missing `image` key means no image; a missing image file on export is exported as `null` with a logged warning; the export reports its word count in `X-Backup-Record-Count`.

@@ -7,6 +7,8 @@
     "word": "Từ tiếng Anh",
     "vietnameseMeaning": "Nghĩa tiếng Việt",
     "englishMeaning": "Nghĩa tiếng Anh",
+    "wordClass": "Loại từ",
+    "ipa": "IPA (phiên âm)",
     "createdAt": "Ngày thêm",
     "reviewCount": "Số lần ôn tập",
     "correctCount": "Đúng",
@@ -16,7 +18,9 @@
   "placeholders": {
     "word": "ví dụ: look after",
     "vietnameseMeaning": "ví dụ: chăm sóc, trông nom",
-    "englishMeaning": "ví dụ: to take care of somebody or something"
+    "englishMeaning": "ví dụ: to take care of somebody or something",
+    "wordClass": "Chọn loại từ",
+    "ipa": "ví dụ: /ˈæp.əl/"
   },
   "statistics": "Thống kê ôn tập",
   "statisticsShort": "Đúng / sai",
@@ -47,5 +51,18 @@
     "tooLarge": "Ảnh quá lớn. Kích thước tối đa là {{maxMb}} MB.",
     "alt": "Hình minh họa cho “{{word}}”",
     "saveFailed": "Đã lưu “{{word}}”, nhưng không lưu được ảnh: {{reason}}"
+  },
+  "wordClass": {
+    "noun": "Danh từ",
+    "verb": "Động từ",
+    "adjective": "Tính từ",
+    "adverb": "Trạng từ",
+    "pronoun": "Đại từ",
+    "preposition": "Giới từ",
+    "conjunction": "Liên từ",
+    "interjection": "Thán từ",
+    "determiner": "Từ hạn định",
+    "phrasal_verb": "Cụm động từ",
+    "idiom": "Thành ngữ"
   }
 }
