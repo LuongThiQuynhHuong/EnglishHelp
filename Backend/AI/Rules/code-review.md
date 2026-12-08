@@ -39,3 +39,4 @@ Use this list when reviewing or self-reviewing a backend change. A "no" needs ei
 - [ ] Schema changes come with a migration. Constrained ranges match `config/constants.ts` and the CHECK constraints.
 - [ ] No module other than `server.ts` imports `config/env.ts`.
 - [ ] Feature doc status and decisions updated. `dependencies.md` updated if packages changed.
+- [ ] Learning notes updated (`LearningNote/`) when the change brings new technical knowledge or knowledge needed to fix an issue; see AGENTS.md → Learning notes.

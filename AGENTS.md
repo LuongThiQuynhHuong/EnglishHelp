@@ -17,6 +17,7 @@ EnglishHelp/            repository root (the spec calls it "EnglishHelper/")
 ├── AGENTS.md           this file: rules for every agent + documentation index
 ├── CLAUDE.md           Claude Code specifics (imports this file)
 ├── README.md           human quickstart
+├── LearningNote/       learning notes: one lesson per file (kept up to date with the code)
 ├── Backend/            Express 5 + TypeScript + Prisma 7 + PostgreSQL REST API
 │   └── AI/{Rules,Features}/
 └── WebApp/             React 19 + Vite + Refine 5 + Ant Design 5 SPA
@@ -47,6 +48,7 @@ Backend: routes → controllers (HTTP only) → services (business logic) → re
 8. **Stay focused.** No unrelated refactors, no duplicated functionality, and no broken or placeholder implementations left behind.
 9. **Never claim a check passed unless you ran it** and it succeeded. Report failures with their output.
 10. **Ask before deciding anything that materially changes architecture or business rules.**
+11. **Update the learning notes when a change teaches something.** See [Learning notes](#learning-notes).
 
 ## Workflow
 Work happens in the phases listed below. After **each** phase:
@@ -91,7 +93,7 @@ Document new scripts here when you add them, and never list a script that does n
 **Definition of done for any change:** `typecheck`, `lint`, `format:check`, `test` and `build` all pass in every affected project, plus `test:integration` for any Backend change that touches HTTP or the database.
 
 ## Documentation index
-Read only what the task needs. Feature docs hold requirements, business rules, API contracts, decisions and status. Rule docs hold standards.
+Read only what the task needs. Feature docs hold requirements, business rules, API contracts, decisions and status. Rule docs hold standards. [LearningNote/](LearningNote/README.md) holds the learning lessons: read it to understand *why* the code looks the way it does, and update it as described in [Learning notes](#learning-notes).
 
 ### Backend — [Backend/AI/](Backend/AI/)
 | When you are… | Read |
@@ -132,6 +134,25 @@ Read only what the task needs. Feature docs hold requirements, business rules, A
 | Settings page | [Features/settings.md](WebApp/AI/Features/settings.md) |
 | Import / export UI | [Features/import-export.md](WebApp/AI/Features/import-export.md) |
 | Login, registration, log out, session handling | [Features/auth.md](WebApp/AI/Features/auth.md) |
+
+## Learning notes
+[LearningNote/](LearningNote/README.md) teaches the project to someone who has not seen it, one lesson per file. **Whenever a change brings new technical knowledge, or knowledge that is needed to fix an issue, update the notes in the same change.** This is part of the definition of done, like the feature docs.
+
+Update the notes when a change:
+- uses a technique, library behaviour, algorithm or pattern the notes do not explain yet;
+- fixes a bug whose cause was not obvious (record symptom → cause → fix → lesson);
+- needs an environment or tooling workaround;
+- makes a security or data-safety decision that a newcomer could get wrong;
+- adds an error or symptom that someone will search for later.
+
+Do not add a note for renames, formatting, copy changes, or code that only repeats a pattern the notes already teach.
+
+How:
+1. Change the lesson that the code belongs to (a row in *Where to see it* or *Problems we hit*, or a bullet in *What you learn*). A new area gets a new `phase-NN-<topic>.md` file and a row in the lesson table.
+2. A symptom someone could search for also gets a row in `troubleshooting.md`; a reusable method gets an item in `debugging-techniques.md`.
+3. Write only what really happened or what the code really does, link to real files, check that the links resolve, keep each file under about 250 lines, and never put secrets or personal data in a note.
+
+The full guide, with the lesson template, is in [LearningNote/README.md](LearningNote/README.md#how-to-keep-these-notes-for-people-and-ai-agents).
 
 ## Keeping documentation true
 - When a business rule or requirement changes, update the matching feature doc **in the same change**.

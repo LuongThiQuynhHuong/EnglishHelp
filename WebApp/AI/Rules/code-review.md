@@ -27,3 +27,4 @@ Use this list when reviewing or self-reviewing a WebApp change. A "no" needs a f
 - [ ] Tests added or updated for the changed behavior.
 - [ ] `typecheck`, `lint`, `test` and `build` were **run and passed**.
 - [ ] Feature doc status and decisions updated; `dependencies.md` updated if packages changed.
+- [ ] Learning notes updated (`LearningNote/`) when the change brings new technical knowledge or knowledge needed to fix an issue; see AGENTS.md → Learning notes.

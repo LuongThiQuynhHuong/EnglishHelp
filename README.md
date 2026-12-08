@@ -47,6 +47,6 @@ Run inside `Backend/` and `WebApp/`: `npm run typecheck`, `npm run lint`, `npm r
 Settings → **Export backup** downloads one JSON file with every word of the signed-in account, its statistics and its image. **Import backup** restores it into the signed-in account, on any machine; existing words are never changed, and duplicates are skipped and reported.
 
 ## Documentation
-- [LEARNING.md](LEARNING.md): a short learning guide to the PERN concepts in each completed phase, with exercises.
+- [LearningNote/](LearningNote/README.md): learning notes on the PERN concepts in each phase, one lesson per file, with troubleshooting and exercises.
 - [AGENTS.md](AGENTS.md): architecture, conventions, commands, project status, and the documentation index.
 - `Backend/AI/` and `WebApp/AI/`: rules and feature specifications for each project.
