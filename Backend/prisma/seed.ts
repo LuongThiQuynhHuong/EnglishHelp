@@ -1,6 +1,7 @@
 /**
- * Optional development seed: a small vocabulary set so the UI has something to show.
- * Run with `npm run db:seed`. Idempotent: does nothing if any vocabulary exists.
+ * Optional development seed: a demo account with a small vocabulary set, so the UI has something
+ * to show. Run with `npm run db:seed`. Idempotent: does nothing if the demo account already has
+ * vocabulary. Sign in with SEED_USER_EMAIL / SEED_USER_PASSWORD (defaults below; development only).
  *
  * The set is chosen to exercise later features: words added on different days (groups,
  * newest), a mix of reviewed and never-reviewed words (New badge, most-mistaken tiers), and
@@ -10,8 +11,13 @@
 import type { WordClass } from '../src/config/constants.js';
 import { createLogger } from '../src/lib/logger.js';
 import { createPrismaClient } from '../src/lib/prisma.js';
+import { hashPassword } from '../src/modules/auth/password.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Public, throwaway development credentials; the seed refuses production and *_test databases. */
+const DEFAULT_SEED_EMAIL = 'demo@example.test';
+const DEFAULT_SEED_PASSWORD = 'demo-password-123';
 
 interface SeedWord {
   word: string;
@@ -137,9 +143,29 @@ async function main(): Promise<void> {
 
   const prisma = createPrismaClient(databaseUrl);
   try {
-    const existing = await prisma.vocabulary.count();
+    const email = (process.env.SEED_USER_EMAIL ?? DEFAULT_SEED_EMAIL).trim().toLowerCase();
+    const password = process.env.SEED_USER_PASSWORD ?? DEFAULT_SEED_PASSWORD;
+
+    let user = await prisma.user.findUnique({ where: { email } });
+    if (user === null) {
+      // Rows saved before accounts existed are adopted by the FIRST account that registers.
+      // Creating the demo account first would take that chance away, so leave them alone.
+      const unowned = await prisma.vocabulary.count({ where: { userId: null } });
+      if (unowned > 0 && (await prisma.user.count()) === 0) {
+        logger.info(
+          `Seed skipped: ${String(unowned)} existing vocabulary entries have no owner yet. ` +
+            'Register through the app instead; the first account adopts them.',
+        );
+        return;
+      }
+      user = await prisma.user.create({
+        data: { email, passwordHash: await hashPassword(password) },
+      });
+    }
+
+    const existing = await prisma.vocabulary.count({ where: { userId: user.id } });
     if (existing > 0) {
-      logger.info(`Seed skipped: ${String(existing)} vocabulary entries already exist.`);
+      logger.info(`Seed skipped: ${email} already has ${String(existing)} vocabulary entries.`);
       return;
     }
 
@@ -150,6 +176,7 @@ async function main(): Promise<void> {
         const createdAt = new Date(now - (SEED_WORDS.length - index) * DAY_MS);
         const { stats } = entry;
         return {
+          userId: user.id,
           word: entry.word,
           vietnameseMeaning: entry.vietnameseMeaning,
           englishMeaning: entry.englishMeaning,
@@ -163,7 +190,7 @@ async function main(): Promise<void> {
         };
       }),
     });
-    logger.info(`Seeded ${String(SEED_WORDS.length)} vocabulary entries.`);
+    logger.info(`Seeded ${String(SEED_WORDS.length)} vocabulary entries for ${email}.`);
   } finally {
     await prisma.$disconnect();
   }

@@ -36,10 +36,14 @@ Installed in Phase 1 (2026-12-01). Exact resolved versions are in `package-lock.
 - **jsdom stays on v29.** jsdom 30+ requires Node `^22.22.2`, and the developer machine runs Node 22.14. Revisit after a Node upgrade.
 - **`overrides["path-to-regexp"]: ^8.4.2`.** `@refinedev/antd → @ant-design/pro-layout@7.22.7` pins `path-to-regexp@8.2.0`, which has high-severity ReDoS advisories (GHSA-j3q9-mxjg-w52f, GHSA-27v5-c462-wpq7). The override moves it to the patched 8.x minor (same major, compatible API). `npm audit fix --force` would have downgraded `@refinedev/antd`. Remove the override when pro-layout ships a patched range. After the override, `npm audit` reports 0 vulnerabilities.
 
+## Phase 10 (accounts, 2026-12-07)
+No new package. Login, registration and log out use Refine's `authProvider`, `Authenticated`, `useLogin`, `useRegister`, `useLogout` and `useGetIdentity` (`@refinedev/core`), Ant Design `Form`, Zod and `fetch`. Do not add an auth, session or JWT library: the session is an HttpOnly cookie that the browser handles ([auth.md](../Features/auth.md)). Sign in with Google (2026-12-08) also added **no package**: Google's own script (`https://accounts.google.com/gsi/client`) is loaded at runtime by `features/auth/googleIdentity.ts`, only on the login and register pages and only when `VITE_GOOGLE_CLIENT_ID` is set. Its small typed surface lives in that file, so no `@types/…` or wrapper library (`@react-oauth/google` etc.) is needed.
+
 ## Deliberately not used
 | Not used | Instead |
 |---|---|
-| `axios` | Native `fetch` in `shared/api/httpClient.ts` |
+| `axios` | Native `fetch` in `shared/api/httpClient.ts` (also sends the session cookie) |
+| Auth/JWT/session libraries, `js-cookie`, `@react-oauth/google` | HttpOnly cookie set by the backend; Refine's `authProvider`; `googleIdentity.ts` for the Google button |
 | Redux / Zustand / Jotai | Refine + TanStack Query for server state; one `useReducer` for the review session |
 | `react-hook-form`, `@refinedev/react-hook-form` | Refine antd `useForm` + Zod rule adapter (single form system) |
 | `@refinedev/simple-rest` | Custom data provider matching our API |

@@ -2,7 +2,8 @@
 
 ## Responsibilities
 The backend is the **authoritative** owner of:
-- all persistent data (PostgreSQL),
+- accounts, sessions and the ownership of every record (PostgreSQL),
+- all persistent data (PostgreSQL), one account's data kept apart from another's,
 - vocabulary validation, search and image lifecycle,
 - review word selection, answer checking, scoring and statistics updates,
 - settings, and JSON import/export.
@@ -12,7 +13,8 @@ Clients (today the WebApp, later possibly a mobile app) only render data and hol
 ## Layers
 ```text
 HTTP request
-  → middleware (helmet, cors, pino-http, JSON/multipart parsers with size limits)
+  → middleware (helmet, cors, pino-http, JSON parser with size limit)
+  → API router: originCheck → /health, /auth (public) → requireAuth → data routers (multipart parsers with size limits)
   → routes        modules/<feature>/<feature>.routes.ts       map URL + method → controller, attach validation
   → controllers   modules/<feature>/<feature>.controller.ts   HTTP only: read validated input, call service, send envelope
   → services      modules/<feature>/<feature>.service.ts      business logic and transactions; no req/res, no Express types
@@ -26,7 +28,7 @@ Errors thrown anywhere → AppError → errorHandler middleware → { error: { c
 | routes | controllers, middleware, schemas | contain logic |
 | controllers | services, mappers | call Prisma, hold business rules |
 | services | repositories, pure domain modules, `ImageStorage`, other services | import `express`, read `process.env` |
-| repositories | Prisma client | make business decisions (they may filter or sort as instructed) |
+| repositories | Prisma client | make business decisions (they may filter or sort as instructed); run a query without `userId` for user data |
 | pure domain modules | nothing stateful | do I/O (DB, disk, clock or random number generator unless injected) |
 
 **Pure domain modules** contain the rules worth unit-testing without a database: `review/selection.ts`, `review/scoring.ts`, `review/answerNormalization.ts`, `backup/backupSchema.v1.ts`, `backup/duplicateDetection.ts`. Services gather the data and pass it in; these modules return decisions. Time and randomness are passed in as parameters, so tests stay deterministic.
@@ -40,19 +42,20 @@ Backend/
 ├── prisma/
 │   ├── schema.prisma
 │   ├── migrations/             committed SQL (init includes hand-written CHECK constraints)
-│   └── seed.ts                 optional development data (idempotent)
+│   └── seed.ts                 optional development data: a demo account + 13 words (idempotent)
 ├── src/
 │   ├── server.ts               COMPOSITION ROOT: reads env, creates logger + Prisma, HTTP/HTTPS, shutdown
 │   ├── app.ts                  createApp({ config, logger, prisma }): no listening, no env access
 │   ├── config/                 envSchema.ts (pure, tested), env.ts (loads it), constants.ts
 │   ├── lib/                    prisma.ts (createPrismaClient factory), logger.ts (createLogger)
 │   ├── generated/prisma/       Prisma-generated client (gitignored; postinstall/build regenerate)
-│   ├── middleware/             errorHandler, notFound, fileUpload (multer, memory storage; images and backup files)
+│   ├── middleware/             errorHandler, notFound, originCheck (CSRF), requireAuth (session → user), fileUpload (multer, memory storage; images and backup files)
 │   ├── shared/
 │   │   ├── errors/             errorCodes, AppError, toAppError, databaseErrors
-│   │   └── http/               response (sendData/sendError), validation (withValidation)
+│   │   └── http/               response (sendData/sendError), validation (withValidation), currentUser (getUserId)
 │   └── modules/
 │       ├── health/             repository, service, routes
+│       ├── auth/               routes, controller, service, repository, schemas, password (scrypt), session token + cookie helpers
 │       ├── vocabulary/         routes, controller, service (incl. image lifecycle), repository, schemas, mapper
 │       ├── images/             ImageStorage interface, LocalImageStorage, validation, GET /images route
 │       ├── review/             selection, answerNormalization, scoring (pure) + schemas, repository, service, mapper, controller, routes
@@ -86,9 +89,18 @@ Routes wrap handlers with `withValidation({ params?, query?, body? }, handler)` 
 | B8 | Review sessions are **not** stored; the client sends a `submissionId` used as an idempotency key | Session state stays in the frontend (spec), while duplicate submissions cannot double-count ([review](../Features/review.md)) |
 | B9 | The selection endpoint omits the English word; the submission response returns it | The answer stays hidden until submission by construction |
 | B10 | Groups are computed on every request, never stored | Spec requirement; adding words shifts groups predictably |
-| B11 | HTTP on `127.0.0.1` by default; optional HTTPS via cert paths in env | Unauthenticated local API ([security.md](security.md), [local-setup.md](local-setup.md)) |
+| B11 | HTTP on `127.0.0.1` by default; optional HTTPS via cert paths in env | Local API ([security.md](security.md), [local-setup.md](local-setup.md)). Since 2026-12-07 it is no longer unauthenticated: see B14 |
 | B12 | The API starts even when PostgreSQL is down; `/health` and data endpoints return `503` until it is back | Clients show "unavailable + Retry"; no restart is needed once the DB returns |
 | B13 | Statistics invariants are also DB CHECK constraints | Defense in depth: a bug or a bad import cannot corrupt counters |
+| B14 | Accounts with a cookie session; `requireAuth` in front of every data router; every repository method takes `userId` first (2026-12-07) | Per-user data without changing the layers. Another user's record answers like a missing one (`404`) ([auth.md](../Features/auth.md)) |
+| B15 | `user_id` columns are nullable; the first registered account adopts unowned rows (2026-12-07) | Installations with data from before accounts keep it; unowned rows are invisible to every query until adopted ([database.md](database.md#users-and-ownership)) |
+
+## Authentication and per-user data
+- **Order** in `createApiRouter` (`src/app.ts`): `originCheck` → `/health` (public) → `/auth/*` (public, except `/auth/me`) → `requireAuth` → `/vocabularies`, `/images`, `/settings`, `/review`, `/statistics`, `/backup`. Whatever is mounted after `requireAuth` can assume a user. Consequence: an unauthenticated request to an **unknown** `/api/v1` path is `401`, not `404`.
+- `requireAuth` reads the session cookie, resolves it through `AuthService.authenticate`, and stores `{ id, email }` for the request. Handlers read it with `getUserId(res)` (`shared/http/currentUser.ts`); calling it on a route without `requireAuth` is a wiring bug and throws.
+- **Every** repository and service method for vocabulary, review, settings, statistics and backup takes `userId` as its first argument, and every query includes it. Never fetch user data by `id` alone: use `where: { userId, id }` so a foreign record is simply not found. The review and image-ownership checks follow the same rule ([review.md](../Features/review.md), [images.md](../Features/images.md)).
+- The auth module (`modules/auth/`) is the only place that sees password hashes and session tokens. Contracts, session lifecycle and legacy-data adoption: [auth.md](../Features/auth.md). Threat model and limits: [security.md](security.md#authentication-and-sessions).
+- `createApp` receives `sessionTtlDays`, `sessionCookieName` and `secureCookies` through `config`, so tests can run with a fixed cookie name and no `Secure` flag.
 
 ## Error flow
 1. `withValidation` turns Zod failures into `AppError('VALIDATION_FAILED', …, { issues })`.
@@ -106,4 +118,4 @@ Routes wrap handlers with `withValidation({ params?, query?, body? }, handler)` 
 
 ## Future-proofing without over-engineering
 - **Spaced repetition:** selection strategies are pure functions keyed by mode, so adding a mode means one new function plus a schema enum value. `ReviewSubmission.result` keeps per-item outcomes for future scheduling.
-- **Authentication:** deliberately absent. When it arrives, it becomes a middleware plus a `userId` column, and the layers stay the same.
+- **Authentication:** implemented as planned (2026-12-07): one middleware (`requireAuth`) plus a `userId` column, and the layers stayed the same. Not built: rate limiting, password reset, email verification, account deletion ([auth.md](../Features/auth.md)).

@@ -9,7 +9,7 @@ Original requirements: [EnglishHelper-Prompt-PERN.md](EnglishHelper-Prompt-PERN.
 
 ## Scope
 - **In scope:** `WebApp/` (React SPA) and `Backend/` (REST API + PostgreSQL), both running locally.
-- **Out of scope until explicitly requested:** a mobile app (do **not** create a `MobileApp/` directory), authentication/authorization, cloud deployment, offline-first behavior, IndexedDB, Service Workers, PWA, and any sync or conflict resolution. JSON import/export is the only backup mechanism.
+- **Out of scope until explicitly requested:** a mobile app (do **not** create a `MobileApp/` directory), roles and authorization, social login other than Google, email verification, password reset, cloud deployment, offline-first behavior, IndexedDB, Service Workers, PWA, and any sync or conflict resolution. JSON import/export is the only backup mechanism.
 
 ## Repository layout
 ```text
@@ -33,13 +33,14 @@ Backend: routes → controllers (HTTP only) → services (business logic) → re
 ```
 - PostgreSQL is the **single source of truth**. Business rules, validation of submissions and review scoring are authoritative on the backend.
 - The WebApp keeps only transient UI state and the in-progress review session. It never falls back to browser storage when the API is down; it shows a localized error with Retry instead.
+- Accounts: a visitor registers or signs in, and the session is an HttpOnly cookie. Every vocabulary, statistics and settings record belongs to one account. The WebApp keeps no session data in browser storage. Rules: [Backend/AI/Features/auth.md](Backend/AI/Features/auth.md) and [WebApp/AI/Features/auth.md](WebApp/AI/Features/auth.md).
 - UI components never touch the database, the file system or complex business logic.
 
 ## Rules for every change (both projects)
 1. **Strict TypeScript.** No `any`. Use `unknown` and narrow it. Never silence the compiler with `@ts-ignore`/`@ts-expect-error` without a comment explaining why.
 2. **Organize by feature, then by responsibility.** Keep files and functions small. Reuse existing components, services and utilities before writing new ones.
 3. **No magic values.** Configuration, business constants, URLs and design tokens are centralized: `Backend/src/config/`, `WebApp/src/config/` and `WebApp/src/theme/`.
-4. **No hardcoded user-facing strings.** Every label, message and notification is a translation key in the WebApp (e.g. `t('vocabulary.addWord')`). The backend returns stable error **codes**, never prose meant for users.
+4. **No hardcoded display text: everything a person reads goes through i18n.** In the WebApp every piece of text shown or read out is a translation key in **both** `en` and `vi` (e.g. `t('vocabulary.addWord')`): labels, buttons, headings, messages, notifications, placeholders, tooltips, `aria-label`s, `alt` and `title` text, empty states, document titles, validation text, **and the names of languages, countries and units**. The **only exception is vocabulary data the user typed or imported** (the word, its meanings, examples, notes and word-class text as stored), which is shown as it is. Text that a third party draws (for example Google's sign-in button) cannot be translated by us: pass it the page language where its API allows. The backend returns stable error **codes**, never prose meant for users.
 5. **Handle errors explicitly:** localized messages for users, useful structured logs for developers.
 6. **Comment the why, not the what.** Explain non-obvious decisions (hooks, navigation, state, repositories, i18n, import/export, review algorithms). Skip obvious narration.
 7. **Business logic is pure and testable.** Keep it out of controllers and components. Avoid premature abstraction and do not add dependencies without a documented reason (see each project's `AI/Rules/dependencies.md`).
@@ -65,6 +66,7 @@ Work happens in the phases listed below. After **each** phase:
 | 7 | Review UI, results, statistics, Home dashboard | ✅ Done |
 | 8 | Settings + JSON import/export | ✅ Done |
 | 9 | Integration testing, UI refinement, documentation sync | ✅ Done |
+| 10 | Accounts: registration, login, per-user data | ✅ Done |
 
 ## Commands
 Run these from inside the project folder (`cd Backend` or `cd WebApp`). Requirements: Node.js ≥ 22.12 and npm. The backend also needs Docker Desktop (running) or an existing PostgreSQL. Full setup and all `db:*` commands are in [Backend/AI/Rules/local-setup.md](Backend/AI/Rules/local-setup.md).
@@ -109,6 +111,7 @@ Read only what the task needs. Feature docs hold requirements, business rules, A
 | Dashboard statistics | [Features/statistics.md](Backend/AI/Features/statistics.md) |
 | Settings | [Features/settings.md](Backend/AI/Features/settings.md) |
 | JSON import / export | [Features/backup.md](Backend/AI/Features/backup.md) |
+| Registration, login, sessions, per-user data | [Features/auth.md](Backend/AI/Features/auth.md) |
 
 ### WebApp — [WebApp/AI/](WebApp/AI/)
 | When you are… | Read |
@@ -128,6 +131,7 @@ Read only what the task needs. Feature docs hold requirements, business rules, A
 | Review setup / session / results | [Features/review.md](WebApp/AI/Features/review.md) |
 | Settings page | [Features/settings.md](WebApp/AI/Features/settings.md) |
 | Import / export UI | [Features/import-export.md](WebApp/AI/Features/import-export.md) |
+| Login, registration, log out, session handling | [Features/auth.md](WebApp/AI/Features/auth.md) |
 
 ## Keeping documentation true
 - When a business rule or requirement changes, update the matching feature doc **in the same change**.

@@ -86,8 +86,11 @@ export const IMAGE_UPLOAD_FIELD = 'image';
 export const DEFAULT_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 export const IMAGE_MAX_BYTES_LIMIT = 20 * 1024 * 1024;
 
-/** Image keys are never reused for different content, so browsers may cache them forever. */
-export const IMAGE_CACHE_CONTROL = 'public, max-age=31536000, immutable';
+/**
+ * Image keys are never reused for different content, so browsers may cache them forever. The
+ * route is owner-only, so shared caches (proxies) must not store them: `private`.
+ */
+export const IMAGE_CACHE_CONTROL = 'private, max-age=31536000, immutable';
 
 /** Languages the backend accepts in settings (WebApp has the matching translations). */
 export const SUPPORTED_LANGUAGES = ['en', 'vi'] as const;
@@ -142,3 +145,49 @@ export const BACKUP_IMAGE_FILE_NAME_MAX = 255;
 
 /** A large import inserts thousands of rows in one transaction; Prisma's default is 5 s. */
 export const IMPORT_TRANSACTION_TIMEOUT_MS = 120_000;
+
+/** Accounts and sessions (Backend/AI/Features/auth.md). */
+export const EMAIL_MAX_LENGTH = 254;
+export const PASSWORD_MIN_LENGTH = 8;
+/** Upper bound so a huge password cannot be used to burn CPU in scrypt. */
+export const PASSWORD_MAX_LENGTH = 128;
+
+/** scrypt cost parameters (N, r, p) are stored in each hash, so they can be raised later. */
+export const SCRYPT_COST = 16_384;
+export const SCRYPT_BLOCK_SIZE = 8;
+export const SCRYPT_PARALLELISM = 1;
+export const SCRYPT_KEY_BYTES = 64;
+export const PASSWORD_SALT_BYTES = 16;
+
+/** Session token: 32 random bytes (256 bits), sent as base64url in the cookie. */
+export const SESSION_TOKEN_BYTES = 32;
+export const DEFAULT_SESSION_TTL_DAYS = 30;
+export const SESSION_TTL_DAYS_MAX = 365;
+export const DEFAULT_SESSION_COOKIE_NAME = 'eh_session';
+/** A session in use is extended at most this often (limits writes on busy pages). */
+export const SESSION_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
+export const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+/** Serializes registration so exactly one request can be "the first account" (adopts old data). */
+export const REGISTRATION_ADVISORY_LOCK_ID = 7_301_001;
+
+/** Sign in with Google (Backend/AI/Features/auth.md). */
+/** Google's public signing keys (JWKS) for ID tokens. */
+export const GOOGLE_JWKS_URL = 'https://www.googleapis.com/oauth2/v3/certs';
+/** The two issuer spellings Google documents for ID tokens. */
+export const GOOGLE_ID_TOKEN_ISSUERS: readonly string[] = [
+  'https://accounts.google.com',
+  'accounts.google.com',
+];
+/** Allowed clock difference between Google and this machine when checking exp / iat. */
+export const GOOGLE_CLOCK_SKEW_SECONDS = 60;
+/** Keys are cached this long when Google's response has no usable Cache-Control max-age. */
+export const GOOGLE_JWKS_FALLBACK_TTL_MS = 60 * 60 * 1000;
+/** Give up on the key request after this long, so a Google outage cannot hang sign-in. */
+export const GOOGLE_JWKS_TIMEOUT_MS = 5_000;
+/** Real ID tokens are about 1 KB; this bounds the work done on a hostile request. */
+export const GOOGLE_CREDENTIAL_MAX_LENGTH = 4096;
+/** An unknown key id triggers a key refetch at most this often, so forged tokens cannot cause a fetch storm. */
+export const GOOGLE_JWKS_MIN_REFETCH_MS = 60 * 1000;
+/** Longest Google account id (`sub`) stored; matches the users.google_sub column. */
+export const GOOGLE_SUB_MAX_LENGTH = 255;

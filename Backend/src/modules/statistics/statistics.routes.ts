@@ -1,5 +1,6 @@
 import { Router } from 'express';
 
+import { getUserId } from '../../shared/http/currentUser.js';
 import { sendData } from '../../shared/http/response.js';
 
 import type { StatisticsService } from './statistics.service.js';
@@ -8,7 +9,7 @@ import type { StatisticsService } from './statistics.service.js';
 export function createStatisticsRouter(service: StatisticsService): Router {
   const router = Router();
   router.get('/overview', async (_req, res) => {
-    const overview = await service.overview();
+    const overview = await service.overview(getUserId(res));
     sendData(res, {
       totalWords: overview.totalWords,
       reviewedWords: overview.reviewedWords,

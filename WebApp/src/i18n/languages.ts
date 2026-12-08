@@ -20,15 +20,6 @@ export function toSupportedLanguage(value: string | undefined): Language {
   return isSupportedLanguage(base) ? base : DEFAULT_LANGUAGE;
 }
 
-/**
- * Each language in its own name (endonym), deliberately NOT translated: a user who cannot read
- * the current UI language must still recognize their own.
- */
-export const LANGUAGE_NAMES: Record<Language, string> = {
-  en: 'English',
-  vi: 'Tiếng Việt',
-};
-
 /** Ant Design component texts (date pickers, pagination, Empty, …) per language. */
 export const ANTD_LOCALES: Record<Language, ConfigProviderProps['locale']> = {
   en: enUS,

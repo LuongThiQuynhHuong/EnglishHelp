@@ -27,7 +27,9 @@ await screen.findByText('apple');
 expect(calls[1]?.query.get('sortBy')).toBe('createdAt');     // assert what was sent
 expect(currentLocation.pathname).toBe('/vocabulary/…');      // assert navigation
 ```
-- Handlers are tried in order; unmatched requests get `404 ROUTE_NOT_FOUND`. Every page also requests `GET /settings` (language sync); tests that do not mock it simply keep the startup language.
+- Handlers are tried in order; unmatched requests get `404 ROUTE_NOT_FOUND`. Every signed-in page also requests `GET /settings` (language sync); tests that do not mock it simply keep the startup language.
+- **Signed in by default:** after the test's own handlers, `mockApi` answers `GET /auth/me` with the exported `TEST_USER` and `POST /auth/logout` with 204, so page tests run as a signed-in user without setup (`healthy` is still needed first). For a signed-out visitor, put `route('GET', '/auth/me', apiError(401, 'UNAUTHENTICATED'))` before the rest; `features/auth/pages/AuthFlow.test.tsx` has a small `session(signedIn)` helper that flips the state on login and logout.
+- Each `MockRequest` records `credentials`; assert `call.credentials === 'include'` to prove the cookie is sent (`AuthFlow.test.tsx`, `httpClient.test.ts`).
 - A response may set extra `headers` (e.g. `Content-Disposition` for downloads).
 - `vocabularyFixture(overrides)` builds API-shaped words.
 - Navigation is a React transition, so assert URLs inside `waitFor`.
@@ -39,7 +41,7 @@ expect(currentLocation.pathname).toBe('/vocabulary/…');      // assert navigat
 - Set `DEBUG_PRINT_LIMIT=0` when running tests to keep failure output short (testing-library otherwise prints the whole DOM).
 
 ## Current coverage
-`theme/contrast.test.ts` (WCAG pairs) · `i18n/resources.test.ts` (key/variable parity) · `i18n/languages.test.ts` · `app/i18nProvider.test.ts` · `app/queryRetry.test.ts` · `app/dataProvider.test.ts` · `shared/api/httpClient.test.ts` · `shared/api/errorMessages.test.ts` · `shared/utils/highlight.test.ts` · `app/AppShell.test.tsx` (menu order, every route, Vietnamese switch, 404, backend unreachable + Retry, database down) · `features/vocabulary/pages/VocabularyPages.test.tsx` · `features/vocabulary/pages/VocabularyImages.test.tsx` · `features/vocabulary/imageFile.test.ts` · `features/dictionary/dictionaryLinks.test.ts` · `features/search/pages/SearchPage.test.tsx` · `features/review/state/reviewSessionReducer.test.ts` · `features/review/setupRules.test.ts` · `features/review/pages/ReviewFlow.test.tsx` · `features/home/pages/HomePage.test.tsx` · `features/settings/pages/SettingsPage.test.tsx`.
+`theme/contrast.test.ts` (WCAG pairs) · `i18n/resources.test.ts` (key/variable parity) · `i18n/languages.test.ts` · `app/i18nProvider.test.ts` · `app/queryRetry.test.ts` · `app/dataProvider.test.ts` · `shared/api/httpClient.test.ts` · `shared/api/errorMessages.test.ts` · `shared/utils/highlight.test.ts` · `app/AppShell.test.tsx` (menu order then Log out, every route, Vietnamese switch, 404, backend unreachable + Retry, database down) · `features/auth/authProvider.test.ts` · `features/auth/pages/AuthFlow.test.tsx` (sign-in wall, login, register, log out, 401) · `features/vocabulary/pages/VocabularyPages.test.tsx` · `features/vocabulary/pages/VocabularyImages.test.tsx` · `features/vocabulary/imageFile.test.ts` · `features/dictionary/dictionaryLinks.test.ts` · `features/search/pages/SearchPage.test.tsx` · `features/review/state/reviewSessionReducer.test.ts` · `features/review/setupRules.test.ts` · `features/review/pages/ReviewFlow.test.tsx` · `features/home/pages/HomePage.test.tsx` · `features/settings/pages/SettingsPage.test.tsx`.
 
 ## What to test
 | Area | Tests |
@@ -50,6 +52,7 @@ expect(currentLocation.pathname).toBe('/vocabulary/…');      // assert navigat
 | Data provider | Refine params (pagination, sorters, filters/`q`) → query string; response → `{ data, total }` |
 | i18n resources | `vi` has exactly the same keys and interpolation variables as `en`; no empty values |
 | Theme | Every documented color pair meets its WCAG threshold |
+| Auth | ✅ Auth provider methods and cache clearing; sign-in wall and `?to=` return; login/register validation and server errors; log out; a 401 signs out once; cookie sent on every request ([auth.md](../Features/auth.md#tests)) |
 | Critical components | ✅ Review session (word hidden until results, progress, skip/revisit, leave guard), delete confirmation, `ErrorState` Retry, `BackendStatusGate` error screen |
 
 Mock HTTP at the `httpClient` / `fetch` boundary (`vi.fn()`). Do not add mock-server libraries without a documented reason.
@@ -60,7 +63,7 @@ Mock HTTP at the `httpClient` / `fetch` boundary (`vi.fn()`). Do not add mock-se
 - Update tests whenever the behavior they cover changes.
 
 ## Manual end-to-end checklist
-Run before closing Phases 4, 7, 8 and 9, and record the results in the phase summary. Setup: PostgreSQL running, Backend `npm run dev`, WebApp `npm run dev`.
+Run before closing Phases 4, 7, 8, 9 and 10, and record the results in the phase summary. Setup: PostgreSQL running, Backend `npm run dev`, WebApp `npm run dev`.
 
 **Phase 9 record (2026-12-02):** run against the production build (`vite preview`) and the built backend in headless Chrome:
 - ✅ 1 Connectivity: Home, Vocabulary, Review, Search and Settings render real data; no console errors or warnings.
@@ -70,7 +73,9 @@ Run before closing Phases 4, 7, 8 and 9, and record the results in the phase sum
 - Covered by automated tests rather than the browser: 10 Export/import (`backup.int.test.ts`, `journey.int.test.ts`, `SettingsPage.test.tsx`).
 - Still to run by hand: 2, 4, 5, 6, 8, 9, 12, plus the interactive parts of 7 and 10.
 
-1. **Connectivity:** open `http://localhost:5173`. Home loads without console errors; the Network tab shows `/api/v1/health` returning `200`.
+**Phase 10 record (2026-12-07):** accounts are covered by unit, WebApp page and backend integration tests only. Not yet run in a real browser: 13 and 14 (and 1 on the sign-in wall).
+
+1. **Connectivity:** open `http://localhost:5173`. Since Phase 10 a first visit lands on the sign-in page: register or sign in (see 13). Home loads without console errors; the Network tab shows `/api/v1/health` returning `200`.
 2. **CRUD:** create a word with an image → it appears in the list and detail → edit it → delete it with confirmation → it is gone.
 3. **Backend stopped:** stop the Backend (Ctrl+C) and reload or navigate. A localized error with **Retry** appears, and no data is shown from anywhere else. Start the Backend, click Retry, and the app recovers.
 4. **Database stopped:** `docker compose stop`. `/health` returns 503 and the UI shows the error. `docker compose start` + Retry recovers it.
@@ -82,5 +87,8 @@ Run before closing Phases 4, 7, 8 and 9, and record the results in the phase sum
 10. **Export/import:** export → delete all words → import → everything is restored (including images and statistics). Import the same file again: all records are reported as duplicates. A malformed file shows an error and changes nothing.
 11. **Responsive:** check at phone width (≈ 375px): navigation drawer, forms, review session.
 12. *(Optional HTTPS)*: with mkcert certificates configured, `https://localhost:5173` reaches `https://localhost:3000` with no mixed-content or CORS errors.
+
+13. **Accounts:** the full two-account flow is in [auth.md](../Features/auth.md#manual-verification): register, sign in/out, private data per account, session expiry.
+14. **Images with cookies:** a word's image loads in the list/detail/review (cross-origin `<img>` with the session cookie); in a signed-out tab the same image URL is refused.
 
 **Future:** these checks can be automated with Playwright when the manual effort becomes a burden. It is not added now, to avoid the extra dependency and browser downloads.

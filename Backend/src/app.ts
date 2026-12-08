@@ -18,6 +18,14 @@ import type { PrismaClient } from './lib/prisma.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { createFileUploadMiddleware } from './middleware/fileUpload.js';
 import { notFoundHandler } from './middleware/notFound.js';
+import { createOriginCheck } from './middleware/originCheck.js';
+import { createRequireAuth } from './middleware/requireAuth.js';
+import { createAuthController } from './modules/auth/auth.controller.js';
+import { createAuthRepository } from './modules/auth/auth.repository.js';
+import { createAuthRouter } from './modules/auth/auth.routes.js';
+import { createAuthService } from './modules/auth/auth.service.js';
+import type { GoogleVerifier } from './modules/auth/googleVerifier.js';
+import { createSessionCookie } from './modules/auth/sessionCookie.js';
 import { createBackupRepository } from './modules/backup/backup.repository.js';
 import { createBackupRouter } from './modules/backup/backup.routes.js';
 import { createBackupService } from './modules/backup/backup.service.js';
@@ -47,6 +55,12 @@ export interface AppConfig {
   imageMaxBytes: number;
   /** Import file limit in bytes (from BACKUP_MAX_BYTES). */
   backupMaxBytes: number;
+  /** Login session lifetime in days (from SESSION_TTL_DAYS). */
+  sessionTtlDays: number;
+  /** Name of the HttpOnly session cookie (from SESSION_COOKIE_NAME). */
+  sessionCookieName: string;
+  /** Mark the session cookie Secure (HTTPS or production); browsers drop it on plain HTTP. */
+  secureCookies: boolean;
 }
 
 export interface AppDependencies {
@@ -54,6 +68,8 @@ export interface AppDependencies {
   logger: Logger;
   prisma: PrismaClient;
   imageStorage: ImageStorage;
+  /** Verifies Google ID tokens; null switches "Sign in with Google" off (GOOGLE_NOT_CONFIGURED). */
+  googleVerifier: GoogleVerifier | null;
 }
 
 /**
@@ -66,6 +82,8 @@ export interface AppDependencies {
  *
  * Middleware order matters: security headers and CORS first, then request logging (so every
  * request gets an id), body parsing, routes, 404, and finally the central error handler.
+ * Inside the API router: origin check, then public routes (health, auth), then `requireAuth`
+ * in front of everything that touches a user's data.
  */
 export function createApp(dependencies: AppDependencies): Express {
   const { config, logger } = dependencies;
@@ -77,6 +95,9 @@ export function createApp(dependencies: AppDependencies): Express {
     cors({
       // Exact-match allowlist; other origins simply get no CORS headers, so browsers block them.
       origin: [...config.corsOrigins],
+      // The session cookie travels with cross-origin requests from the WebApp (browsers refuse
+      // credentials with a wildcard origin, so the exact allowlist above is required).
+      credentials: true,
       methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
       // Readable by the WebApp for the backup download (file name, record count).
       exposedHeaders: ['Content-Disposition', BACKUP_RECORD_COUNT_HEADER],
@@ -118,8 +139,17 @@ export function createApp(dependencies: AppDependencies): Express {
 }
 
 /** All /api/v1 routes. Each feature module contributes one router. */
-function createApiRouter({ config, logger, prisma, imageStorage }: AppDependencies): Router {
+function createApiRouter({
+  config,
+  logger,
+  prisma,
+  imageStorage,
+  googleVerifier,
+}: AppDependencies): Router {
   const router = Router();
+
+  // CSRF defense in depth; runs before anything else, including login.
+  router.use(createOriginCheck(config.corsOrigins));
 
   const healthService = createHealthService({
     repository: createHealthRepository(prisma),
@@ -127,8 +157,30 @@ function createApiRouter({ config, logger, prisma, imageStorage }: AppDependenci
   });
   router.use('/health', createHealthRouter(healthService));
 
+  const sessionCookie = createSessionCookie({
+    name: config.sessionCookieName,
+    secure: config.secureCookies,
+    now: () => new Date(),
+  });
+  const authService = createAuthService({
+    repository: createAuthRepository(prisma),
+    googleVerifier,
+    sessionTtlDays: config.sessionTtlDays,
+    now: () => new Date(),
+    logger,
+  });
+  const requireAuth = createRequireAuth(authService, sessionCookie);
+  router.use(
+    '/auth',
+    createAuthRouter(createAuthController(authService, sessionCookie), requireAuth),
+  );
+
+  // Everything below belongs to a signed-in user.
+  router.use(requireAuth);
+
+  const vocabularyRepository = createVocabularyRepository(prisma);
   const vocabularyService = createVocabularyService({
-    repository: createVocabularyRepository(prisma),
+    repository: vocabularyRepository,
     imageStorage,
     maxImageBytes: config.imageMaxBytes,
     logger,
@@ -145,7 +197,12 @@ function createApiRouter({ config, logger, prisma, imageStorage }: AppDependenci
     ),
   );
 
-  router.use('/images', createImagesRouter(imageStorage));
+  router.use(
+    '/images',
+    createImagesRouter(imageStorage, (userId, imageKey) =>
+      vocabularyRepository.ownsImage(userId, imageKey),
+    ),
+  );
 
   const settingsRepository = createSettingsRepository(prisma);
   router.use('/settings', createSettingsRouter(settingsRepository));

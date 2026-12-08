@@ -10,7 +10,7 @@
 - Quantity: presets **10 / 20 / 30** plus a custom number input. Presets above the mode's eligible count are disabled. Custom input is validated `1 … eligible` with a translated message. The backend re-validates.
 - Most Mistaken shows a hint that it includes mistaken words first, then **New** words.
 - A mode with 0 eligible words is disabled with an explanation.
-- Start → `POST /review/selections` → reducer `start(request, items, submissionId)` → navigate to `/review/session`. A rejected selection (422) shows the translated reason and reloads the options, since the counts changed.
+- Start → `POST /review/selections` (words and the statistics they affect belong to the signed-in account) → reducer `start(request, items, submissionId)` → navigate to `/review/session`. A rejected selection (422) shows the translated reason and reloads the options, since the counts changed.
 - Opening the setup page clears any session left behind (abandoned through the leave dialog, or already finished), so `/review/session` cannot show it again. This runs once, at mount.
 - `submissionId` comes from `state/submissionId.ts`: `crypto.randomUUID()`, with a `getRandomValues` fallback for plain-http LAN access, where browsers omit `randomUUID`.
 
@@ -27,8 +27,8 @@ Rules:
 - Free navigation: change answers at any time. Skip clears that answer and moves on. Skipped questions can be revisited.
 - Answers stay in reducer state; **nothing is sent until Submit**.
 - Submit confirms when questions are unanswered ("3 questions unanswered — they will count as skipped").
-- Submit disables itself while the request is in flight, and a ref in `useSubmitReview` drops a second click that lands before React re-renders. On error, a localized message appears with **Retry**, which reuses the same `submissionId`, so it can never double-count.
-- Leaving the session (menu, links or the browser **Back** button) asks for confirmation (`hooks/useLeaveReviewGuard.ts`, React Router `useBlocker`; this is why `App.tsx` uses a data router). Reload/close triggers the browser's own `beforeunload` prompt. Reloading loses the session (transient by design).
+- Submit disables itself while the request is in flight, and a ref in `useSubmitReview` drops a second click that lands before React re-renders. On error, a localized message appears with **Retry**, which reuses the same `submissionId`, so it can never double-count. The backend scopes that idempotency key to the signed-in account ([Backend review](../../../Backend/AI/Features/review.md#idempotent-submission)).
+- Leaving the session (menu, links or the browser **Back** button) asks for confirmation (`hooks/useLeaveReviewGuard.ts`, React Router `useBlocker`; this is why `App.tsx` uses a data router). A sign-out forced by a 401 during the session goes through the same dialog ([auth.md](auth.md#session-handling)). Reload/close triggers the browser's own `beforeunload` prompt. Reloading loses the session (transient by design).
 - The question shows the **word class** as a clue (tag, only when the word has one). The **IPA is never shown** in a question: it spells out the English word. `ReviewQuestion` has `wordClass` and no `ipa`.
 - The image has a neutral `alt` ("Picture for this word"): naming the word would give the answer away.
 - Direct access without an active session redirects to `/review`.

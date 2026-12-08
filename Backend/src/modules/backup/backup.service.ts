@@ -44,9 +44,10 @@ export interface BackupExport {
   chunks: AsyncIterable<string>;
 }
 
+/** Export and import act on the given user's words only (first parameter). */
 export interface BackupService {
-  exportBackup(): Promise<BackupExport>;
-  importBackup(file: Uint8Array): Promise<ImportReport>;
+  exportBackup(userId: string): Promise<BackupExport>;
+  importBackup(userId: string, file: Uint8Array): Promise<ImportReport>;
 }
 
 interface BackupServiceDeps {
@@ -98,9 +99,9 @@ export function createBackupService({
   }
 
   return {
-    async exportBackup() {
+    async exportBackup(userId) {
       const exportedAt = now();
-      const records = await repository.listForExport();
+      const records = await repository.listForExport(userId);
 
       // One record at a time, so only one image is in memory at once.
       async function* chunks(): AsyncGenerator<string> {
@@ -133,7 +134,7 @@ export function createBackupService({
       };
     },
 
-    async importBackup(file) {
+    async importBackup(userId, file) {
       // Step 1: file level. Any failure rejects the whole import before anything is written.
       const text = decodeUtf8(file);
       const parsed: BackupFileResult =
@@ -159,8 +160,8 @@ export function createBackupService({
       });
       const invalid = issues.length;
 
-      // Step 3: duplicates against the database and earlier records of the file.
-      const stored = await repository.listIdentities();
+      // Step 3: duplicates against the user's own words and earlier records of the file.
+      const stored = await repository.listIdentities(userId);
       const { unique, duplicates } = findDuplicates(valid, {
         ids: new Set(stored.map((row) => row.id)),
         keys: new Set(stored.map((row) => duplicateKey(row.word, row.vietnameseMeaning))),
@@ -168,6 +169,10 @@ export function createBackupService({
       for (const { candidate, reason } of duplicates) {
         issues.push({ index: candidate.index, reason });
       }
+
+      // An id that is free for this user can still belong to ANOTHER account (the same backup
+      // imported into two accounts). Ids are globally unique, so those rows get a new id.
+      const idsInUse = await repository.findUsedIds(unique.map((record) => record.id));
 
       // Step 4: images first, then one transaction; on failure remove this import's images.
       const savedKeys: string[] = [];
@@ -179,9 +184,9 @@ export function createBackupService({
               ? null
               : await imageStorage.save(record.image.data, record.image.extension);
           if (imageKey !== null) savedKeys.push(imageKey);
-          rows.push(toRow(record, imageKey));
+          rows.push(toRow(record, imageKey, idsInUse.has(record.id)));
         }
-        await repository.insertMany(rows);
+        await repository.insertMany(userId, rows);
       } catch (error) {
         await removeQuietly(savedKeys);
         throw error;
@@ -206,9 +211,13 @@ function decodeUtf8(file: Uint8Array): string | null {
   }
 }
 
-function toRow(record: ValidBackupRecord, imageKey: string | null): ImportedVocabularyRow {
+function toRow(
+  record: ValidBackupRecord,
+  imageKey: string | null,
+  idTakenByAnotherAccount: boolean,
+): ImportedVocabularyRow {
   return {
-    id: record.id,
+    id: idTakenByAnotherAccount ? null : record.id,
     word: record.word,
     vietnameseMeaning: record.vietnameseMeaning,
     englishMeaning: record.englishMeaning,

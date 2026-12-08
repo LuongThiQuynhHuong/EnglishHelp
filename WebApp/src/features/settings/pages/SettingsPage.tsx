@@ -5,6 +5,7 @@ import { ErrorState } from '@/shared/components/ErrorState.tsx';
 import { Page } from '@/shared/components/Page.tsx';
 import { spacing } from '@/theme/tokens.ts';
 
+import { AccountCard } from '../components/AccountCard.tsx';
 import { BackupCard } from '../components/BackupCard.tsx';
 import { LanguageCard } from '../components/LanguageCard.tsx';
 import { ReviewSettingsCard } from '../components/ReviewSettingsCard.tsx';
@@ -42,6 +43,7 @@ export function SettingsPage() {
         <LanguageCard language={query.data.language} />
         <ReviewSettingsCard reviewGroupSize={query.data.reviewGroupSize} />
         <BackupCard />
+        <AccountCard />
       </Flex>
     </Page>
   );

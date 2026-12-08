@@ -2,6 +2,8 @@
 
 Installed in Phase 1 (2026-12-01). Exact resolved versions are in `package-lock.json`. Before adding a package, confirm the standard library or an existing dependency cannot do the job, check its peer and engine ranges against the constraints below, and add a row here.
 
+User accounts and sessions (2026-12-07) added **no dependency**: passwords, tokens and hashes use `node:crypto`, and the session cookie is read and written by hand (see "Deliberately not used"). Sign in with Google (2026-12-08) also added **no dependency**: ID tokens are verified with `node:crypto` (`createPublicKey` from a JWK, `verify` with RSA-SHA256) and Node's global `fetch` for Google's keys (`modules/auth/googleVerifier.ts`).
+
 ## Runtime
 | Package | Version | Purpose | Why this one |
 |---|---|---|---|
@@ -38,6 +40,11 @@ Installed in Phase 1 (2026-12-01). Exact resolved versions are in `package-lock.
 ## Deliberately not used
 | Not used | Instead |
 |---|---|
+| `bcrypt`, `argon2` | `crypto.scrypt` from `node:crypto` for passwords. Memory-hard, built in, no native build step; the cost parameters are stored inside each hash |
+| `google-auth-library`, `jose`, `passport` | `modules/auth/googleVerifier.ts` (about 150 lines on `node:crypto`): one algorithm (RS256) and one issuer set are all this app needs. Revisit if more identity providers are added |
+| `jsonwebtoken` / JWT | Opaque random session tokens (`randomBytes`) hashed with `createHash('sha256')` in a `sessions` table, so logout and expiry are enforced by the server |
+| `cookie-parser`, `express-session` | `modules/auth/cookies.ts` (about 20 lines for one `Cookie` header parser and one `Set-Cookie` serializer) |
+| `express-rate-limit` | Not added: login rate limiting is a known limit, see [security.md](security.md#authentication-and-sessions) |
 | `dotenv` | Node's built-in `--env-file-if-exists=.env` in npm scripts |
 | `nodemon`, `ts-node` | `tsx watch` |
 | `express-async-handler` / async wrappers | Express 5 native promise handling |

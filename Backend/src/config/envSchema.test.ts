@@ -19,8 +19,22 @@ describe('parseEnv', () => {
         IMAGE_STORAGE_DIR: 'storage/images',
         IMAGE_MAX_BYTES: 5 * 1024 * 1024,
         BACKUP_MAX_BYTES: 100 * 1024 * 1024,
+        SESSION_TTL_DAYS: 30,
+        SESSION_COOKIE_NAME: 'eh_session',
       },
     });
+  });
+
+  it('accepts a custom session lifetime and cookie name, and rejects invalid ones', () => {
+    const result = parseEnv({ DATABASE_URL, SESSION_TTL_DAYS: '7', SESSION_COOKIE_NAME: 'my-app' });
+
+    expect(result.ok && [result.env.SESSION_TTL_DAYS, result.env.SESSION_COOKIE_NAME]).toEqual([
+      7,
+      'my-app',
+    ]);
+    expect(parseEnv({ DATABASE_URL, SESSION_TTL_DAYS: '0' }).ok).toBe(false);
+    expect(parseEnv({ DATABASE_URL, SESSION_TTL_DAYS: '366' }).ok).toBe(false);
+    expect(parseEnv({ DATABASE_URL, SESSION_COOKIE_NAME: 'bad name;' }).ok).toBe(false);
   });
 
   it('accepts a custom backup size limit up to 1 GB', () => {
@@ -106,6 +120,25 @@ describe('parseEnv', () => {
         expect(parseEnv({ DATABASE_URL, CORS_ORIGINS: value }).ok).toBe(false);
       },
     );
+  });
+
+  describe('GOOGLE_CLIENT_ID', () => {
+    it('is optional: unset or empty means Google sign-in is off', () => {
+      const unset = parseEnv({ DATABASE_URL });
+      const empty = parseEnv({ DATABASE_URL, GOOGLE_CLIENT_ID: '  ' });
+
+      expect(unset.ok && unset.env.GOOGLE_CLIENT_ID).toBeUndefined();
+      expect(empty.ok && empty.env.GOOGLE_CLIENT_ID).toBeUndefined();
+    });
+
+    it('is read trimmed when set', () => {
+      const result = parseEnv({
+        DATABASE_URL,
+        GOOGLE_CLIENT_ID: ' abc.apps.googleusercontent.com ',
+      });
+
+      expect(result.ok && result.env.GOOGLE_CLIENT_ID).toBe('abc.apps.googleusercontent.com');
+    });
   });
 
   describe('HTTPS certificate paths', () => {

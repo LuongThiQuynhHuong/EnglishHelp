@@ -11,11 +11,13 @@ import { createVocabularyService } from './vocabulary.service.js';
  * fakes that record every storage and repository call in one shared log.
  */
 const ID = '0193b1c2-0000-7000-8000-000000000001';
+const USER_ID = '00000000-0000-7000-8000-000000000001';
 const OLD_KEY = '0193b1c2-0000-7000-8000-0000000000aa.png';
 const NEW_KEY = '0193b1c2-0000-7000-8000-0000000000bb.png';
 
 const record = (imageKey: string | null): VocabularyRecord => ({
   id: ID,
+  userId: USER_ID,
   word: 'apple',
   vietnameseMeaning: 'quả táo',
   englishMeaning: 'a fruit',
@@ -63,11 +65,12 @@ function setup({
     create: vi.fn(),
     update: vi.fn(),
     delete: vi.fn(() => Promise.resolve(exists ? record(existingKey) : null)),
-    replaceImageKey: vi.fn((_id: string, key: string | null) => {
+    replaceImageKey: vi.fn((_userId: string, _id: string, key: string | null) => {
       log.push(`db.replaceImageKey ${String(key)}`);
       if (failDbUpdate) return Promise.reject(new Error('db down'));
       return Promise.resolve(exists ? { record: record(key), previousKey: existingKey } : null);
     }),
+    ownsImage: vi.fn(() => Promise.resolve(exists)),
   };
   const logger = { warn: vi.fn() };
   const service = createVocabularyService({
@@ -83,7 +86,7 @@ describe('vocabulary image lifecycle', () => {
   it('replace: writes the new file, updates the DB, THEN deletes the old file', async () => {
     const { service, log } = setup();
 
-    const result = await service.setImage(ID, pngUpload);
+    const result = await service.setImage(USER_ID, ID, pngUpload);
 
     expect(result.imageKey).toBe(NEW_KEY);
     expect(log).toEqual([
@@ -96,7 +99,7 @@ describe('vocabulary image lifecycle', () => {
   it('first upload: nothing to delete', async () => {
     const { service, log } = setup({ existingKey: null });
 
-    await service.setImage(ID, pngUpload);
+    await service.setImage(USER_ID, ID, pngUpload);
 
     expect(log).toEqual(['storage.save', `db.replaceImageKey ${NEW_KEY}`]);
   });
@@ -105,7 +108,7 @@ describe('vocabulary image lifecycle', () => {
     const { service, log } = setup();
 
     await expect(
-      service.setImage(ID, { ...pngUpload, data: Buffer.from('not an image') }),
+      service.setImage(USER_ID, ID, { ...pngUpload, data: Buffer.from('not an image') }),
     ).rejects.toMatchObject({ code: 'IMAGE_INVALID_TYPE', status: 415 });
     expect(log).toEqual([]);
   });
@@ -113,7 +116,7 @@ describe('vocabulary image lifecycle', () => {
   it('unknown word: removes the just-written file and reports 404', async () => {
     const { service, log } = setup({ exists: false });
 
-    await expect(service.setImage(ID, pngUpload)).rejects.toMatchObject({
+    await expect(service.setImage(USER_ID, ID, pngUpload)).rejects.toMatchObject({
       code: 'VOCABULARY_NOT_FOUND',
     });
     expect(log).toEqual([
@@ -126,7 +129,7 @@ describe('vocabulary image lifecycle', () => {
   it('DB failure: removes the just-written file and keeps the old one', async () => {
     const { service, log } = setup({ failDbUpdate: true });
 
-    await expect(service.setImage(ID, pngUpload)).rejects.toThrow('db down');
+    await expect(service.setImage(USER_ID, ID, pngUpload)).rejects.toThrow('db down');
     expect(log).toEqual([
       'storage.save',
       `db.replaceImageKey ${NEW_KEY}`,
@@ -137,14 +140,16 @@ describe('vocabulary image lifecycle', () => {
   it('a failed old-file delete is logged, not fatal (orphan file beats broken reference)', async () => {
     const { service, logger } = setup({ failRemove: true });
 
-    await expect(service.setImage(ID, pngUpload)).resolves.toMatchObject({ imageKey: NEW_KEY });
+    await expect(service.setImage(USER_ID, ID, pngUpload)).resolves.toMatchObject({
+      imageKey: NEW_KEY,
+    });
     expect(logger.warn).toHaveBeenCalledOnce();
   });
 
   it('remove image: clears the DB key, then deletes the file', async () => {
     const { service, log } = setup();
 
-    const result = await service.removeImage(ID);
+    const result = await service.removeImage(USER_ID, ID);
 
     expect(result.imageKey).toBeNull();
     expect(log).toEqual(['db.replaceImageKey null', `storage.remove ${OLD_KEY}`]);
@@ -153,7 +158,7 @@ describe('vocabulary image lifecycle', () => {
   it('remove image when there is none: 404 IMAGE_NOT_FOUND', async () => {
     const { service } = setup({ existingKey: null });
 
-    await expect(service.removeImage(ID)).rejects.toMatchObject({
+    await expect(service.removeImage(USER_ID, ID)).rejects.toMatchObject({
       code: 'IMAGE_NOT_FOUND',
       status: 404,
     });
@@ -162,7 +167,7 @@ describe('vocabulary image lifecycle', () => {
   it('deleting a word also deletes its image file', async () => {
     const { service, log } = setup();
 
-    await service.delete(ID);
+    await service.delete(USER_ID, ID);
 
     expect(log).toEqual([`storage.remove ${OLD_KEY}`]);
   });

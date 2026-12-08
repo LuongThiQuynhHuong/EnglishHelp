@@ -23,6 +23,22 @@ export const ROUTES = {
   settings: '/settings',
 } as const;
 
+/** Pages for signed-out visitors; they are outside the main navigation and the app layout. */
+export const AUTH_ROUTES = {
+  login: '/login',
+  register: '/register',
+} as const;
+
+/**
+ * Account limits, mirrored from the backend (Backend/src/config/constants.ts) for instant form
+ * feedback. The backend re-validates and stays authoritative.
+ */
+export const AUTH_LIMITS = {
+  emailMax: 254,
+  passwordMin: 8,
+  passwordMax: 128,
+} as const;
+
 /** Vocabulary sub-routes (route patterns and link builders kept side by side). */
 export const VOCABULARY_ROUTES = {
   list: ROUTES.vocabulary,
@@ -125,3 +141,12 @@ export const BACKUP_UPLOAD = {
 
 /** Header with the number of exported words (exposed via CORS by the backend). */
 export const BACKUP_RECORD_COUNT_HEADER = 'X-Backup-Record-Count';
+
+/**
+ * Sign in with Google (AI/Features/auth.md). Google's own script renders the button; it is loaded
+ * from Google at runtime, so no auth package is added to the bundle.
+ */
+export const GOOGLE_IDENTITY_SCRIPT_URL = 'https://accounts.google.com/gsi/client';
+
+/** Width limits of Google's button in px, as documented by Google (the button refuses others). */
+export const GOOGLE_BUTTON_WIDTH = { min: 200, max: 400 } as const;

@@ -6,6 +6,7 @@
 - Export vocabulary records, review statistics and their images in a **restorable, versioned** format that works across devices (no device-specific paths).
 - Import validates structure, version and every record. It handles malformed files and invalid records safely, skips duplicates, preserves valid statistics, reports imported/duplicate/invalid counts, and never crashes or corrupts existing data.
 - Settings are not part of the backup (the spec covers vocabulary only).
+- **Per user (2026-12-07):** export contains only the signed-in account's words, and import adds words to that account only ([auth.md](auth.md)). The file format (version 1) is unchanged and contains no account data (no email or password hash).
 
 ## Format — version 1 (`backup/backupSchema.v1.ts`)
 ```jsonc
@@ -55,13 +56,15 @@ Details: text is trimmed before length checks (the same Zod field rules as the A
 
 ### Step 3: duplicate detection (`backup/duplicateDetection.ts`, pure)
 A valid record is a **duplicate** (skipped) when **either**:
-1. its `id` already exists in the database or earlier in the same file (`DUPLICATE_ID`), **or**
-2. `normalize(word)` + `normalize(vietnameseMeaning)` equals that of an existing record **or** an earlier valid record in the same file (`DUPLICATE_WORD`).
+1. its `id` already exists among the **user's own** words or earlier in the same file (`DUPLICATE_ID`), **or**
+2. `normalize(word)` + `normalize(vietnameseMeaning)` equals that of one of the user's own words **or** an earlier valid record in the same file (`DUPLICATE_WORD`).
+
+Words of other accounts are never consulted, so they cannot make a record a duplicate.
 
 Here `normalize` is the same helper as review answers ([review.md](review.md#answer-normalization-answernormalizationts-pure)): NFC, trim, collapse internal whitespace, case-insensitive. Existing records are never modified by import.
 
 ### Step 4: write
-Write the images for the records that will be imported, then insert all of them in **one transaction** (`createMany` inside `$transaction`, timeout `IMPORT_TRANSACTION_TIMEOUT_MS`), preserving `id`, `createdAt`, `updatedAt` and statistics. If the transaction fails (e.g. a word with the same id was created concurrently), delete the images written in this step and return `500` with nothing imported.
+Write the images for the records that will be imported, then insert all of them for this user in **one transaction** (`createMany` inside `$transaction`, timeout `IMPORT_TRANSACTION_TIMEOUT_MS`), preserving `createdAt`, `updatedAt` and statistics, and the `id` too, with one exception. `vocabularies.id` is a **global** primary key, so a record whose `id` is already used by **another** account (`BackupRepository.findUsedIds`) is inserted with a freshly generated id instead. This lets the same backup be imported into a second account (or by the same person after switching accounts) without a collision. Ids that are free are kept, so a normal export → wipe → import still restores the original ids. If the transaction fails (e.g. a word with the same id was created concurrently), delete the images written in this step and return `500` with nothing imported.
 
 ### Response
 `200 { data: { imported, duplicates, invalid, issues: [{ index, reason, field? }] } }`. `index` is the 0-based record position. `reason` is a stable code (`INVALID_FIELD`, `INCONSISTENT_STATISTICS`, `INVALID_IMAGE`, `DUPLICATE_ID`, `DUPLICATE_WORD`) that the WebApp localizes. `issues` is sorted by `index` and capped at 100 entries (`IMPORT_ISSUES_LIMIT`); the counts are always exact.
@@ -74,9 +77,11 @@ Write the images for the records that will be imported, then insert all of them 
 
 ## Tests
 - Unit: `backupSchema.v1.test.ts` (every file-level error, BOM, valid record, each invalid field, inconsistent statistics, every kind of bad image), `duplicateDetection.test.ts` (by id and by normalized word + meaning, against the DB and within the file, same word with another meaning allowed), `backup.service.test.ts` (export document and file name, missing image file, export → import round trip, issue order and cap, images stored before insert and removed when the insert fails, invalid UTF-8).
+- Integration (`isolation.int.test.ts`): export carries only the own words; the same backup imported into a second account gets new ids for ids taken elsewhere; a word the user already has is still reported as a duplicate.
 - Integration (`backup.int.test.ts`): export headers (incl. CORS-exposed count) and content; export → wipe → import restores ids, timestamps, statistics and image bytes; re-import reports every record as duplicate and changes nothing; a mixed file imports only the valid records; a file from before word class and IPA imports with `null`/`null`, and an unknown word class is `INVALID_FIELD`; export carries both fields; each file-level error → `400` with the database untouched; `413` over the limit; missing file.
 
 ## Decisions log
+- 2026-12-07: Backup is per user. A record whose id belongs to another account is imported with a new id rather than skipped or failed; the user's own duplicates are still detected by id and by word + meaning. The file format is unchanged (no version bump).
 - 2026-12-01: Duplicate rule = same ID, or same normalized word + Vietnamese meaning (user decision).
 - 2026-12-01: Records with inconsistent statistics or invalid images are rejected, not "repaired", to keep the import predictable.
 - 2026-12-07: Word class and IPA are exported and imported inside v1 (no version bump). The duplicate key is **unchanged** (`word` + Vietnamese meaning), so two records that differ only in word class are still treated as duplicates: known limit, not changed.

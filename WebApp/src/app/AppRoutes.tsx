@@ -1,11 +1,16 @@
-import { Route, Routes } from 'react-router';
+import { Authenticated } from '@refinedev/core';
+import { Spin } from 'antd';
+import { Navigate, Outlet, Route, Routes } from 'react-router';
 
-import { REVIEW_ROUTES, ROUTES, VOCABULARY_ROUTES } from '@/config/constants.ts';
+import { AUTH_ROUTES, REVIEW_ROUTES, ROUTES, VOCABULARY_ROUTES } from '@/config/constants.ts';
+import { LoginPage } from '@/features/auth/pages/LoginPage.tsx';
+import { RegisterPage } from '@/features/auth/pages/RegisterPage.tsx';
 import { ReviewLayout } from '@/features/review/state/ReviewSessionProvider.tsx';
 import { NotFoundPage } from '@/shared/components/NotFoundPage.tsx';
 
 import { AppLayout } from './AppLayout.tsx';
 import { lazyPage } from './lazyPage.ts';
+import { SettingsLanguageSync } from './SettingsLanguageSync.tsx';
 
 // Each page is its own chunk, downloaded when first opened (see lazyPage.ts).
 const HomePage = lazyPage(() => import('@/features/home/pages/HomePage.tsx'), 'HomePage');
@@ -43,8 +48,36 @@ const SettingsPage = lazyPage(
   'SettingsPage',
 );
 
+/** Shown while the first GET /auth/me decides which side of the sign-in wall the visitor is on. */
+function CheckingSession() {
+  return <Spin fullscreen size="large" />;
+}
+
 /**
- * All routes render inside AppLayout (Refine's ThemedLayout: a sider menu on desktop, a drawer
+ * Signed-in area: everything below is behind `<Authenticated>`; a visitor without a session is
+ * sent to the login page, and remembered (`?to=`) so sign-in returns to the page they wanted.
+ * The language sync lives here because /settings needs a session.
+ */
+function SignedInArea() {
+  return (
+    <Authenticated key="signed-in" redirectOnFail={AUTH_ROUTES.login} loading={<CheckingSession />}>
+      <SettingsLanguageSync />
+      <AppLayout />
+    </Authenticated>
+  );
+}
+
+/** Login and register: a visitor who already has a session goes straight to Home instead. */
+function SignedOutArea() {
+  return (
+    <Authenticated key="signed-out" loading={<CheckingSession />} fallback={<Outlet />}>
+      <Navigate to={ROUTES.home} replace />
+    </Authenticated>
+  );
+}
+
+/**
+ * All signed-in routes render inside AppLayout (Refine's ThemedLayout: a sider menu on desktop, a drawer
  * on phones, plus the Suspense boundary for lazy pages). Vocabulary paths must match the
  * resource definition in resources.tsx, because Refine uses those to redirect after create/edit.
  *
@@ -54,7 +87,11 @@ const SettingsPage = lazyPage(
 export function AppRoutes() {
   return (
     <Routes>
-      <Route element={<AppLayout />}>
+      <Route element={<SignedOutArea />}>
+        <Route path={AUTH_ROUTES.login} element={<LoginPage />} />
+        <Route path={AUTH_ROUTES.register} element={<RegisterPage />} />
+      </Route>
+      <Route element={<SignedInArea />}>
         <Route index element={<HomePage />} />
         <Route path={VOCABULARY_ROUTES.list} element={<VocabularyListPage />} />
         <Route path={VOCABULARY_ROUTES.create} element={<VocabularyCreatePage />} />

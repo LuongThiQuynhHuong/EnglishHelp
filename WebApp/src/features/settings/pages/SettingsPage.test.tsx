@@ -53,7 +53,7 @@ describe('Settings: language', () => {
     renderApp('/settings');
 
     await user.click(await screen.findByRole('combobox', { name: /language of the whole app/ }));
-    await user.click(await screen.findByText('Tiếng Việt'));
+    await user.click(await screen.findByText('Vietnamese'));
 
     expect(await screen.findByRole('heading', { level: 2, name: 'Cài đặt' })).toBeTruthy();
     expect(writes(calls, '/settings').map((call) => call.body)).toEqual([{ language: 'vi' }]);
@@ -69,7 +69,7 @@ describe('Settings: language', () => {
     renderApp('/settings');
 
     await user.click(await screen.findByRole('combobox', { name: /language of the whole app/ }));
-    await user.click(await screen.findByText('Tiếng Việt'));
+    await user.click(await screen.findByText('Vietnamese'));
 
     expect(
       await screen.findByText('The language could not be saved, so it was not changed.'),

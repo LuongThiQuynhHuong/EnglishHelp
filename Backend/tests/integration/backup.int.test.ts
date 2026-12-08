@@ -9,8 +9,10 @@ import { TEST_IMAGE_BYTES } from '../fixtures/testImages.js';
 import {
   createTestContext,
   resetDatabase,
+  signIn,
   TEST_ALLOWED_ORIGIN,
   TEST_BACKUP_MAX_BYTES,
+  type TestUser,
 } from './support/testContext.js';
 
 interface BackupFile {
@@ -34,9 +36,12 @@ describe('/api/v1/backup', () => {
   const context = createTestContext();
   const { app, prisma } = context;
 
+  let user: TestUser;
+
   beforeEach(async () => {
     await resetDatabase(prisma);
     context.clearImages();
+    user = await signIn(app);
   });
 
   afterAll(async () => {
@@ -47,6 +52,7 @@ describe('/api/v1/backup', () => {
   async function seed(): Promise<string> {
     const apple = await prisma.vocabulary.create({
       data: {
+        userId: user.id,
         word: 'apple',
         vietnameseMeaning: 'quả táo',
         englishMeaning: 'a round fruit',
@@ -61,6 +67,7 @@ describe('/api/v1/backup', () => {
     });
     await prisma.vocabulary.create({
       data: {
+        userId: user.id,
         word: 'bank',
         vietnameseMeaning: 'ngân hàng',
         englishMeaning: 'keeps money',
@@ -68,7 +75,7 @@ describe('/api/v1/backup', () => {
         createdAt: new Date('2026-11-02T08:00:00.000Z'),
       },
     });
-    await request(app)
+    await user.agent
       .put(`/api/v1/vocabularies/${apple.id}/image`)
       .attach('image', TEST_IMAGE_BYTES.png, { filename: 'apple.png', contentType: 'image/png' })
       .expect(200);
@@ -76,22 +83,39 @@ describe('/api/v1/backup', () => {
   }
 
   const exportBackup = () =>
-    request(app).get('/api/v1/backup/export').set('Origin', TEST_ALLOWED_ORIGIN).expect(200);
+    user.agent.get('/api/v1/backup/export').set('Origin', TEST_ALLOWED_ORIGIN).expect(200);
 
   const importBackup = (content: Buffer | string, fileName = 'backup.json') =>
-    request(app).post('/api/v1/backup/import').attach('file', Buffer.from(content), {
+    user.agent.post('/api/v1/backup/import').attach('file', Buffer.from(content), {
       filename: fileName,
       contentType: 'application/json',
     });
 
   /** Everything that must survive a round trip, independent of the storage key. */
   async function snapshot() {
-    const rows = await prisma.vocabulary.findMany({ orderBy: { createdAt: 'asc' } });
+    const rows = await prisma.vocabulary.findMany({
+      where: { userId: user.id },
+      orderBy: { createdAt: 'asc' },
+    });
     return rows.map(({ imageKey, ...row }) => ({
       ...row,
       image: imageKey === null ? null : readFileSync(join(context.imageDir, imageKey)),
     }));
   }
+
+  describe('authentication', () => {
+    it('requires a session for export and import', async () => {
+      const exported = await request(app).get('/api/v1/backup/export');
+      const imported = await request(app)
+        .post('/api/v1/backup/import')
+        .attach('file', Buffer.from('{"version":1,"vocabularies":[]}'), 'backup.json');
+
+      expect(exported.status).toBe(401);
+      expect(exported.body).toMatchObject({ error: { code: 'UNAUTHENTICATED' } });
+      expect(imported.status).toBe(401);
+      expect(imported.body).toMatchObject({ error: { code: 'UNAUTHENTICATED' } });
+    });
+  });
 
   describe('GET /export', () => {
     it('downloads a v1 file with every word, its statistics and its image', async () => {
@@ -137,7 +161,8 @@ describe('/api/v1/backup', () => {
       await seed();
       const before = await snapshot();
       const backup = JSON.stringify((await exportBackup()).body);
-      await resetDatabase(prisma);
+      // Wipe the account's words but keep the account (and its session) so the import can run.
+      await prisma.vocabulary.deleteMany({ where: { userId: user.id } });
       context.clearImages();
 
       const response = await importBackup(backup).expect(200);
@@ -209,6 +234,7 @@ describe('/api/v1/backup', () => {
         },
       });
       const stored = await prisma.vocabulary.findMany({
+        where: { userId: user.id },
         orderBy: { word: 'asc' },
         select: { word: true, wordClass: true, ipa: true },
       });
@@ -261,9 +287,11 @@ describe('/api/v1/backup', () => {
         ],
       });
       expect(
-        (await prisma.vocabulary.findMany({ select: { word: true } })).map((v) => v.word),
+        (
+          await prisma.vocabulary.findMany({ where: { userId: user.id }, select: { word: true } })
+        ).map((v) => v.word),
       ).toEqual(expect.arrayContaining(['apple', 'bank', 'river']));
-      expect(await prisma.vocabulary.count()).toBe(3);
+      expect(await prisma.vocabulary.count({ where: { userId: user.id } })).toBe(3);
     });
 
     it.each([
@@ -288,8 +316,57 @@ describe('/api/v1/backup', () => {
       expect(response.body).toMatchObject({ error: { code: 'PAYLOAD_TOO_LARGE' } });
     });
 
+    it('gives a record a fresh id when its id exists under another account', async () => {
+      const other = await signIn(app, 'bob@example.test');
+      const foreignId = '0193b1c2-0000-7000-8000-000000000301';
+      await prisma.vocabulary.create({
+        data: {
+          id: foreignId,
+          userId: other.id,
+          word: 'river',
+          vietnameseMeaning: 'sông',
+          englishMeaning: 'flowing water',
+        },
+      });
+      const file = {
+        version: 1,
+        vocabularies: [
+          {
+            id: foreignId,
+            word: 'cloud',
+            vietnameseMeaning: 'mây',
+            englishMeaning: 'in the sky',
+            createdAt: '2026-11-05T00:00:00.000Z',
+            updatedAt: '2026-11-05T00:00:00.000Z',
+            reviewCount: 0,
+            correctCount: 0,
+            incorrectCount: 0,
+            lastReviewedAt: null,
+            image: null,
+          },
+        ],
+      };
+
+      const response = await importBackup(JSON.stringify(file)).expect(200);
+
+      expect((response.body as { data: ImportReport }).data).toEqual({
+        imported: 1,
+        duplicates: 0,
+        invalid: 0,
+        issues: [],
+      });
+      const mine = await prisma.vocabulary.findMany({ where: { userId: user.id } });
+      expect(mine).toHaveLength(1);
+      expect(mine[0]?.word).toBe('cloud');
+      expect(mine[0]?.id).not.toBe(foreignId);
+      // The other account's word keeps its id and content.
+      expect(await prisma.vocabulary.findUniqueOrThrow({ where: { id: foreignId } })).toMatchObject(
+        { userId: other.id, word: 'river' },
+      );
+    });
+
     it('rejects a request without a file', async () => {
-      const response = await request(app).post('/api/v1/backup/import');
+      const response = await user.agent.post('/api/v1/backup/import');
 
       expect(response.status).toBe(400);
       expect(response.body).toMatchObject({

@@ -4,7 +4,10 @@ import {
   BACKUP_MAX_BYTES_LIMIT,
   DEFAULT_BACKUP_MAX_BYTES,
   DEFAULT_IMAGE_MAX_BYTES,
+  DEFAULT_SESSION_COOKIE_NAME,
+  DEFAULT_SESSION_TTL_DAYS,
   IMAGE_MAX_BYTES_LIMIT,
+  SESSION_TTL_DAYS_MAX,
 } from './constants.js';
 
 /**
@@ -26,7 +29,7 @@ const origin = z.url({ protocol: /^https?$/ }).refine((value) => new URL(value).
 export const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-    // Loopback by default: the API has no authentication, so it must not be reachable from
+    // Loopback by default: the API is meant for local use, so it must not be reachable from
     // other machines unless the developer opts in deliberately.
     HOST: z.string().trim().min(1).default('127.0.0.1'),
     PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
@@ -58,6 +61,22 @@ export const envSchema = z
       .min(1)
       .max(BACKUP_MAX_BYTES_LIMIT)
       .default(DEFAULT_BACKUP_MAX_BYTES),
+    // Login session lifetime in days, and the name of the HttpOnly session cookie.
+    SESSION_TTL_DAYS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(SESSION_TTL_DAYS_MAX)
+      .default(DEFAULT_SESSION_TTL_DAYS),
+    SESSION_COOKIE_NAME: z
+      .string()
+      .trim()
+      // RFC 6265 cookie-name token characters only.
+      .regex(/^[A-Za-z0-9_-]+$/)
+      .default(DEFAULT_SESSION_COOKIE_NAME),
+    // OAuth Web client ID from Google Cloud. Unset = "Sign in with Google" is switched off
+    // (the endpoint answers GOOGLE_NOT_CONFIGURED). It is public, not a secret.
+    GOOGLE_CLIENT_ID: optionalNonEmpty,
   })
   .superRefine((value, ctx) => {
     // A certificate without its key (or vice versa) is always a mistake.

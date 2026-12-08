@@ -4,7 +4,7 @@ import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { SUPPORTED_LANGUAGES, type Language } from '@/config/constants.ts';
-import { LANGUAGE_NAMES } from '@/i18n/languages.ts';
+import { LanguageOption } from '@/shared/components/LanguageOption.tsx';
 import { getErrorMessage } from '@/shared/api/errorMessages.ts';
 import { dimensions } from '@/theme/tokens.ts';
 
@@ -46,9 +46,9 @@ export function LanguageCard({ language }: { language: Language }) {
         }}
         options={SUPPORTED_LANGUAGES.map((code) => ({
           value: code,
-          // `lang` lets screen readers pronounce each name in its own language.
-          label: <span lang={code}>{LANGUAGE_NAMES[code]}</span>,
+          label: <LanguageOption code={code} />,
         }))}
+        popupMatchSelectWidth={false}
         style={{ minWidth: dimensions.selectMinWidth }}
       />
     </Card>

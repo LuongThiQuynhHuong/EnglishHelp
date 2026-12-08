@@ -7,5 +7,9 @@
   "cancel": "Hủy",
   "edit": "Sửa",
   "delete": "Xóa",
+  "languages": {
+    "en": "Tiếng Anh",
+    "vi": "Tiếng Việt"
+  },
   "notFound": "Không tìm thấy trang"
 }

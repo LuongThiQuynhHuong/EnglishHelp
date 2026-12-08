@@ -1,7 +1,6 @@
-import request from 'supertest';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { createTestContext, resetDatabase } from './support/testContext.js';
+import { createTestContext, resetDatabase, signIn, type TestUser } from './support/testContext.js';
 
 interface OverviewBody {
   totalWords: number;
@@ -18,8 +17,11 @@ describe('GET /api/v1/statistics/overview', () => {
   const context = createTestContext();
   const { app, prisma } = context;
 
+  let user: TestUser;
+
   beforeEach(async () => {
     await resetDatabase(prisma);
+    user = await signIn(app);
   });
 
   afterAll(async () => {
@@ -27,7 +29,7 @@ describe('GET /api/v1/statistics/overview', () => {
   });
 
   async function overview(): Promise<OverviewBody> {
-    const response = await request(app).get('/api/v1/statistics/overview').expect(200);
+    const response = await user.agent.get('/api/v1/statistics/overview').expect(200);
     return (response.body as { data: OverviewBody }).data;
   }
 
@@ -41,6 +43,7 @@ describe('GET /api/v1/statistics/overview', () => {
         const correct = entry.correct ?? 0;
         const reviewed = incorrect + correct > 0;
         return {
+          userId: user.id,
           word: entry.word,
           vietnameseMeaning: 'v',
           englishMeaning: 'e',

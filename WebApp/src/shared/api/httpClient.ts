@@ -1,6 +1,13 @@
 import { env } from '@/config/env.ts';
 
 import { ApiError } from './ApiError.ts';
+import { notifyUnauthorized } from './unauthorized.ts';
+
+/**
+ * Requests under /auth answer 401 as a normal result (wrong password, no session yet), not as
+ * "your session ended", so they never trigger the sign-out handler.
+ */
+const AUTH_PATH_PREFIX = '/auth/';
 
 /** Success envelope `{ data, meta? }` (Backend/AI/Rules/api.md). */
 export interface ApiResponse<T> {
@@ -94,12 +101,16 @@ async function send(
     const response = await fetch(url, {
       method,
       signal,
+      // The session is an HttpOnly cookie; the WebApp and the API are different origins, so the
+      // browser sends it only when asked to (the API allows it via CORS credentials).
+      credentials: 'include',
       headers: {
         Accept: 'application/json',
         ...(body !== undefined && !isMultipart && { 'Content-Type': 'application/json' }),
       },
       body: body === undefined ? undefined : isMultipart ? body : JSON.stringify(body),
     });
+    if (response.status === 401 && !path.startsWith(AUTH_PATH_PREFIX)) notifyUnauthorized();
     return { url, response };
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error;

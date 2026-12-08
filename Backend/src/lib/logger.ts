@@ -9,7 +9,8 @@ export type { Logger };
  *
  * Development output is piped through `pino-pretty` for readability; tests are silent so test
  * output stays clean; production stays raw JSON for log tooling. Authorization/cookie headers
- * are redacted defensively even though the API does not use them yet.
+ * are redacted: the session cookie is a credential (the request serializer in app.ts already
+ * logs no headers; this is the second line of defense).
  */
 export function createLogger(nodeEnv: Env['NODE_ENV']): Logger {
   return pino({

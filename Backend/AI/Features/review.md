@@ -2,6 +2,8 @@
 
 **Status:** ✅ Implemented (engine and API Phase 6, UI Phase 7) · UI: [WebApp review](../../../WebApp/AI/Features/review.md)
 
+**Per user (2026-12-07):** every endpoint needs a signed-in account ([auth.md](auth.md)). Options, selections and submissions use only the caller's words, the caller's group size, and the caller's stored submissions. Service and repository methods take `userId` first.
+
 ## Overview
 1. The client asks for **options** (groups, eligible counts) and picks a mode and quantity.
 2. The backend **selects** the words and returns them **without the English word**.
@@ -54,7 +56,8 @@ For each submitted item:
 - A concurrent request with the same id that passed the pre-check fails at step 3 with a unique violation (`isUniqueViolationError`). Its transaction rolls back, and it returns the stored result with `200` and `meta.replayed = true`. Counters change at most once.
 - The stored `result` keeps each item's image **key**. The response turns it into a URL for the current request's origin, so a replay also works from another host. A stored result is validated with Zod when read back; an unreadable one is logged and returns `500 INTERNAL_ERROR`.
 - A replay returns the original result even if the new payload differs. The ID identifies the session, not the payload.
-- Vocabulary deleted between selection and submission: excluded from scoring and listed in `removedVocabularyIds`.
+- Vocabulary deleted between selection and submission: excluded from scoring and listed in `removedVocabularyIds`. A word that does not belong to the submitter is treated the same way (it counts as removed, is never scored and its counters never change), so a submission cannot touch or reveal another account's words. The `FOR UPDATE` lock query and the counter `UPDATE` both filter on `user_id`.
+- **Per-user idempotency:** the stored result is looked up by `(userId, submissionId)`. Another account's stored result is never returned: a `submissionId` already used by someone else is not found for the caller, and the insert then hits the `id` primary key and fails as a normal error, with nothing from the other account in the response ([database.md](../Rules/database.md#users-and-ownership)).
 
 ## Endpoints
 ### `GET /review/options`
@@ -86,10 +89,12 @@ Body: `{ submissionId: uuid, answers: [{ vocabularyId: uuid, answer: string | nu
 Required coverage: [testing.md](../Rules/testing.md#required-unit-coverage-spec-9).
 - Unit: `selection.test.ts` (grouping, shifts on add/delete, random without duplicates with a seeded RNG, most-mistaken tiers and tie-breaking, newest, eligible counts), `answerNormalization.test.ts`, `scoring.test.ts` (statuses, skipped, deleted words, percentage rounding), `review.schemas.test.ts`, `review.service.test.ts` (duplicate submission with an in-memory repository, corrupt stored result, a result stored before word class/IPA existed replays them as `null`, mappers hide `word` and `ipa`).
 - Integration: `review.int.test.ts`: options; every mode against PostgreSQL; 422 errors; selection omits `word` and `ipa` but carries `wordClass`; results carry `wordClass` and `ipa`; counters persisted with `updatedAt` unchanged; replay; 5 concurrent identical submissions → exactly one applied; a duplicate forced past the pre-check (held row lock) replays via the unique constraint; concurrent different submissions over the same words do not deadlock; deleted words reported.
+- Integration (`isolation.int.test.ts`): selection draws from the own words only; another account's word in a submission is reported as removed and its counters stay unchanged; another account cannot replay a `submissionId`.
 
 ## Decisions log
 - 2026-12-01: Most Mistaken = tier 1 mistaken, then tier 2 New, excluding reviewed-without-mistakes (user decision).
 - 2026-12-01: Sessions are not persisted. The `submissionId` idempotency key resolves "session state in frontend" vs. "no double counting".
 - 2026-12-07: A question carries `wordClass` as a clue but never `ipa`; the result (built only after submission) carries both. Results stored before these fields existed are replayed with `null`.
+- 2026-12-07: Review is per user. A foreign word id in a submission is handled like a deleted one (`removedVocabularyIds`) instead of an error, so it does not confirm that the word exists.
 - 2026-12-01: The selection response omits the English word, so it is hidden until submission by construction.
 - 2026-12-02 (Phase 6): selection runs in memory over lightweight candidates; quantity capped at 200; reviewing does not change `updatedAt`; answered words are locked `FOR UPDATE` in id order during submission; `meta.replayed: false` is sent on first submission too.

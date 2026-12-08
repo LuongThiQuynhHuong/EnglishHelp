@@ -43,10 +43,11 @@ export interface ReviewSubmissionResult {
   result: ReviewResult;
 }
 
+/** Every operation acts on the given user's words and settings only (first parameter). */
 export interface ReviewService {
-  getOptions(): Promise<ReviewOptions>;
-  select(request: SelectionBody): Promise<ReviewSelection>;
-  submit(submission: SubmissionBody): Promise<ReviewSubmissionResult>;
+  getOptions(userId: string): Promise<ReviewOptions>;
+  select(userId: string, request: SelectionBody): Promise<ReviewSelection>;
+  submit(userId: string, submission: SubmissionBody): Promise<ReviewSubmissionResult>;
 }
 
 interface ReviewServiceDeps {
@@ -70,10 +71,10 @@ export function createReviewService({
   logger,
 }: ReviewServiceDeps): ReviewService {
   return {
-    async getOptions() {
+    async getOptions(userId) {
       const [{ reviewGroupSize }, candidates] = await Promise.all([
-        settings.get(),
-        repository.listCandidates(),
+        settings.get(userId),
+        repository.listCandidates(userId),
       ]);
       return {
         groupSize: reviewGroupSize,
@@ -88,10 +89,10 @@ export function createReviewService({
       };
     },
 
-    async select(request) {
+    async select(userId, request) {
       const [{ reviewGroupSize }, candidates] = await Promise.all([
-        settings.get(),
-        repository.listCandidates(),
+        settings.get(userId),
+        repository.listCandidates(userId),
       ]);
       const selection = selectWords(candidates, request, { groupSize: reviewGroupSize, random });
       if (!selection.ok) {
@@ -101,15 +102,16 @@ export function createReviewService({
 
       // A word deleted between the two queries is simply left out of the session.
       const records = new Map(
-        (await repository.findByIds(selection.ids)).map((record) => [record.id, record]),
+        (await repository.findByIds(userId, selection.ids)).map((record) => [record.id, record]),
       );
       const items = selection.ids.flatMap((id) => records.get(id) ?? []);
       return { mode: request.mode, items };
     },
 
-    async submit({ submissionId, answers }) {
+    async submit(userId, { submissionId, answers }) {
       const submittedAt = now();
       const outcome = await repository.recordSubmission({
+        userId,
         submissionId,
         vocabularyIds: answers.map((answer) => answer.vocabularyId),
         now: submittedAt,

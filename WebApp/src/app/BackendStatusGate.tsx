@@ -4,10 +4,9 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { apiRequest } from '@/shared/api/httpClient.ts';
+import { QUERY_KEYS } from '@/shared/api/queryKeys.ts';
 import { ErrorState } from '@/shared/components/ErrorState.tsx';
 import { spacing } from '@/theme/tokens.ts';
-
-const HEALTH_QUERY_KEY = ['health'] as const;
 
 /**
  * Blocks the app until the backend AND its database answer `GET /health`.
@@ -19,7 +18,7 @@ const HEALTH_QUERY_KEY = ['health'] as const;
 export function BackendStatusGate({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
   const health = useQuery({
-    queryKey: HEALTH_QUERY_KEY,
+    queryKey: QUERY_KEYS.health,
     queryFn: ({ signal }) => apiRequest('/health', { signal }),
     // Retry is the user's decision (button); no automatic retries or background refetches.
     retry: false,

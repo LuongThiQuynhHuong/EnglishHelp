@@ -9,6 +9,8 @@ export interface MockRequest {
   body: unknown;
   /** Multipart body (file uploads). */
   form: FormData | undefined;
+  /** `credentials` option of the fetch call: 'include' sends the session cookie. */
+  credentials: RequestCredentials | undefined;
 }
 
 export type MockResponse =
@@ -17,9 +19,27 @@ export type MockHandler = (request: MockRequest) => MockResponse | undefined;
 
 const API_PREFIX = '/api/v1';
 
+/** The account every test is signed in as, unless the test says otherwise. */
+export const TEST_USER = { id: '0193b1c2-0000-7000-8000-0000000000aa', email: 'ann@example.test' };
+
+/**
+ * Default session: GET /auth/me answers with TEST_USER and logout succeeds, so tests of pages
+ * behind the sign-in wall need no setup. A test that needs a signed-out visitor puts its own
+ * `route('GET', '/auth/me', apiError(401, 'UNAUTHENTICATED'))` first.
+ */
+const defaultSession: MockHandler[] = [
+  (request) =>
+    request.method === 'GET' && request.path === '/auth/me'
+      ? { body: { data: TEST_USER } }
+      : undefined,
+  (request) =>
+    request.method === 'POST' && request.path === '/auth/logout' ? { status: 204 } : undefined,
+];
+
 /**
  * Replaces `fetch` with a fake backend. Handlers are tried in order; the first one returning a
- * response wins. Unmatched requests get a 404 ROUTE_NOT_FOUND envelope, like the real API.
+ * response wins; the default session (above) comes last. Unmatched requests get a 404
+ * ROUTE_NOT_FOUND envelope, like the real API.
  * Tests therefore exercise the real httpClient, data provider and Refine hooks.
  * (Globals are restored after each test via `unstubGlobals` in vite.config.ts.)
  */
@@ -36,10 +56,11 @@ export function mockApi(...handlers: MockHandler[]) {
       query: url.searchParams,
       body: typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined,
       form: init?.body instanceof FormData ? init.body : undefined,
+      credentials: init?.credentials,
     };
     calls.push(request);
 
-    for (const handler of handlers) {
+    for (const handler of [...handlers, ...defaultSession]) {
       const response = handler(request);
       if (response === 'network-error') {
         return Promise.reject(new TypeError('Failed to fetch'));

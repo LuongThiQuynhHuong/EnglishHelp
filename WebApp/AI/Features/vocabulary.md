@@ -36,6 +36,7 @@ Searching is on the [Search page](search.md); the list is for browsing and sorti
 - If step 2 fails, the word **is** saved. A translated error says so ("“apple” was saved, but its image could not be saved: …") and the user lands on the edit page to retry.
 - Images are separate requests (not inside the JSON body) so the image always belongs to an existing word, which means no orphan files on the backend. See [Backend images.md](../../../Backend/AI/Features/images.md).
 - Every image has translated `alt` text ("Picture for “apple”").
+- Images are shown with a plain `<img>`/antd `Image` request to the API; they are owner-only, so the browser sends the session cookie ([auth.md](auth.md#images), still to verify in a browser). Words and images belong to the signed-in account; nothing else changes in this feature.
 
 ## Notifications
 `useVocabularyNotifications` names the word ("“apple” was added / saved / deleted"). Error toasts use the data provider's translated message. Pages that show an `ErrorState` set `errorNotification: false` to avoid a duplicate toast.

@@ -6,6 +6,7 @@ Code: `src/modules/images/` (`imageValidation.ts`, `imageStorage.ts`, `localImag
 
 ## Requirements
 - An optional demonstration image per vocabulary, chosen from the user's device.
+- Images are private to the account that owns the word ([auth.md](auth.md)). Files stay in one flat folder with random UUID names (not separated per user on disk); access control is the database ownership check.
 - Stored in a **backend-managed persistent local directory**. PostgreSQL stores only the reference (`imageKey`).
 - Uploads are validated and the image lifecycle is managed safely (no orphans in normal flows, no broken references).
 - Storage is abstracted, so online image search or cloud storage can be added later.
@@ -37,9 +38,11 @@ The stored extension and the served `Content-Type` come from the detected signat
 ## Endpoints
 | Endpoint | Result |
 |---|---|
-| `PUT /vocabularies/:id/image` (multipart `image`) | `200 { data: Vocabulary }` with the new absolute `image` URL. Replaces any existing image · `404 VOCABULARY_NOT_FOUND` |
+| `PUT /vocabularies/:id/image` (multipart `image`) | `200 { data: Vocabulary }` with the new absolute `image` URL. Replaces any existing image · `404 VOCABULARY_NOT_FOUND` (also for another account's word) |
 | `DELETE /vocabularies/:id/image` | `200 { data: Vocabulary }` with `image: null` · `404 IMAGE_NOT_FOUND` if the word has none |
-| `GET /images/:key` | The bytes with `Content-Type` from the extension, `Content-Length`, `Cache-Control: public, max-age=31536000, immutable` (a key never changes content), and `Cross-Origin-Resource-Policy: cross-origin` (overrides helmet's `same-origin`, otherwise the WebApp could not display it) · unknown **or malformed** key → `404 IMAGE_NOT_FOUND` |
+| `GET /images/:key` | **Owner only:** `key` must be the `imageKey` of one of the signed-in user's words (`VocabularyRepository.ownsImage`). Returns the bytes with `Content-Type` from the extension, `Content-Length`, `Cache-Control: private, max-age=31536000, immutable` (a key never changes content; `private` because the response is per user, so shared caches must not store it), and `Cross-Origin-Resource-Policy: cross-origin` (overrides helmet's `same-origin`, otherwise the WebApp could not display it) · unknown, malformed **or someone else's** key, and an orphan file no word references → the same `404 IMAGE_NOT_FOUND` |
+
+The browser loads images with the session cookie, so the WebApp must request them with credentials.
 
 ## Lifecycle (ordering matters)
 1. **Upload/replace:** validate → `storage.save` (new key) → `replaceImageKey` → **after commit**, remove the old key. If the DB step fails or the word does not exist, the new file is removed.
@@ -60,9 +63,11 @@ The stored extension and the served `Content-Type` come from the detected signat
   - replace leaves exactly one file; remove and word-delete leave none;
   - 415 / 413 / 400 cases leave nothing on disk; an unknown word leaves no orphan;
   - unknown, malformed and traversal keys → 404.
+- Integration (`isolation.int.test.ts`): the owner gets the bytes, any other account gets the same `404`; another account cannot replace or remove a word's image; the image stops being served once its word is deleted. `GET /images/:key` without a session is `401`.
 - Test images are signature-only byte sequences in `tests/fixtures/testImages.ts` (kept out of `src`, so they never reach `dist`).
 
 ## Decisions log
 - 2026-12-02: Keys use `crypto.randomUUID()` (v4). Ordering is not needed for files, and no extra dependency is required.
 - 2026-12-02: Multer memory storage: bytes are validated before anything touches the disk, and the size limit bounds memory.
+- 2026-12-07: `GET /images/:key` is owner-only and answers the same `404` for someone else's key as for an unknown one. `Cache-Control` changed from `public` to `private` (`IMAGE_CACHE_CONTROL`). Files stay in one flat folder; per-user folders on disk were not needed because every read goes through the database check.
 - 2026-12-02: Row lock in `replaceImageKey` instead of last-write-wins, so concurrent replacements cannot orphan files.

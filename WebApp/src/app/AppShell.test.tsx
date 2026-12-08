@@ -16,11 +16,19 @@ async function menuLabels(): Promise<string[]> {
 }
 
 describe('AppShell', () => {
-  it('shows the five main navigation items in the required order', async () => {
+  it('shows the five main navigation items in the required order, then Log out', async () => {
     mockApi(healthy, emptyVocabulary);
     renderApp('/');
 
-    expect(await menuLabels()).toEqual(['Home', 'Vocabulary', 'Review', 'Search', 'Settings']);
+    // "Log out" is not a page: Refine adds it after the navigation items for a signed-in user.
+    expect(await menuLabels()).toEqual([
+      'Home',
+      'Vocabulary',
+      'Review',
+      'Search',
+      'Settings',
+      'Log out',
+    ]);
   });
 
   it.each([
@@ -44,7 +52,14 @@ describe('AppShell', () => {
 
     await act(() => i18n.changeLanguage('vi'));
 
-    expect(await menuLabels()).toEqual(['Trang chủ', 'Từ vựng', 'Ôn tập', 'Tìm kiếm', 'Cài đặt']);
+    expect(await menuLabels()).toEqual([
+      'Trang chủ',
+      'Từ vựng',
+      'Ôn tập',
+      'Tìm kiếm',
+      'Cài đặt',
+      'Đăng xuất',
+    ]);
     expect(screen.getByRole('heading', { level: 2, name: 'Tìm kiếm' })).toBeTruthy();
     expect(document.documentElement.lang).toBe('vi');
   });

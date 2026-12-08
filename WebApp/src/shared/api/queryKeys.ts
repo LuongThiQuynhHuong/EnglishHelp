@@ -4,6 +4,8 @@
  * Vocabulary CRUD queries are keyed by Refine and invalidated with `useInvalidate`.
  */
 export const QUERY_KEYS = {
+  /** GET /health, owned by BackendStatusGate; the only query that survives sign-out. */
+  health: ['health'],
   reviewOptions: ['review', 'options'],
   statisticsOverview: ['statistics', 'overview'],
   settings: ['settings'],

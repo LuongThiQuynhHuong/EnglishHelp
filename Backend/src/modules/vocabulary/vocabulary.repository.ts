@@ -20,28 +20,42 @@ export interface VocabularyListParams {
   take: number;
 }
 
+/**
+ * Every method is scoped to one user: a word that belongs to someone else behaves exactly like a
+ * word that does not exist (null / not found), so ids cannot be probed across accounts.
+ */
 export interface VocabularyRepository {
-  list(params: VocabularyListParams): Promise<{ items: VocabularyRecord[]; total: number }>;
-  findById(id: string): Promise<VocabularyRecord | null>;
-  create(input: CreateVocabularyInput): Promise<VocabularyRecord>;
-  /** Returns null when the id does not exist. */
-  update(id: string, input: UpdateVocabularyInput): Promise<VocabularyRecord | null>;
+  list(
+    userId: string,
+    params: VocabularyListParams,
+  ): Promise<{ items: VocabularyRecord[]; total: number }>;
+  findById(userId: string, id: string): Promise<VocabularyRecord | null>;
+  create(userId: string, input: CreateVocabularyInput): Promise<VocabularyRecord>;
+  /** Returns null when the user has no word with this id. */
+  update(
+    userId: string,
+    id: string,
+    input: UpdateVocabularyInput,
+  ): Promise<VocabularyRecord | null>;
   /** Returns the deleted row (its imageKey is needed for file cleanup), or null if missing. */
-  delete(id: string): Promise<VocabularyRecord | null>;
+  delete(userId: string, id: string): Promise<VocabularyRecord | null>;
   /**
    * Sets (or clears, with null) the image key and reports the key it replaced.
-   * Returns null when the vocabulary does not exist.
+   * Returns null when the user has no word with this id.
    */
   replaceImageKey(
+    userId: string,
     id: string,
     imageKey: string | null,
   ): Promise<{ record: VocabularyRecord; previousKey: string | null } | null>;
+  /** True when one of the user's words uses this image key (the image route's access check). */
+  ownsImage(userId: string, imageKey: string): Promise<boolean>;
 }
 
 export function createVocabularyRepository(prisma: PrismaClient): VocabularyRepository {
   return {
-    async list({ search, sortBy, sortOrder, skip, take }) {
-      const where = buildSearchFilter(search);
+    async list(userId, { search, sortBy, sortOrder, skip, take }) {
+      const where: Prisma.VocabularyWhereInput = { userId, ...buildSearchFilter(search) };
       // One snapshot for rows and total, so pagination meta matches the page content.
       const [items, total] = await prisma.$transaction([
         prisma.vocabulary.findMany({ where, orderBy: buildOrderBy(sortBy, sortOrder), skip, take }),
@@ -50,43 +64,52 @@ export function createVocabularyRepository(prisma: PrismaClient): VocabularyRepo
       return { items, total };
     },
 
-    findById(id) {
-      return prisma.vocabulary.findUnique({ where: { id } });
+    findById(userId, id) {
+      return prisma.vocabulary.findFirst({ where: { id, userId } });
     },
 
-    create(input) {
-      return prisma.vocabulary.create({ data: input });
+    create(userId, input) {
+      return prisma.vocabulary.create({ data: { ...input, userId } });
     },
 
-    async update(id, input) {
+    async update(userId, id, input) {
       try {
-        return await prisma.vocabulary.update({ where: { id }, data: input });
+        return await prisma.vocabulary.update({ where: { id, userId }, data: input });
       } catch (error) {
         if (isRecordNotFoundError(error)) return null;
         throw error;
       }
     },
 
-    async delete(id) {
+    async delete(userId, id) {
       try {
-        return await prisma.vocabulary.delete({ where: { id } });
+        return await prisma.vocabulary.delete({ where: { id, userId } });
       } catch (error) {
         if (isRecordNotFoundError(error)) return null;
         throw error;
       }
     },
 
-    replaceImageKey(id, imageKey) {
+    replaceImageKey(userId, id, imageKey) {
       // Row lock (FOR UPDATE) so two concurrent uploads for the same word are serialized and
       // each sees the key it really replaced; otherwise one replaced file could be orphaned.
       return prisma.$transaction(async (tx) => {
         const rows = await tx.$queryRaw<{ image_key: string | null }[]>`
-          SELECT image_key FROM vocabularies WHERE id = ${id}::uuid FOR UPDATE`;
+          SELECT image_key FROM vocabularies
+          WHERE id = ${id}::uuid AND user_id = ${userId}::uuid FOR UPDATE`;
         const current = rows[0];
         if (current === undefined) return null;
-        const record = await tx.vocabulary.update({ where: { id }, data: { imageKey } });
+        const record = await tx.vocabulary.update({ where: { id, userId }, data: { imageKey } });
         return { record, previousKey: current.image_key };
       });
+    },
+
+    async ownsImage(userId, imageKey) {
+      const owned = await prisma.vocabulary.findFirst({
+        where: { userId, imageKey },
+        select: { id: true },
+      });
+      return owned !== null;
     },
   };
 }

@@ -8,12 +8,13 @@ A local web app for learning, storing, searching and reviewing English vocabular
 | [WebApp/](WebApp/) | React 19, Vite, TypeScript, Refine 5, Ant Design 5, i18next |
 
 ## Features
+- **Accounts:** register and sign in with an email and a password. Each account has its own words, statistics and settings.
 - **Vocabulary:** add, edit, delete and search words (English word, Vietnamese and English meaning, optional image), with Oxford and Cambridge dictionary links.
 - **Review:** by group, random, most mistaken or newest. Answers are checked on the server, the English word stays hidden until you submit, and statistics are counted exactly once.
 - **Home dashboard:** totals, most mistaken and recently added words, Quick Start Review.
 - **Settings:** English / Vietnamese interface, review group size, and a JSON backup (export, and import with duplicate detection).
 
-Everything runs locally; PostgreSQL is the only data store.
+Everything runs locally; PostgreSQL is the only data store. The browser stores no data except the interface-language hint; the sign-in session is an HttpOnly cookie.
 
 ## Quick start
 Requires Node.js ≥ 22.12 and Docker Desktop (running), or an existing PostgreSQL.
@@ -25,7 +26,7 @@ cp .env.example .env
 npm install
 npm run db:up        # PostgreSQL in Docker
 npm run db:deploy    # apply migrations
-npm run db:seed      # optional sample words
+npm run db:seed      # optional: a demo account with sample words
 npm run dev          # http://127.0.0.1:3000/api/v1/health
 
 # Terminal 2 — web client
@@ -35,13 +36,15 @@ npm install
 npm run dev          # http://localhost:5173
 ```
 
+First run: open the app and choose **Create one** on the sign-in page to register. The first account ever registered on a database also takes over any words saved before accounts existed; every later account starts empty. The seed creates `demo@example.test` / `demo-password-123` (development only; override with `SEED_USER_EMAIL` and `SEED_USER_PASSWORD`); it does nothing while words without an owner exist, so the first registered account can still adopt them. Details: [Backend/AI/Features/auth.md](Backend/AI/Features/auth.md).
+
 Full setup (database, environment variables, optional HTTPS): [Backend/AI/Rules/local-setup.md](Backend/AI/Rules/local-setup.md).
 
 ## Checks
 Run inside `Backend/` and `WebApp/`: `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm test`, `npm run build`. The backend also has `npm run test:integration` (PostgreSQL running). On Windows, run tests from PowerShell or the VS Code terminal (see [Backend testing](Backend/AI/Rules/testing.md)).
 
 ## Backups
-Settings → **Export backup** downloads one JSON file with every word, its statistics and its image. **Import backup** restores it on any machine; existing words are never changed, and duplicates are skipped and reported.
+Settings → **Export backup** downloads one JSON file with every word of the signed-in account, its statistics and its image. **Import backup** restores it into the signed-in account, on any machine; existing words are never changed, and duplicates are skipped and reported.
 
 ## Documentation
 - [LEARNING.md](LEARNING.md): a short learning guide to the PERN concepts in each completed phase, with exercises.

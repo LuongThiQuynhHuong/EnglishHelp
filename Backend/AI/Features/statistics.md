@@ -3,6 +3,8 @@
 **Status:** ✅ Implemented (Phase 7) · UI: [WebApp home](../../../WebApp/AI/Features/home.md)
 
 ## Requirements
+**Per user (2026-12-07):** the numbers and lists cover only the signed-in account's words ([auth.md](auth.md)); the repository takes `userId` first and every count and list filters by it. A new account sees zeros and empty lists.
+
 The Home dashboard shows total vocabulary, reviewed and unreviewed words, the most mistaken words, recently added words, and a Quick Start Review. Keep it simple.
 
 ## Endpoint
@@ -29,4 +31,4 @@ The Home dashboard shows total vocabulary, reviewed and unreviewed words, the mo
 
 ## Tests
 - Unit: `statistics.service.test.ts` (derived unreviewed count, list limit).
-- Integration: `statistics.int.test.ts`: empty database → zeros and empty arrays; counts with reviewed and New words; most-mistaken order, tie-breaking and limit (New and mastered words excluded); recently added order and limit.
+- Integration: `isolation.int.test.ts` checks that another account's words never change the counts. `statistics.int.test.ts`: empty database → zeros and empty arrays; counts with reviewed and New words; most-mistaken order, tie-breaking and limit (New and mastered words excluded); recently added order and limit.

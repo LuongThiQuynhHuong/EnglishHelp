@@ -5,6 +5,7 @@ import { Router, type RequestHandler } from 'express';
 
 import { BACKUP_RECORD_COUNT_HEADER, BACKUP_UPLOAD_FIELD } from '../../config/constants.js';
 import { missingFileError } from '../../middleware/fileUpload.js';
+import { getUserId } from '../../shared/http/currentUser.js';
 import { sendData } from '../../shared/http/response.js';
 
 import type { BackupService } from './backup.service.js';
@@ -17,7 +18,7 @@ export function createBackupRouter(service: BackupService, fileUpload: RequestHa
   const router = Router();
 
   router.get('/export', async (_req, res) => {
-    const backup = await service.exportBackup();
+    const backup = await service.exportBackup(getUserId(res));
     res.set({
       'Content-Type': 'application/json; charset=utf-8',
       'Content-Disposition': `attachment; filename="${backup.fileName}"`,
@@ -33,7 +34,7 @@ export function createBackupRouter(service: BackupService, fileUpload: RequestHa
   router.post('/import', fileUpload, async (req, res) => {
     const file = req.file;
     if (file === undefined) throw missingFileError(BACKUP_UPLOAD_FIELD);
-    sendData(res, await service.importBackup(file.buffer));
+    sendData(res, await service.importBackup(getUserId(res), file.buffer));
   });
 
   return router;

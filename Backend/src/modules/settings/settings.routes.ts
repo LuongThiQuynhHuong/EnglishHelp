@@ -5,6 +5,7 @@ import {
   SUPPORTED_LANGUAGES,
   type SupportedLanguage,
 } from '../../config/constants.js';
+import { getUserId } from '../../shared/http/currentUser.js';
 import { sendData } from '../../shared/http/response.js';
 import { withValidation } from '../../shared/http/validation.js';
 
@@ -38,13 +39,13 @@ export function createSettingsRouter(repository: SettingsRepository): Router {
   const router = Router();
 
   router.get('/', async (_req, res) => {
-    sendData(res, toSettingsDto(await repository.get()));
+    sendData(res, toSettingsDto(await repository.get(getUserId(res))));
   });
 
   router.patch(
     '/',
     withValidation({ body: updateSettingsBodySchema }, async ({ body }, _req, res) => {
-      sendData(res, toSettingsDto(await repository.update(body)));
+      sendData(res, toSettingsDto(await repository.update(getUserId(res), body)));
     }),
   );
 

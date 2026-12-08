@@ -91,4 +91,11 @@ export const dimensions = {
   borderWidth: 1,
   /** Review answer input: wide enough for phrases, full width on phones. */
   answerInputMaxWidth: 480,
+  /** Login and register card: narrow, one column, full width on phones. */
+  authCardMaxWidth: 420,
+  /** Language picker: wide enough for the flag and "Vietnamese" (the list may be wider still). */
+  languageSelectWidth: 150,
+  /** Flag icon beside a language name (3:2 ratio is close to both flags drawn). */
+  flagWidth: 20,
+  flagHeight: 14,
 } as const;

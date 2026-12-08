@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { createTestContext, resetDatabase } from './support/testContext.js';
+import { createTestContext, resetDatabase, signIn, type TestUser } from './support/testContext.js';
 
 interface QuestionBody {
   id: string;
@@ -41,9 +41,20 @@ describe('/api/v1/review', () => {
   const context = createTestContext();
   const { app, prisma } = context;
 
+  let user: TestUser;
+
   beforeEach(async () => {
     await resetDatabase(prisma);
+    user = await signIn(app);
   });
+
+  /** Settings rows are created on first use, so write the user's row with upsert. */
+  const setGroupSize = (reviewGroupSize: number) =>
+    prisma.appSettings.upsert({
+      where: { userId: user.id },
+      create: { userId: user.id, reviewGroupSize },
+      update: { reviewGroupSize },
+    });
 
   afterAll(async () => {
     await context.dispose();
@@ -67,6 +78,7 @@ describe('/api/v1/review', () => {
       const reviewed = incorrect + correct > 0;
       const created = await prisma.vocabulary.create({
         data: {
+          userId: user.id,
           word: entry.word,
           vietnameseMeaning: `nghĩa ${entry.word}`,
           englishMeaning: `meaning of ${entry.word}`,
@@ -86,14 +98,27 @@ describe('/api/v1/review', () => {
   }
 
   const select = (body: Record<string, unknown>) =>
-    request(app).post('/api/v1/review/selections').send(body);
+    user.agent.post('/api/v1/review/selections').send(body);
   // Fixed Host: Supertest gives every request its own port, and image URLs follow the origin.
   const submit = (body: Record<string, unknown>) =>
-    request(app).post('/api/v1/review/submissions').set('Host', 'localhost:3000').send(body);
+    user.agent.post('/api/v1/review/submissions').set('Host', 'localhost:3000').send(body);
+
+  describe('authentication', () => {
+    it.each([
+      ['get', '/api/v1/review/options'],
+      ['post', '/api/v1/review/selections'],
+      ['post', '/api/v1/review/submissions'],
+    ] as const)('%s %s requires a session', async (method, path) => {
+      const response = await request(app)[method](path);
+
+      expect(response.status).toBe(401);
+      expect(response.body).toMatchObject({ error: { code: 'UNAUTHENTICATED' } });
+    });
+  });
 
   describe('GET /options', () => {
     it('reports an empty vocabulary with the default group size', async () => {
-      const response = await request(app).get('/api/v1/review/options').expect(200);
+      const response = await user.agent.get('/api/v1/review/options').expect(200);
 
       expect(response.body).toEqual({
         data: {
@@ -106,12 +131,12 @@ describe('/api/v1/review', () => {
     });
 
     it('groups words by the configured size with createdAt ranges, without revealing words', async () => {
-      await prisma.appSettings.update({ where: { id: 1 }, data: { reviewGroupSize: 5 } });
+      await setGroupSize(5);
       await insertWords(
         Array.from({ length: 7 }, (_, i) => ({ word: `w${String(i)}`, correct: i === 0 ? 1 : 0 })),
       );
 
-      const response = await request(app).get('/api/v1/review/options').expect(200);
+      const response = await user.agent.get('/api/v1/review/options').expect(200);
 
       expect(response.body).toEqual({
         data: {
@@ -167,7 +192,7 @@ describe('/api/v1/review', () => {
     });
 
     it('returns a group in createdAt order', async () => {
-      await prisma.appSettings.update({ where: { id: 1 }, data: { reviewGroupSize: 5 } });
+      await setGroupSize(5);
       const ids = await insertWords(
         Array.from({ length: 7 }, (_, i) => ({ word: `w${String(i)}` })),
       );

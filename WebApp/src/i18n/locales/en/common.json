@@ -7,5 +7,9 @@
   "cancel": "Cancel",
   "edit": "Edit",
   "delete": "Delete",
-  "notFound": "Page not found"
+  "notFound": "Page not found",
+  "languages": {
+    "en": "English",
+    "vi": "Vietnamese"
+  }
 }

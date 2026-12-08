@@ -2,6 +2,8 @@
 
 **Status:** ✅ Implemented (Phase 8) · Format, rules and API: [Backend backup](../../../Backend/AI/Features/backup.md)
 
+Backup is **per account**: export contains the signed-in account's words only, and import adds words to the signed-in account. The same file can be imported into another account, which then gets its own copy of the words; the WebApp does nothing special for this (the session cookie is sent like on every request, [auth.md](auth.md)).
+
 ## Export
 - A button on Settings → `GET /backup/export` (`apiDownload` in `shared/api/httpClient.ts`) → the browser downloads `english-helper-backup-<timestamp>.json`. The WebApp fetches it as a Blob and triggers the download with a temporary object URL (`shared/utils/saveFile.ts`), so errors can be shown in-app. The file name comes from `Content-Disposition`.
 - Loading state on the button. A success notification shows the record count (from `X-Backup-Record-Count`).

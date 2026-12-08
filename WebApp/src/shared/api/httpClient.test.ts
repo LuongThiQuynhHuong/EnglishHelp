@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { apiError, mockApi, ok, route } from '@/test/mockApi.ts';
 
 import { ApiError } from './ApiError.ts';
 import { apiDownload, apiRequest } from './httpClient.ts';
+import { setUnauthorizedHandler } from './unauthorized.ts';
 
 describe('apiRequest', () => {
   it('returns the success envelope', async () => {
@@ -136,5 +137,60 @@ describe('apiDownload', () => {
 
     expect(error).toBeInstanceOf(ApiError);
     expect(error).toMatchObject({ kind: 'network' });
+  });
+});
+
+describe('session handling', () => {
+  it('sends the session cookie with every request, uploads and downloads included', async () => {
+    const { calls } = mockApi(
+      route('GET', '/vocabularies', ok([])),
+      route('PUT', '/vocabularies/1/image', ok({})),
+      route('GET', '/backup/export', ok({})),
+    );
+
+    await apiRequest('/vocabularies');
+    await apiRequest('/vocabularies/1/image', { method: 'PUT', body: new FormData() });
+    await apiDownload('/backup/export').catch(() => undefined);
+
+    expect(calls.map((call) => call.credentials)).toEqual(['include', 'include', 'include']);
+  });
+
+  it('tells the app when a protected request answers 401, and still throws the ApiError', async () => {
+    mockApi(route('GET', '/settings', apiError(401, 'UNAUTHENTICATED')));
+    const handler = vi.fn();
+    setUnauthorizedHandler(handler);
+
+    await expect(apiRequest('/settings')).rejects.toMatchObject({ status: 401 });
+    setUnauthorizedHandler(null);
+
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not treat a 401 from the auth endpoints as an ended session', async () => {
+    mockApi(
+      route('POST', '/auth/login', apiError(401, 'INVALID_CREDENTIALS')),
+      route('GET', '/auth/me', apiError(401, 'UNAUTHENTICATED')),
+    );
+    const handler = vi.fn();
+    setUnauthorizedHandler(handler);
+
+    await expect(apiRequest('/auth/login', { method: 'POST', body: {} })).rejects.toBeInstanceOf(
+      ApiError,
+    );
+    await expect(apiRequest('/auth/me')).rejects.toBeInstanceOf(ApiError);
+    setUnauthorizedHandler(null);
+
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('does not call the handler for other errors', async () => {
+    mockApi(route('GET', '/settings', apiError(403, 'ORIGIN_NOT_ALLOWED')));
+    const handler = vi.fn();
+    setUnauthorizedHandler(handler);
+
+    await expect(apiRequest('/settings')).rejects.toBeInstanceOf(ApiError);
+    setUnauthorizedHandler(null);
+
+    expect(handler).not.toHaveBeenCalled();
   });
 });

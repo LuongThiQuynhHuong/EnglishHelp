@@ -3,7 +3,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { WORD_CLASSES } from '../../src/config/constants.js';
 
-import { createTestContext, resetDatabase } from './support/testContext.js';
+import { createTestContext, resetDatabase, signIn, type TestUser } from './support/testContext.js';
 
 interface VocabularyBody {
   id: string;
@@ -27,8 +27,11 @@ describe('/api/v1/vocabularies', () => {
   const context = createTestContext();
   const { app, prisma } = context;
 
+  let user: TestUser;
+
   beforeEach(async () => {
     await resetDatabase(prisma);
+    user = await signIn(app);
   });
 
   afterAll(async () => {
@@ -44,7 +47,7 @@ describe('/api/v1/vocabularies', () => {
   };
 
   async function create(body: Record<string, unknown> = apple): Promise<VocabularyBody> {
-    const response = await request(app).post('/api/v1/vocabularies').send(body).expect(201);
+    const response = await user.agent.post('/api/v1/vocabularies').send(body).expect(201);
     return (response.body as { data: VocabularyBody }).data;
   }
 
@@ -53,6 +56,7 @@ describe('/api/v1/vocabularies', () => {
     const base = Date.parse('2026-01-01T00:00:00.000Z');
     await prisma.vocabulary.createMany({
       data: words.map((word, index) => ({
+        userId: user.id,
         word,
         vietnameseMeaning: `${vietnamese} ${word}`,
         englishMeaning: `${english} ${word}`,
@@ -60,6 +64,21 @@ describe('/api/v1/vocabularies', () => {
       })),
     });
   }
+
+  describe('authentication', () => {
+    it.each([
+      ['get', '/api/v1/vocabularies'],
+      ['post', '/api/v1/vocabularies'],
+      ['get', `/api/v1/vocabularies/${UNKNOWN_ID}`],
+      ['patch', `/api/v1/vocabularies/${UNKNOWN_ID}`],
+      ['delete', `/api/v1/vocabularies/${UNKNOWN_ID}`],
+    ] as const)('%s %s requires a session', async (method, path) => {
+      const response = await request(app)[method](path);
+
+      expect(response.status).toBe(401);
+      expect(response.body).toMatchObject({ error: { code: 'UNAUTHENTICATED' } });
+    });
+  });
 
   describe('POST /', () => {
     it('creates a word with trimmed fields, zero counters and no image', async () => {
@@ -96,7 +115,7 @@ describe('/api/v1/vocabularies', () => {
         englishMeaning: apple.englishMeaning,
       };
 
-      const missingClass = await request(app).post('/api/v1/vocabularies').send(withoutBoth);
+      const missingClass = await user.agent.post('/api/v1/vocabularies').send(withoutBoth);
       const created = await create({ ...withoutBoth, wordClass: 'verb' });
 
       expect(missingClass.status).toBe(400);
@@ -122,14 +141,12 @@ describe('/api/v1/vocabularies', () => {
     });
 
     it('reports every invalid field at once', async () => {
-      const response = await request(app)
-        .post('/api/v1/vocabularies')
-        .send({
-          word: '   ',
-          englishMeaning: 'x'.repeat(1001),
-          wordClass: 'Noun',
-          ipa: 'x'.repeat(101),
-        });
+      const response = await user.agent.post('/api/v1/vocabularies').send({
+        word: '   ',
+        englishMeaning: 'x'.repeat(1001),
+        wordClass: 'Noun',
+        ipa: 'x'.repeat(101),
+      });
 
       expect(response.status).toBe(400);
       expect(response.body).toEqual({
@@ -179,20 +196,20 @@ describe('/api/v1/vocabularies', () => {
     it('returns the word', async () => {
       const created = await create();
 
-      const response = await request(app).get(`/api/v1/vocabularies/${created.id}`).expect(200);
+      const response = await user.agent.get(`/api/v1/vocabularies/${created.id}`).expect(200);
 
       expect((response.body as { data: VocabularyBody }).data).toEqual(created);
     });
 
     it('returns 404 VOCABULARY_NOT_FOUND for an unknown id', async () => {
-      const response = await request(app).get(`/api/v1/vocabularies/${UNKNOWN_ID}`);
+      const response = await user.agent.get(`/api/v1/vocabularies/${UNKNOWN_ID}`);
 
       expect(response.status).toBe(404);
       expect(response.body).toMatchObject({ error: { code: 'VOCABULARY_NOT_FOUND' } });
     });
 
     it('returns 400 for a malformed id', async () => {
-      const response = await request(app).get('/api/v1/vocabularies/not-a-uuid');
+      const response = await user.agent.get('/api/v1/vocabularies/not-a-uuid');
 
       expect(response.status).toBe(400);
       expect(response.body).toMatchObject({
@@ -208,7 +225,7 @@ describe('/api/v1/vocabularies', () => {
     it('updates only the given field and bumps updatedAt', async () => {
       const created = await create();
 
-      const response = await request(app)
+      const response = await user.agent
         .patch(`/api/v1/vocabularies/${created.id}`)
         .send({ englishMeaning: '  a sweet fruit  ' })
         .expect(200);
@@ -222,7 +239,7 @@ describe('/api/v1/vocabularies', () => {
     it('changes the word class and sets then clears the IPA without touching other fields', async () => {
       const created = await create();
       const patch = (body: Record<string, unknown>) =>
-        request(app).patch(`/api/v1/vocabularies/${created.id}`).send(body).expect(200);
+        user.agent.patch(`/api/v1/vocabularies/${created.id}`).send(body).expect(200);
 
       const reclassified = (await patch({ wordClass: 'verb' })).body as { data: VocabularyBody };
       const cleared = (await patch({ ipa: '' })).body as { data: VocabularyBody };
@@ -238,7 +255,7 @@ describe('/api/v1/vocabularies', () => {
     it('rejects a word class outside the list', async () => {
       const created = await create();
 
-      await request(app)
+      await user.agent
         .patch(`/api/v1/vocabularies/${created.id}`)
         .send({ wordClass: 'Noun' })
         .expect(400);
@@ -248,7 +265,7 @@ describe('/api/v1/vocabularies', () => {
       await insertWords(['legacy']);
       const stored = await prisma.vocabulary.findFirstOrThrow({ where: { word: 'legacy' } });
 
-      const response = await request(app).get(`/api/v1/vocabularies/${stored.id}`).expect(200);
+      const response = await user.agent.get(`/api/v1/vocabularies/${stored.id}`).expect(200);
 
       expect((response.body as { data: VocabularyBody }).data).toMatchObject({
         wordClass: null,
@@ -259,7 +276,7 @@ describe('/api/v1/vocabularies', () => {
     it('never changes review counters, even when sent', async () => {
       const created = await create();
 
-      await request(app)
+      await user.agent
         .patch(`/api/v1/vocabularies/${created.id}`)
         .send({ word: 'pear', reviewCount: 5, incorrectCount: 5 })
         .expect(200);
@@ -271,13 +288,13 @@ describe('/api/v1/vocabularies', () => {
     it('rejects an update with nothing to change', async () => {
       const created = await create();
 
-      const response = await request(app).patch(`/api/v1/vocabularies/${created.id}`).send({});
+      const response = await user.agent.patch(`/api/v1/vocabularies/${created.id}`).send({});
 
       expect(response.status).toBe(400);
     });
 
     it('returns 404 for an unknown id', async () => {
-      const response = await request(app)
+      const response = await user.agent
         .patch(`/api/v1/vocabularies/${UNKNOWN_ID}`)
         .send({ word: 'x' });
 
@@ -289,12 +306,12 @@ describe('/api/v1/vocabularies', () => {
     it('deletes the word (204) so it can no longer be read', async () => {
       const created = await create();
 
-      await request(app).delete(`/api/v1/vocabularies/${created.id}`).expect(204);
-      await request(app).get(`/api/v1/vocabularies/${created.id}`).expect(404);
+      await user.agent.delete(`/api/v1/vocabularies/${created.id}`).expect(204);
+      await user.agent.get(`/api/v1/vocabularies/${created.id}`).expect(404);
     });
 
     it('returns 404 for an unknown id', async () => {
-      await request(app).delete(`/api/v1/vocabularies/${UNKNOWN_ID}`).expect(404);
+      await user.agent.delete(`/api/v1/vocabularies/${UNKNOWN_ID}`).expect(404);
     });
   });
 
@@ -302,7 +319,7 @@ describe('/api/v1/vocabularies', () => {
     it('returns newest first by default with pagination meta', async () => {
       await insertWords(['alpha', 'beta', 'gamma']);
 
-      const response = await request(app).get('/api/v1/vocabularies?pageSize=2').expect(200);
+      const response = await user.agent.get('/api/v1/vocabularies?pageSize=2').expect(200);
       const body = response.body as { data: VocabularyBody[]; meta: unknown };
 
       expect(body.data.map((item) => item.word)).toEqual(['gamma', 'beta']);
@@ -312,8 +329,8 @@ describe('/api/v1/vocabularies', () => {
     it('returns the next page and an empty page past the end', async () => {
       await insertWords(['alpha', 'beta', 'gamma']);
 
-      const page2 = await request(app).get('/api/v1/vocabularies?pageSize=2&page=2');
-      const page9 = await request(app).get('/api/v1/vocabularies?pageSize=2&page=9');
+      const page2 = await user.agent.get('/api/v1/vocabularies?pageSize=2&page=2');
+      const page9 = await user.agent.get('/api/v1/vocabularies?pageSize=2&page=9');
 
       expect((page2.body as { data: VocabularyBody[] }).data.map((item) => item.word)).toEqual([
         'alpha',
@@ -324,7 +341,7 @@ describe('/api/v1/vocabularies', () => {
     it('sorts by word ascending', async () => {
       await insertWords(['cherry', 'apple', 'banana']);
 
-      const response = await request(app).get('/api/v1/vocabularies?sortBy=word&sortOrder=asc');
+      const response = await user.agent.get('/api/v1/vocabularies?sortBy=word&sortOrder=asc');
 
       expect((response.body as { data: VocabularyBody[] }).data.map((item) => item.word)).toEqual([
         'apple',
@@ -337,6 +354,7 @@ describe('/api/v1/vocabularies', () => {
       const sameTime = new Date('2026-01-01T00:00:00.000Z');
       await prisma.vocabulary.createMany({
         data: ['one', 'two', 'three'].map((word) => ({
+          userId: user.id,
           word,
           vietnameseMeaning: 'v',
           englishMeaning: 'e',
@@ -344,8 +362,8 @@ describe('/api/v1/vocabularies', () => {
         })),
       });
 
-      const first = await request(app).get('/api/v1/vocabularies');
-      const second = await request(app).get('/api/v1/vocabularies');
+      const first = await user.agent.get('/api/v1/vocabularies');
+      const second = await user.agent.get('/api/v1/vocabularies');
       const ids = (first.body as { data: VocabularyBody[] }).data.map((item) => item.id);
 
       expect(ids).toEqual([...ids].sort().reverse()); // createdAt desc → id desc
@@ -353,7 +371,7 @@ describe('/api/v1/vocabularies', () => {
     });
 
     it('rejects a page size above 100', async () => {
-      await request(app).get('/api/v1/vocabularies?pageSize=101').expect(400);
+      await user.agent.get('/api/v1/vocabularies?pageSize=101').expect(400);
     });
   });
 
@@ -382,7 +400,7 @@ describe('/api/v1/vocabularies', () => {
     });
 
     async function search(q: string): Promise<string[]> {
-      const response = await request(app).get('/api/v1/vocabularies').query({ q }).expect(200);
+      const response = await user.agent.get('/api/v1/vocabularies').query({ q }).expect(200);
       return (response.body as { data: VocabularyBody[] }).data.map((item) => item.word).sort();
     }
 
@@ -409,9 +427,7 @@ describe('/api/v1/vocabularies', () => {
     });
 
     it('reports the matching total in meta', async () => {
-      const response = await request(app)
-        .get('/api/v1/vocabularies')
-        .query({ q: 'n', pageSize: 1 });
+      const response = await user.agent.get('/api/v1/vocabularies').query({ q: 'n', pageSize: 1 });
 
       expect((response.body as { meta: { total: number } }).meta.total).toBe(3);
     });

@@ -1,5 +1,6 @@
 import type { Language } from '@/config/constants.ts';
 
+import enAuth from './locales/en/auth.json';
 import enBackup from './locales/en/backup.json';
 import enCommon from './locales/en/common.json';
 import enDictionary from './locales/en/dictionary.json';
@@ -12,6 +13,7 @@ import enSearch from './locales/en/search.json';
 import enSettings from './locales/en/settings.json';
 import enValidation from './locales/en/validation.json';
 import enVocabulary from './locales/en/vocabulary.json';
+import viAuth from './locales/vi/auth.json';
 import viBackup from './locales/vi/backup.json';
 import viCommon from './locales/vi/common.json';
 import viDictionary from './locales/vi/dictionary.json';
@@ -38,6 +40,7 @@ import viVocabulary from './locales/vi/vocabulary.json';
 export const en = {
   ...enRefine,
   common: enCommon,
+  auth: enAuth,
   navigation: enNavigation,
   home: enHome,
   vocabulary: enVocabulary,
@@ -53,6 +56,7 @@ export const en = {
 export const vi: typeof en = {
   ...viRefine,
   common: viCommon,
+  auth: viAuth,
   navigation: viNavigation,
   home: viHome,
   vocabulary: viVocabulary,

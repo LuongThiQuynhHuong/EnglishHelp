@@ -6,8 +6,10 @@ import { TEST_IMAGE_BYTES } from '../fixtures/testImages.js';
 import {
   createTestContext,
   resetDatabase,
+  signIn,
   TEST_ALLOWED_ORIGIN,
   TEST_IMAGE_MAX_BYTES,
+  type TestUser,
 } from './support/testContext.js';
 
 interface VocabularyBody {
@@ -21,9 +23,12 @@ describe('vocabulary images', () => {
   const context = createTestContext();
   const { app, prisma } = context;
 
+  let user: TestUser;
+
   beforeEach(async () => {
     await resetDatabase(prisma);
     context.clearImages();
+    user = await signIn(app);
   });
 
   afterAll(async () => {
@@ -31,7 +36,7 @@ describe('vocabulary images', () => {
   });
 
   async function createWord(): Promise<string> {
-    const response = await request(app)
+    const response = await user.agent
       .post('/api/v1/vocabularies')
       .send({
         word: 'apple',
@@ -44,7 +49,7 @@ describe('vocabulary images', () => {
   }
 
   function upload(id: string, bytes: Buffer, filename: string, contentType: string) {
-    return request(app)
+    return user.agent
       .put(`/api/v1/vocabularies/${id}/image`)
       .attach('image', bytes, { filename, contentType });
   }
@@ -66,7 +71,7 @@ describe('vocabulary images', () => {
     const uploaded = await upload(id, TEST_IMAGE_BYTES.jpg, 'a.jpg', 'image/jpeg');
     const key = keyOf((uploaded.body as { data: VocabularyBody }).data.image);
 
-    const response = await request(app)
+    const response = await user.agent
       .get(`/api/v1/images/${key}`)
       .set('Origin', TEST_ALLOWED_ORIGIN)
       .buffer(true)
@@ -80,7 +85,7 @@ describe('vocabulary images', () => {
       .expect(200);
 
     expect(response.headers['content-type']).toBe('image/jpeg');
-    expect(response.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+    expect(response.headers['cache-control']).toBe('private, max-age=31536000, immutable');
     expect(response.headers['cross-origin-resource-policy']).toBe('cross-origin');
     expect(response.body).toEqual(TEST_IMAGE_BYTES.jpg);
   });
@@ -100,7 +105,7 @@ describe('vocabulary images', () => {
     const id = await createWord();
     await upload(id, TEST_IMAGE_BYTES.png, 'a.png', 'image/png').expect(200);
 
-    const response = await request(app).delete(`/api/v1/vocabularies/${id}/image`).expect(200);
+    const response = await user.agent.delete(`/api/v1/vocabularies/${id}/image`).expect(200);
 
     expect((response.body as { data: VocabularyBody }).data.image).toBeNull();
     expect(context.storedImages()).toEqual([]);
@@ -109,7 +114,7 @@ describe('vocabulary images', () => {
   it('removing a non-existent image answers 404 IMAGE_NOT_FOUND', async () => {
     const id = await createWord();
 
-    const response = await request(app).delete(`/api/v1/vocabularies/${id}/image`);
+    const response = await user.agent.delete(`/api/v1/vocabularies/${id}/image`);
 
     expect(response.status).toBe(404);
     expect(response.body).toMatchObject({ error: { code: 'IMAGE_NOT_FOUND' } });
@@ -119,7 +124,7 @@ describe('vocabulary images', () => {
     const id = await createWord();
     await upload(id, TEST_IMAGE_BYTES.webp, 'a.webp', 'image/webp').expect(200);
 
-    await request(app).delete(`/api/v1/vocabularies/${id}`).expect(204);
+    await user.agent.delete(`/api/v1/vocabularies/${id}`).expect(204);
 
     expect(context.storedImages()).toEqual([]);
   });
@@ -155,7 +160,7 @@ describe('vocabulary images', () => {
     it('no file → 400 VALIDATION_FAILED on the "image" field', async () => {
       const id = await createWord();
 
-      const response = await request(app).put(`/api/v1/vocabularies/${id}/image`).send({});
+      const response = await user.agent.put(`/api/v1/vocabularies/${id}/image`).send({});
 
       expect(response.status).toBe(400);
       expect(response.body).toMatchObject({
@@ -166,7 +171,7 @@ describe('vocabulary images', () => {
     it('wrong field name → 400 VALIDATION_FAILED', async () => {
       const id = await createWord();
 
-      const response = await request(app)
+      const response = await user.agent
         .put(`/api/v1/vocabularies/${id}/image`)
         .attach('photo', TEST_IMAGE_BYTES.png, { filename: 'a.png', contentType: 'image/png' });
 
@@ -187,9 +192,32 @@ describe('vocabulary images', () => {
       ['a path-traversal attempt', '..%2F..%2F.env'],
       ['a malformed key', 'cat.png'],
     ])('answers 404 for %s', async (_name, key) => {
-      const response = await request(app).get(`/api/v1/images/${key}`);
+      const response = await user.agent.get(`/api/v1/images/${key}`);
 
       expect(response.status).toBe(404);
+    });
+
+    it('requires a session', async () => {
+      const id = await createWord();
+      const uploaded = await upload(id, TEST_IMAGE_BYTES.png, 'a.png', 'image/png').expect(200);
+      const key = keyOf((uploaded.body as { data: VocabularyBody }).data.image);
+
+      const response = await request(app).get(`/api/v1/images/${key}`);
+
+      expect(response.status).toBe(401);
+      expect(response.body).toMatchObject({ error: { code: 'UNAUTHENTICATED' } });
+    });
+
+    it("answers 404 IMAGE_NOT_FOUND for another account's image", async () => {
+      const id = await createWord();
+      const uploaded = await upload(id, TEST_IMAGE_BYTES.png, 'a.png', 'image/png').expect(200);
+      const key = keyOf((uploaded.body as { data: VocabularyBody }).data.image);
+      const other = await signIn(app, 'bob@example.test');
+
+      const response = await other.agent.get(`/api/v1/images/${key}`);
+
+      expect(response.status).toBe(404);
+      expect(response.body).toMatchObject({ error: { code: 'IMAGE_NOT_FOUND' } });
     });
   });
 });

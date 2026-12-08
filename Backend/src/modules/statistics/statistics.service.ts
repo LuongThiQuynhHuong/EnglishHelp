@@ -8,14 +8,14 @@ export interface StatisticsOverview extends StatisticsOverviewRecord {
 }
 
 export interface StatisticsService {
-  overview(): Promise<StatisticsOverview>;
+  overview(userId: string): Promise<StatisticsOverview>;
 }
 
 /** Home dashboard numbers (Backend/AI/Features/statistics.md). */
 export function createStatisticsService(repository: StatisticsRepository): StatisticsService {
   return {
-    async overview() {
-      const record = await repository.overview(DASHBOARD_LIST_LIMIT);
+    async overview(userId) {
+      const record = await repository.overview(userId, DASHBOARD_LIST_LIMIT);
       return { ...record, unreviewedWords: record.totalWords - record.reviewedWords };
     },
   };

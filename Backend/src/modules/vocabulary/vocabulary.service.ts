@@ -18,14 +18,18 @@ export interface ImageUpload {
   fileName: string;
 }
 
+/** Every operation acts on the given user's words only (first parameter). */
 export interface VocabularyService {
-  list(query: ListVocabularyQuery): Promise<{ items: VocabularyRecord[]; meta: PageMeta }>;
-  get(id: string): Promise<VocabularyRecord>;
-  create(input: CreateVocabularyInput): Promise<VocabularyRecord>;
-  update(id: string, input: UpdateVocabularyInput): Promise<VocabularyRecord>;
-  delete(id: string): Promise<void>;
-  setImage(id: string, upload: ImageUpload): Promise<VocabularyRecord>;
-  removeImage(id: string): Promise<VocabularyRecord>;
+  list(
+    userId: string,
+    query: ListVocabularyQuery,
+  ): Promise<{ items: VocabularyRecord[]; meta: PageMeta }>;
+  get(userId: string, id: string): Promise<VocabularyRecord>;
+  create(userId: string, input: CreateVocabularyInput): Promise<VocabularyRecord>;
+  update(userId: string, id: string, input: UpdateVocabularyInput): Promise<VocabularyRecord>;
+  delete(userId: string, id: string): Promise<void>;
+  setImage(userId: string, id: string, upload: ImageUpload): Promise<VocabularyRecord>;
+  removeImage(userId: string, id: string): Promise<VocabularyRecord>;
 }
 
 interface VocabularyServiceDeps {
@@ -58,8 +62,8 @@ export function createVocabularyService({
   }
 
   return {
-    async list({ q, page, pageSize, sortBy, sortOrder }) {
-      const { items, total } = await repository.list({
+    async list(userId, { q, page, pageSize, sortBy, sortOrder }) {
+      const { items, total } = await repository.list(userId, {
         search: q,
         sortBy,
         sortOrder,
@@ -68,24 +72,24 @@ export function createVocabularyService({
       return { items, meta: { page, pageSize, total } };
     },
 
-    async get(id) {
-      return orNotFound(await repository.findById(id), id);
+    async get(userId, id) {
+      return orNotFound(await repository.findById(userId, id), id);
     },
 
-    create(input) {
-      return repository.create(input);
+    create(userId, input) {
+      return repository.create(userId, input);
     },
 
-    async update(id, input) {
-      return orNotFound(await repository.update(id, input), id);
+    async update(userId, id, input) {
+      return orNotFound(await repository.update(userId, id, input), id);
     },
 
-    async delete(id) {
-      const deleted = orNotFound(await repository.delete(id), id);
+    async delete(userId, id) {
+      const deleted = orNotFound(await repository.delete(userId, id), id);
       await removeFileQuietly(deleted.imageKey);
     },
 
-    async setImage(id, upload) {
+    async setImage(userId, id, upload) {
       const validation = validateImage({ ...upload, maxBytes: maxImageBytes });
       if (!validation.ok) {
         throw new AppError(validation.code, 'Image rejected', { maxBytes: maxImageBytes });
@@ -94,7 +98,7 @@ export function createVocabularyService({
       const newKey = await imageStorage.save(upload.data, validation.extension);
       let replaced: Awaited<ReturnType<VocabularyRepository['replaceImageKey']>>;
       try {
-        replaced = await repository.replaceImageKey(id, newKey);
+        replaced = await repository.replaceImageKey(userId, id, newKey);
       } catch (error) {
         await removeFileQuietly(newKey);
         throw error;
@@ -107,12 +111,12 @@ export function createVocabularyService({
       return replaced.record;
     },
 
-    async removeImage(id) {
-      const current = orNotFound(await repository.findById(id), id);
+    async removeImage(userId, id) {
+      const current = orNotFound(await repository.findById(userId, id), id);
       if (current.imageKey === null) {
         throw new AppError('IMAGE_NOT_FOUND', `Vocabulary ${id} has no image`, { id });
       }
-      const replaced = await repository.replaceImageKey(id, null);
+      const replaced = await repository.replaceImageKey(userId, id, null);
       if (replaced === null) throw notFound(id);
       await removeFileQuietly(replaced.previousKey);
       return replaced.record;

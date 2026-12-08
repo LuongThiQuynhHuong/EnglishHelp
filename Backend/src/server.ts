@@ -12,6 +12,7 @@ import { env, type Env } from './config/env.js';
 import { createLogger, type Logger } from './lib/logger.js';
 import { createPrismaClient } from './lib/prisma.js';
 import { createHealthRepository } from './modules/health/health.repository.js';
+import { createGoogleVerifier } from './modules/auth/googleVerifier.js';
 import { createHealthService } from './modules/health/health.service.js';
 import { createLocalImageStorage } from './modules/images/localImageStorage.js';
 
@@ -32,10 +33,25 @@ const app = createApp({
     corsOrigins: env.CORS_ORIGINS,
     imageMaxBytes: env.IMAGE_MAX_BYTES,
     backupMaxBytes: env.BACKUP_MAX_BYTES,
+    sessionTtlDays: env.SESSION_TTL_DAYS,
+    sessionCookieName: env.SESSION_COOKIE_NAME,
+    // Secure cookies need HTTPS: on plain-HTTP localhost development the browser would drop them.
+    secureCookies:
+      env.NODE_ENV === 'production' ||
+      (env.HTTPS_CERT_PATH !== undefined && env.HTTPS_KEY_PATH !== undefined),
   },
   logger,
   prisma,
   imageStorage,
+  googleVerifier:
+    env.GOOGLE_CLIENT_ID === undefined
+      ? null
+      : createGoogleVerifier({
+          clientId: env.GOOGLE_CLIENT_ID,
+          fetchImpl: fetch,
+          now: () => new Date(),
+          logger,
+        }),
 });
 
 const { server, protocol } = createHttpServer(app, env, logger);

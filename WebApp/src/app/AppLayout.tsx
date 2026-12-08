@@ -15,10 +15,10 @@ function useIsPhoneLayout(): boolean {
 }
 
 /**
- * Header for phones only. Refine pins the drawer (menu) button 64px from the top, expecting its
- * ThemedHeader there, but that header only renders for a logged-in user and this app has no
- * login. Without a header the button would cover page content. This bar fills that space and
- * shows the app name, which is otherwise hidden inside the closed drawer.
+ * Header for phones only. Refine pins the drawer (menu) button 64px from the top, expecting a
+ * header there; this bar fills that space (otherwise the button would cover page content) and
+ * shows the app name, which is otherwise hidden inside the closed drawer. Desktop has no header:
+ * the sider carries the menu and the Log out item Refine adds for a signed-in user.
  */
 function MobileHeader() {
   const isPhone = useIsPhoneLayout();

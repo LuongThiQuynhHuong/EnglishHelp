@@ -3,12 +3,20 @@
 ## Kinds of state
 | Kind | Where it lives | Examples |
 |---|---|---|
-| **Server state** | Backend, cached by Refine/TanStack Query | Vocabulary lists and details, statistics, settings, review options |
+| **Server state** | Backend, cached by Refine/TanStack Query; belongs to the signed-in account | Vocabulary lists and details, statistics, settings, review options |
+| **Session** | HttpOnly cookie, kept by the browser; scripts cannot read it | Who is signed in (`GET /auth/me`) |
 | **Review session state** | `ReviewSessionProvider` (`useReducer`), scoped to `/review/*` routes | Selected items, current index, answers, `submissionId`, submit status, result |
 | **UI state** | Component `useState` | Modal open, form drafts, search input |
 | **Startup hint** | `localStorage` key `englishHelper.languageHint` | Last language, used only before `/settings` loads |
 
 **Never** store vocabulary, statistics or settings in browser storage. There is no offline mode or fallback store (out of scope per spec).
+
+## Session and browser storage
+- The session token is an HttpOnly cookie set by the backend. The WebApp never sees it, so it cannot be put in `localStorage` or any JS-accessible storage by mistake. `localStorage` still holds only `englishHelper.languageHint`; no user, vocabulary or settings data is stored in the browser.
+- Every request (JSON, multipart, downloads) is sent with `credentials: 'include'` (`shared/api/httpClient.ts`), because the WebApp and the API are different origins. Image requests (`<img>`) send the cookie by default; see [auth.md](../Features/auth.md#manual-verification).
+- Whether someone is signed in is asked, not remembered: Refine's `check()` and `getIdentity()` call `GET /auth/me`.
+- **Cache on sign-in and sign-out:** `clearUserData(queryClient)` (`features/auth/authProvider.ts`) removes every query except the health check (`QUERY_KEYS.health`), after sign-in, registration and log out (also when the logout request fails). The next account therefore never sees the previous account's cached data. The health check is kept because it is not account data, and dropping it would flash the "connecting" screen.
+- **401 handling:** a 401 from any path outside `/auth/` calls `notifyUnauthorized()` (`shared/api/unauthorized.ts`). The single handler, `UnauthorizedRedirect`, runs Refine's logout, which clears the cache and shows the login page. Several simultaneous 401s start one sign-out. `/auth/*` answers 401 as a normal result (wrong password, no session yet) and never triggers it. A review session in progress is not special-cased: the leave-confirmation dialog (`useLeaveReviewGuard`) appears before the redirect.
 
 ## Server state rules
 - CRUD views use Refine hooks (`useTable`, `useForm`, `useShow`, `useDelete`) through the custom data provider.
@@ -43,9 +51,9 @@ type ReviewSessionAction =
 - While `submitting`, every editing action is ignored, so the answers sent are exactly the answers shown. A failure keeps the session editable.
 - `request` is kept so **Review again** can ask for an equivalent new session.
 - Selectors: `getQuestionStatus` (answered / skipped / unanswered), `countQuestionStatuses`, `toSubmittedAnswers` (blank → `null`).
-- `submissionId` is created once at `start` (`crypto.randomUUID()`) and reused for every retry of the same session, which makes the backend idempotent ([review](../../../Backend/AI/Features/review.md#idempotent-submission)).
+- `submissionId` is created once at `start` (`crypto.randomUUID()`) and reused for every retry of the same session, which makes the backend idempotent per account ([review](../../../Backend/AI/Features/review.md#idempotent-submission)).
 - The submit button is disabled while `submitting`, so one click sends one request.
 - Leaving `/review/*` unmounts the provider and drops the state; arriving at the setup page also resets a leftover session; starting a new session replaces it. A page reload loses an in-progress session; this is accepted because the session is transient by spec. Navigating away from an active session asks for confirmation (`useLeaveReviewGuard`).
 
 ## Non-CRUD query keys
-`shared/api/queryKeys.ts` names the TanStack keys (`reviewOptions`, `statisticsOverview`, `settings`) so one feature can invalidate another's data. A review submission invalidates both, plus the vocabulary list/detail via Refine `useInvalidate`. An import invalidates the same set; a new group size invalidates the review options; a saved setting replaces the cached `settings` directly (`setQueryData`).
+`shared/api/queryKeys.ts` names the TanStack keys (`health`, `reviewOptions`, `statisticsOverview`, `settings`) so one feature can invalidate another's data. A review submission invalidates both, plus the vocabulary list/detail via Refine `useInvalidate`. An import invalidates the same set; a new group size invalidates the review options; a saved setting replaces the cached `settings` directly (`setQueryData`).

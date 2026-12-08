@@ -11,15 +11,37 @@
 
 ## Schema conventions
 - Model names are PascalCase singular in Prisma; table names are snake_case plural via `@@map("vocabularies")`; column names are snake_case via `@map("incorrect_count")`.
-- IDs: `String @id @default(uuid(7)) @db.Uuid`. They are globally unique and time-ordered, and imported records keep their ID.
+- IDs: `String @id @default(uuid(7)) @db.Uuid`. They are globally unique (across accounts too) and time-ordered. An imported record keeps its ID unless another account already uses it ([backup.md](../Features/backup.md)).
 - Timestamps: `DateTime @db.Timestamptz(3)`. `createdAt @default(now())`, `updatedAt @updatedAt`. Everything is stored and returned in UTC, and the API serializes ISO-8601.
 - Text: explicit `@db.VarChar(n)` whose limits match `config/constants.ts`.
 - Counters: `Int @default(0)`. They are changed only by review submission and import, never by CRUD.
 
 ## Models (implemented in `prisma/schema.prisma`)
 ```prisma
+model User {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  email        String   @unique @db.VarChar(254)      // stored trimmed + lowercase
+  passwordHash String?  @map("password_hash") @db.VarChar(255)   // scrypt$N$r$p$salt$hash; never returned; NULL for a Google-only account
+  googleSub    String?  @unique @map("google_sub") @db.VarChar(255) // Google's stable account id (ID token "sub")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  @@map("users")
+}
+
+model Session {                // login session; see Features/auth.md
+  id         String   @id @default(uuid(7)) @db.Uuid
+  userId     String   @map("user_id") @db.Uuid         // FK users, ON DELETE CASCADE
+  tokenHash  String   @unique @map("token_hash") @db.VarChar(64)   // SHA-256 hex of the cookie token
+  expiresAt  DateTime @map("expires_at") @db.Timestamptz(3)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastUsedAt DateTime @default(now()) @map("last_used_at") @db.Timestamptz(3)
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
 model Vocabulary {
   id                String    @id @default(uuid(7)) @db.Uuid
+  userId            String?   @map("user_id") @db.Uuid   // owner; nullable only for rows that predate accounts
   word              String    @db.VarChar(100)
   vietnameseMeaning String    @map("vietnamese_meaning") @db.VarChar(500)
   englishMeaning    String    @map("english_meaning") @db.VarChar(1000)
@@ -33,13 +55,14 @@ model Vocabulary {
   createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  @@index([createdAt, id])                    // groups, newest, recently added
-  @@index([incorrectCount, lastReviewedAt])   // most mistaken
+  @@index([userId, createdAt, id])                    // groups, newest, recently added (per user)
+  @@index([userId, incorrectCount, lastReviewedAt])   // most mistaken (per user)
   @@map("vocabularies")
 }
 
-model AppSettings {            // single row, id = 1
-  id              Int      @id @default(1)
+model AppSettings {            // one row per user, created lazily on first GET/PATCH
+  id              Int      @id @default(autoincrement())
+  userId          String?  @unique @map("user_id") @db.Uuid
   language        String   @default("en") @db.VarChar(10)
   reviewGroupSize Int      @default(30) @map("review_group_size")
   updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -47,17 +70,31 @@ model AppSettings {            // single row, id = 1
 }
 
 model ReviewSubmission {       // idempotency record for review submissions
-  id             String   @id @db.Uuid            // client-generated submissionId
+  id             String   @id @db.Uuid            // client-generated submissionId (still the primary key)
+  userId         String?  @map("user_id") @db.Uuid
   submittedAt    DateTime @default(now()) @map("submitted_at") @db.Timestamptz(3)
   totalQuestions Int      @map("total_questions")
   correctCount   Int      @map("correct_count")
   incorrectCount Int      @map("incorrect_count")
   skippedCount   Int      @map("skipped_count")
   result         Json                               // full result payload, replayed on duplicate submit
+  @@unique([userId, id])
   @@map("review_submissions")
 }
 ```
-## Integrity constraints (hand-written in the `init` migration)
+`Session`, `AppSettings`, `Vocabulary` and `ReviewSubmission` each have a `user User @relation(…, onDelete: Cascade)` (omitted above). Fields not repeated here are unchanged.
+
+## Users and ownership
+- **Foreign keys:** `sessions.user_id` (NOT NULL), `vocabularies.user_id`, `app_settings.user_id` and `review_submissions.user_id` reference `users(id)` with `ON DELETE CASCADE`, so deleting a user deletes everything it owns.
+- **Why `user_id` is nullable** on the three data tables: rows that existed before accounts have no owner. They stay unowned until the **first account ever registered** adopts them (`UPDATE … SET user_id = <new user> WHERE user_id IS NULL` in the registration transaction, serialized with `pg_advisory_xact_lock(REGISTRATION_ADVISORY_LOCK_ID)`; `modules/auth/auth.repository.ts`). Every query filters by `user_id`, so unowned rows are invisible until then. Rows created through the API always have an owner. Making the columns `NOT NULL` is possible later once no installation can hold legacy rows.
+- **Every repository method takes `userId` first and puts it in the `WHERE`.** Raw SQL included (the review counter update has `AND user_id = …`). Fetching by `id` alone is a bug ([code-review.md](code-review.md)).
+- **Word text is not unique**, also across accounts: two users may both have "bank".
+- **`vocabularies.id` is a global primary key.** Two accounts cannot hold the same id, which matters for import ([backup.md](../Features/backup.md)).
+- **`review_submissions`:** `id` (the client's `submissionId`) stays the primary key, and `unique(user_id, id)` was added. Lookups always include the user, so one user cannot read another's stored result. A `submissionId` already used by another user is simply not found for the caller, and its insert then hits the primary key and surfaces as a normal error, with nothing leaked ([review.md](../Features/review.md#idempotent-submission)).
+- **Settings:** one row per user (`user_id` unique), created with the column defaults on the first `GET` or `PATCH` ([settings.md](../Features/settings.md)).
+- **Migration `20261208100000_add_google_sign_in`** makes `users.password_hash` nullable (a Google-created account has no password) and adds `users.google_sub` with a unique index. Existing rows keep their hash and get a NULL `google_sub`; nothing is rewritten. Every reader of `password_hash` must handle NULL (login does: a NULL hash verifies against the decoy and fails).
+- **Migration `20261207140000_add_users_and_ownership`** creates `users` and `sessions`, adds the three `user_id` columns, drops `app_settings_single_row_check`, gives `app_settings.id` a sequence (starting after the current maximum), replaces the two vocabulary indexes with the `user_id`-prefixed ones, and adds the unique indexes and foreign keys. It copies no data: existing rows keep `user_id = NULL` until adopted.
+## Integrity constraints (hand-written in the `init` migration; the single-row check was dropped later)
 Prisma's schema language cannot express CHECK constraints, so they are appended to the migration SQL. The application enforces the same rules; the database is the last line of defense.
 
 | Constraint | Rule |
@@ -65,11 +102,10 @@ Prisma's schema language cannot express CHECK constraints, so they are appended 
 | `vocabularies_counts_non_negative_check` | All three counters ≥ 0 |
 | `vocabularies_counts_consistent_check` | `correct_count + incorrect_count = review_count` |
 | `vocabularies_last_reviewed_consistent_check` | `last_reviewed_at IS NULL` exactly when `review_count = 0` |
-| `app_settings_single_row_check` | `id = 1` |
 | `app_settings_review_group_size_check` | `review_group_size BETWEEN 5 AND 200` (= `REVIEW_GROUP_SIZE_MIN/MAX`) |
 | `review_submissions_counts_check` | Counts ≥ 0 and `correct + incorrect + skipped = total_questions` |
 
-The migration also inserts the default settings row (`id 1`, `en`, `30`), so the application never handles "no settings". Changing a constrained range means changing `config/constants.ts` **and** adding a migration that alters the constraint.
+The `init` migration inserted a default settings row and the single-row check `id = 1`; both stopped applying with the accounts migration (the check was dropped, and the row becomes the first account's). The application now creates a user's settings row lazily. Changing a constrained range means changing `config/constants.ts` **and** adding a migration that alters the constraint.
 
 ## Migrations
 - **Apply committed migrations:** `npm run db:deploy` (`prisma migrate deploy`). Use this after pulling changes; it never resets data. Integration tests run it automatically against the test DB.
@@ -78,13 +114,14 @@ The migration also inserts the default settings row (`id 1`, `en`, `30`), so the
 - **Never edit an applied migration.** Create a new one.
 
 ## Repositories
-- One repository per aggregate (`vocabulary.repository.ts`, `settings.repository.ts`, …). Only repositories import the Prisma client.
+- One repository per aggregate (`vocabulary.repository.ts`, `settings.repository.ts`, …). Only repositories import the Prisma client. User-data methods take `userId` as the first parameter.
 - Repositories return plain typed objects (Prisma types or mapped domain types). They translate "not found" into `null` and let services decide whether that becomes `404`.
 - Review ordering and tie-breaking (groups, most mistaken, newest) live in the pure `review/selection.ts`, over candidates the repository loads ([review.md](../Features/review.md)). The one exception is the Home "most mistaken" list, which repeats tier 1 in a Prisma `orderBy` ([statistics.md](../Features/statistics.md)); `statistics.int.test.ts` pins that order.
 - Search: `ILIKE '%term%'` on `word`, `vietnamese_meaning`, `english_meaning`, `ipa` and `word_class`, with `%`/`_` in user input escaped. Accent-insensitive search (`unaccent`) and trigram indexes are possible later enhancements, not built now.
 
 ## Transactions
 - Review submission: lock the answered words (`FOR UPDATE … ORDER BY id`, so concurrent submissions queue instead of deadlocking), insert `ReviewSubmission`, **and** update every affected `Vocabulary` counter in one interactive transaction. A unique-key conflict on `ReviewSubmission.id` means a duplicate submission, so the transaction rolls back and the stored result is returned. The counter update is raw SQL so reviewing does not bump `updated_at` ([review.md](../Features/review.md#idempotent-submission)).
+- Registration: creating the user and (for the first account) adopting unowned rows is one transaction under an advisory lock.
 - Import: all valid records are inserted in one transaction. Image files are written before it and deleted if it fails.
 - Image replace/delete: update the DB row first; delete the old file **after** commit. A failed file delete is logged and leaves an orphan file, never a broken reference.
 
@@ -92,7 +129,7 @@ The migration also inserts the default settings row (`id 1`, `en`, `30`), so the
 Connectivity failures map to `503 DATABASE_UNAVAILABLE` via `shared/errors/databaseErrors.ts`. With the pg driver adapter, Prisma 7 reports them as `PrismaClientKnownRequestError` with `meta.driverAdapterError.cause.kind` (`DatabaseNotReachable`, `DatabaseDoesNotExist`, `AuthenticationFailed`, …) for raw and model queries, and model queries also use `P1001`/`P1003`. This was verified against 7.10.1; re-check `databaseErrors.test.ts` fixtures when upgrading Prisma.
 
 ## Seed data
-`npm run db:seed` runs `prisma/seed.ts`, which inserts 13 sample words (no images):
+`npm run db:seed` runs `prisma/seed.ts`. It creates (or finds) a **demo account** (`SEED_USER_EMAIL` / `SEED_USER_PASSWORD`, defaults `demo@example.test` / `demo-password-123`) and inserts 13 sample words (no images) for it:
 - creation dates one day apart, for groups and "newest";
 - a mix of reviewed and never-reviewed words, for New badges and the most-mistaken tiers;
 - "bank" twice with different meanings, to show that duplicate words are allowed;
@@ -100,4 +137,4 @@ Connectivity failures map to `503 DATABASE_UNAVAILABLE` via `shared/errors/datab
 
 Migration `20261207130000_backfill_sample_word_class_and_ipa` fills word class and IPA for these same sample words in a database that was seeded before the columns existed. It matches on word + Vietnamese meaning, updates only rows where both columns are still empty, and leaves `updated_at` alone, so words you added yourself are never touched. Keep its values in step with `SEED_WORDS`.
 
-It is idempotent (it does nothing if any vocabulary exists) and refuses to run against production or any `*_test` database.
+It is idempotent (it does nothing if the demo account already has vocabulary) and refuses to run against production or any `*_test` database. If unowned legacy rows exist and no account exists yet, it skips with a message, so the first real registration can adopt those rows instead ([auth.md](../Features/auth.md#legacy-data-adoption)).

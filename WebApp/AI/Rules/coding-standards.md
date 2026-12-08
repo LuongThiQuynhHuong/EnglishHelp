@@ -12,7 +12,7 @@ The general rules live in [AGENTS.md](../../../AGENTS.md#rules-for-every-change-
 - Function components with named exports. One component per file; the file name equals the component name (`VocabularyForm.tsx`).
 - Keep them small. A component that fetches **and** renders a complex layout should be split into a page (data) and a view component (props).
 - Props interfaces are named `<Component>Props`. Avoid prop drilling deeper than 2 levels; use a feature hook or context.
-- **No hardcoded user-facing text.** Use `t('…')` ([i18n.md](i18n.md)).
+- **No hardcoded display text.** Everything a person reads goes through `t('…')` in both `en` and `vi`, including `aria-label`, `placeholder`, `title`, `alt`, language names and tooltips ([i18n.md](i18n.md#what-must-be-translated)). Only the user's own vocabulary data is shown untranslated.
 - **No hardcoded colors, sizes or spacing.** Use theme tokens ([ui-theme.md](ui-theme.md)).
 - Accessibility: every input has a label; icon-only buttons have `aria-label` (translated); images have `alt` (the word, or a translated description).
 

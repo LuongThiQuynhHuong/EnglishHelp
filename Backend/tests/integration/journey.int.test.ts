@@ -1,11 +1,10 @@
 import { randomUUID } from 'node:crypto';
 
-import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { TEST_IMAGE_BYTES } from '../fixtures/testImages.js';
 
-import { createTestContext, resetDatabase } from './support/testContext.js';
+import { createTestContext, resetDatabase, signIn, type TestUser } from './support/testContext.js';
 
 interface Envelope<T> {
   data: T;
@@ -21,11 +20,13 @@ describe('user journey across all features', () => {
   const context = createTestContext();
   const { app, prisma } = context;
   // A fixed Host keeps image URLs identical across requests (Supertest varies the port).
+  // The journey is one signed-in user; `api` sends that user's session cookie.
+  let user: TestUser;
   const api = {
-    get: (path: string) => request(app).get(`/api/v1${path}`).set('Host', 'localhost:3000'),
-    post: (path: string) => request(app).post(`/api/v1${path}`).set('Host', 'localhost:3000'),
-    patch: (path: string) => request(app).patch(`/api/v1${path}`).set('Host', 'localhost:3000'),
-    put: (path: string) => request(app).put(`/api/v1${path}`).set('Host', 'localhost:3000'),
+    get: (path: string) => user.agent.get(`/api/v1${path}`).set('Host', 'localhost:3000'),
+    post: (path: string) => user.agent.post(`/api/v1${path}`).set('Host', 'localhost:3000'),
+    patch: (path: string) => user.agent.patch(`/api/v1${path}`).set('Host', 'localhost:3000'),
+    put: (path: string) => user.agent.put(`/api/v1${path}`).set('Host', 'localhost:3000'),
   };
   const ids: Record<string, string> = {};
   let backup = '';
@@ -34,6 +35,7 @@ describe('user journey across all features', () => {
   beforeAll(async () => {
     await resetDatabase(prisma);
     context.clearImages();
+    user = await signIn(app);
   });
 
   afterAll(async () => {
@@ -152,7 +154,9 @@ describe('user journey across all features', () => {
 
   it('5. exports, survives a full wipe, and imports everything back', async () => {
     backup = JSON.stringify((await api.get('/backup/export').expect(200)).body);
-    await resetDatabase(prisma);
+    // Wipe the account's data but keep the account, so the session stays valid for the import.
+    await prisma.reviewSubmission.deleteMany({ where: { userId: user.id } });
+    await prisma.vocabulary.deleteMany({ where: { userId: user.id } });
     context.clearImages();
     expect((await api.get('/statistics/overview').expect(200)).body).toMatchObject({
       data: { totalWords: 0 },
@@ -187,6 +191,6 @@ describe('user journey across all features', () => {
     ).body as Envelope<{ imported: number; duplicates: number }>;
 
     expect(report.data).toMatchObject({ imported: 0, duplicates: 6 });
-    expect(await prisma.vocabulary.count()).toBe(6);
+    expect(await prisma.vocabulary.count({ where: { userId: user.id } })).toBe(6);
   });
 });

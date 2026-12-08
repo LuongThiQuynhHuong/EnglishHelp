@@ -50,8 +50,9 @@ Ant Design renders some text in `colorPrimary` by default. These overrides keep 
 `src/theme/contrast.test.ts` enforces every pair above. A new color pair must be added both here and to that test.
 
 ## Layout and navigation
-- `AppLayout` (Refine `ThemedLayout`) with a sider menu: **Home, Vocabulary, Review, Search, Settings**. Below the antd `lg` breakpoint the sider becomes a drawer, opened by a floating menu button.
-- **Phones:** Refine pins that menu button 64px from the top, where its header would be, but its header only renders for logged-in users. `AppLayout` therefore renders its own phone-only header (`dimensions.mobileHeaderHeight`, app title), and the page content starts below the button (`controlHeight + spacing.xs`). Verified at 375px in headless Chrome (Phase 9): no horizontal scrolling, nothing overlapped.
+- `AppLayout` (Refine `ThemedLayout`) with a sider menu: **Home, Vocabulary, Review, Search, Settings**, then **Log out** (an action Refine adds because the app has an auth provider). Below the antd `lg` breakpoint the sider becomes a drawer, opened by a floating menu button.
+- **Phones:** Refine pins that menu button 64px from the top, where a header would be. `AppLayout` therefore renders its own phone-only header (`Header={MobileHeader}`, `dimensions.mobileHeaderHeight`, app title; desktop has no header), and the page content starts below the button (`controlHeight + spacing.xs`). Verified at 375px in headless Chrome in Phase 9, before accounts existed (no horizontal scrolling, nothing overlapped); the sign-in pages and the Log out item have not been checked at that width yet.
+- **Signed-out pages** (`/login`, `/register`) are not inside `AppLayout`: `AuthPageFrame` centers one card, capped at `dimensions.authCardMaxWidth` (420px), with the app name and a small language select above it.
 - Content width is capped for readability on large screens. Forms use a single column on mobile.
 - The review session is usable one-handed on a phone: large answer input, the primary action within thumb reach.
 

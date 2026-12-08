@@ -21,21 +21,21 @@ export interface StatisticsOverviewRecord {
 }
 
 export interface StatisticsRepository {
-  overview(listLimit: number): Promise<StatisticsOverviewRecord>;
+  overview(userId: string, listLimit: number): Promise<StatisticsOverviewRecord>;
 }
 
 export function createStatisticsRepository(prisma: PrismaClient): StatisticsRepository {
   return {
-    async overview(listLimit) {
+    async overview(userId, listLimit) {
       // One snapshot, so the counts and lists agree with each other.
       const [totalWords, reviewedWords, mostMistaken, recentlyAdded] = await prisma.$transaction([
-        prisma.vocabulary.count(),
-        prisma.vocabulary.count({ where: { reviewCount: { gt: 0 } } }),
+        prisma.vocabulary.count({ where: { userId } }),
+        prisma.vocabulary.count({ where: { userId, reviewCount: { gt: 0 } } }),
         // Tier-1 order of the Most Mistaken review mode (review/selection.ts); New words are
         // deliberately absent: this is a "trouble words" list.
         // statistics.int.test.ts checks this order.
         prisma.vocabulary.findMany({
-          where: { incorrectCount: { gt: 0 } },
+          where: { userId, incorrectCount: { gt: 0 } },
           orderBy: [
             { incorrectCount: 'desc' },
             { lastReviewedAt: { sort: 'asc', nulls: 'first' } }, // never null here (DB CHECK); matches selection.ts
@@ -46,6 +46,7 @@ export function createStatisticsRepository(prisma: PrismaClient): StatisticsRepo
           select: { id: true, word: true, incorrectCount: true, lastReviewedAt: true },
         }),
         prisma.vocabulary.findMany({
+          where: { userId },
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           take: listLimit,
           select: { id: true, word: true, createdAt: true },

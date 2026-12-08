@@ -1,25 +1,50 @@
 import request from 'supertest';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { createTestContext, TEST_ALLOWED_ORIGIN } from './support/testContext.js';
+import {
+  createTestContext,
+  resetDatabase,
+  signIn,
+  TEST_ALLOWED_ORIGIN,
+} from './support/testContext.js';
 
 /** Cross-cutting HTTP behavior every endpoint inherits from createApp(). */
 describe('HTTP foundation', () => {
   const context = createTestContext();
-  const { app } = context;
+  const { app, prisma } = context;
+
+  beforeEach(async () => {
+    await resetDatabase(prisma);
+  });
 
   afterAll(async () => {
     await context.dispose();
   });
 
   describe('unknown routes', () => {
-    it('return the 404 ROUTE_NOT_FOUND error envelope', async () => {
-      const response = await request(app).get('/api/v1/does-not-exist');
+    it('return the 404 ROUTE_NOT_FOUND error envelope to a signed-in user', async () => {
+      const user = await signIn(app);
+
+      const response = await user.agent.get('/api/v1/does-not-exist');
 
       expect(response.status).toBe(404);
       expect(response.body).toEqual({
         error: { code: 'ROUTE_NOT_FOUND', message: 'No route for GET /api/v1/does-not-exist' },
       });
+    });
+
+    it('answer 401 UNAUTHENTICATED first when nobody is signed in (auth sits before routing)', async () => {
+      const response = await request(app).get('/api/v1/does-not-exist');
+
+      expect(response.status).toBe(401);
+      expect(response.body).toMatchObject({ error: { code: 'UNAUTHENTICATED' } });
+    });
+
+    it('return 404 for paths outside the API prefix without a session', async () => {
+      const response = await request(app).get('/not-the-api');
+
+      expect(response.status).toBe(404);
+      expect(response.body).toMatchObject({ error: { code: 'ROUTE_NOT_FOUND' } });
     });
   });
 
@@ -50,6 +75,7 @@ describe('HTTP foundation', () => {
       const response = await request(app).get('/api/v1/health').set('Origin', TEST_ALLOWED_ORIGIN);
 
       expect(response.headers['access-control-allow-origin']).toBe(TEST_ALLOWED_ORIGIN);
+      expect(response.headers['access-control-allow-credentials']).toBe('true');
     });
 
     it('answers preflight requests for allowed origins', async () => {
@@ -60,6 +86,7 @@ describe('HTTP foundation', () => {
 
       expect(response.status).toBe(204);
       expect(response.headers['access-control-allow-methods']).toContain('PATCH');
+      expect(response.headers['access-control-allow-credentials']).toBe('true');
     });
 
     it('sends no CORS headers to other origins, so browsers block them', async () => {
