@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>04 · TypeScript essentials — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="04-typescript-essentials">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part A · Foundations · Lesson 04</p>
+  <h1>TypeScript essentials</h1>
+  <p class="meta"><span class="badge beginner">Beginner</span><span>⏱ about 60 minutes</span><span>Needs: Lessons 02–03</span></p>
+  <p class="lead">TypeScript is JavaScript with <strong>type notes</strong> that a checker reads before your code runs. It
+  finds typos, missing fields and impossible cases while you type. Every file in this project is TypeScript, in strict
+  mode, with no <code>any</code> allowed.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>Why types help, and how annotations and inference work.</li>
+    <li><code>type</code> vs <code>interface</code>, optional fields, union and literal types.</li>
+    <li>Generics: functions and types that work for “any T”.</li>
+    <li><code>unknown</code> vs <code>any</code>, and how to <em>narrow</em> an unknown value with a type guard.</li>
+    <li><code>as const</code>, <code>satisfies</code> and <code>keyof typeof</code>, as used for error codes.</li>
+    <li>Types derived from Zod schemas, strict compiler flags, and running <code>npm run typecheck</code>.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="why">1. Why types?</h2>
+<p>JavaScript only discovers many mistakes when the line runs — maybe in front of a user. TypeScript reads the code
+first and reports them in the editor:</p>
+
+<div class="compare">
+  <div class="bad"><div class="label">JavaScript: crashes at runtime</div>
+<pre><code class="language-js">function score(correct, total) {
+  return (correct / total) * 100;
+}
+score('3', 10);        // 30 (by luck: '3' / 10 works)
+score(3);              // NaN, no warning
+const w = { word: 'apple' };
+w.wrod.toUpperCase();  // TypeError when it runs</code></pre></div>
+  <div class="good"><div class="label">TypeScript: red underline before running</div>
+<pre><code class="language-ts">function score(correct: number, total: number): number {
+  return (correct / total) * 100;
+}
+score('3', 10);  // error: string is not number
+score(3);        // error: expected 2 arguments
+const w = { word: 'apple' };
+w.wrod;          // error: did you mean 'word'?</code></pre></div>
+</div>
+
+<div class="analogy">
+  Types are labels on boxes in a warehouse. The checker is a worker who reads every label before anything ships. A
+  box labelled “glass” never goes into the “heavy tools” crate. The labels are removed before delivery: at runtime,
+  TypeScript is plain JavaScript again.
+</div>
+
+<div class="callout note">
+  <span class="callout-title">Types disappear at runtime</span>
+  <p>TypeScript is compiled (or stripped) to JavaScript before it runs. A type cannot check data that arrives from
+  the network or a file. For that the project uses <strong>Zod</strong>, which checks real values at runtime (section 6 and
+  Lesson 10).</p>
+</div>
+
+<h2 id="basics">2. Annotations, inference, type and interface</h2>
+<p>You write a type after a colon. Often you do not need to: TypeScript <strong>infers</strong> it from the value.</p>
+
+<div class="example">
+  <div class="example-title">Example — try it in the TypeScript Playground (typescriptlang.org/play) or a .ts file in VS Code</div>
+<pre><code class="language-ts">let count = 3;               // inferred: number
+// count = 'three';          // error
+
+function double(n: number): number {   // parameters need annotations
+  return n * 2;
+}
+
+type Word = {
+  word: string;
+  reviewCount: number;
+  ipa?: string;              // optional: may be missing
+  image: string | null;      // must be present, may be null
+};
+
+interface WordInterface {    // almost the same thing, written as an interface
+  word: string;
+  reviewCount: number;
+}
+
+const apple: Word = { word: 'apple', reviewCount: 0, image: null };  // ipa may be left out</code></pre>
+</div>
+
+<table>
+  <tr><th></th><th><code>type</code></th><th><code>interface</code></th></tr>
+  <tr><td>Object shapes</td><td>✓</td><td>✓</td></tr>
+  <tr><td>Unions (<code>'a' | 'b'</code>)</td><td>✓</td><td>✗</td></tr>
+  <tr><td>Can be extended later by another declaration</td><td>✗</td><td>✓ (used for <code>window.google</code>)</td></tr>
+  <tr><td>This project’s habit</td><td>Unions, and some API records</td><td>Most object shapes, and dependency lists (“deps”)</td></tr>
+</table>
+
+<h3>In this project</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/vocabulary/types.ts">WebApp/src/features/vocabulary/types.ts</a> · lines 3–31</figcaption>
+<pre><code class="language-ts">/**
+ * Vocabulary as returned by the API (contract: Backend/AI/Features/vocabulary.md).
+ * A `type` (not an `interface`) so it satisfies Refine's `BaseRecord` index signature.
+ */
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- see above
+export type Vocabulary = {
+  id: string;
+  word: string;
+  vietnameseMeaning: string;
+  englishMeaning: string;
+  /** Null for words saved before word classes existed; the edit form then requires one. */
+  wordClass: WordClass | null;
+  /** International Phonetic Alphabet pronunciation, free text; null when not entered. */
+  ipa: string | null;
+  /** Absolute image URL, or null. */
+  image: string | null;
+  createdAt: string;
+  ...
+  lastReviewedAt: string | null;
+};
+
+/**
+ * What the user did with the image in the form. ...
+ */
+export type ImageChange = { type: 'keep' } | { type: 'set'; file: File } | { type: 'remove' };</code></pre>
+  <div class="explain">
+    <p>The <code>Vocabulary</code> type mirrors exactly what the API sends. Dates are <code>string</code> because JSON has no date
+    type (Lesson 01). The comment explains a rare exception: the lint rule prefers <code>interface</code>, but Refine needs a
+    <code>type</code> here, so the rule is switched off <em>for one line, with the reason</em>.</p>
+    <p><code>ImageChange</code> is a <strong>union of object types</strong>: an image change is one of three things, and only
+    the <code>'set'</code> variant carries a file (next section).</p>
+  </div>
+</figure>
+
+<h2 id="unions">3. Union and literal types</h2>
+<p>A <strong>literal type</strong> is one exact value: <code>'up'</code> is a type whose only value is the string
+<code>'up'</code>. A <strong>union</strong> <code>A | B</code> means “either A or B”. Together they describe a closed list
+of allowed values.</p>
+
+<div class="example">
+  <div class="example-title">Example — the checker knows which variant you have</div>
+<pre><code class="language-ts">type ImageChange = { type: 'keep' } | { type: 'set'; file: File } | { type: 'remove' };
+
+function describe(change: ImageChange): string {
+  switch (change.type) {
+    case 'keep':   return 'unchanged';
+    case 'set':    return `new file: ${change.file.name}`;  // file exists only here
+    case 'remove': return 'image removed';
+  }
+}
+// describe({ type: 'set' });         // error: property 'file' is missing
+// describe({ type: 'delete' });      // error: '"delete"' is not assignable</code></pre>
+  <div class="explain"><p>Inside <code>case 'set'</code>, TypeScript knows <code>change</code> is the <code>set</code> variant, so
+  <code>change.file</code> is allowed. This is called a <strong>discriminated union</strong>, and <code>type</code> is the
+  discriminant.</p></div>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/health/health.service.ts">Backend/src/modules/health/health.service.ts</a> · lines 3–8</figcaption>
+<pre><code class="language-ts">export interface HealthReport {
+  status: 'ok' | 'unavailable';
+  database: 'up' | 'down';
+  /** Server time (ISO-8601 UTC); handy for spotting clock or timezone problems. */
+  time: string;
+}</code></pre>
+  <div class="explain"><p>A typo like <code>database: 'Down'</code> anywhere in the code is now a compile error. A
+  plain <code>string</code> would accept it silently.</p></div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/config/envSchema.ts">Backend/src/config/envSchema.ts</a> · line 94</figcaption>
+<pre><code class="language-ts">export type EnvParseResult = { ok: true; env: Env } | { ok: false; message: string };</code></pre>
+  <div class="explain"><p>A <strong>result type</strong>: a function returns success <em>or</em> failure, and the caller must
+  check <code>ok</code> before it can touch <code>env</code>. You saw the caller, <code>loadEnv</code>, in
+  <a href="../../Backend/src/config/env.ts">env.ts</a>: <code>if (!result.ok) { ... process.exit(1); } return result.env;</code>.</p></div>
+</figure>
+
+<h2 id="generics">4. Generics: types with a parameter</h2>
+<p>Some code works the same for many types: “a box of T”, “a list of T”, “an API answer containing T”. A
+<strong>generic</strong> takes the type as a parameter, written in angle brackets.</p>
+
+<div class="example">
+  <div class="example-title">Example — a generic function and a generic type</div>
+<pre><code class="language-ts">function first&lt;T&gt;(items: T[]): T | undefined {
+  return items[0];
+}
+const n = first([1, 2, 3]);        // n: number | undefined
+const s = first(['a', 'b']);       // s: string | undefined
+
+type Envelope&lt;T&gt; = { data: T };
+const answer: Envelope&lt;{ word: string }&gt; = { data: { word: 'apple' } };</code></pre>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/shared/api/httpClient.ts">WebApp/src/shared/api/httpClient.ts</a> · lines 12–16 and 39–42</figcaption>
+<pre><code class="language-ts">/** Success envelope `{ data, meta? }` (Backend/AI/Rules/api.md). */
+export interface ApiResponse&lt;T&gt; {
+  data: T;
+  meta?: Record&lt;string, unknown&gt;;
+}
+...
+export async function apiRequest&lt;T&gt;(
+  path: string,
+  { method = 'GET', query, body, signal }: RequestOptions = {},
+): Promise&lt;ApiResponse&lt;T&gt;&gt; {</code></pre>
+  <div class="explain">
+    <p>A caller writes <code>apiRequest&lt;Settings&gt;('/settings')</code> and gets back
+    <code>Promise&lt;ApiResponse&lt;Settings&gt;&gt;</code>, so <code>.data</code> is typed as <code>Settings</code>. The comment in the
+    file is honest about the limit: <em>“<code>T</code> is the caller’s declaration of the response shape … it is not checked at
+    runtime.”</em> <code>Record&lt;string, unknown&gt;</code> is a built-in generic: “an object with string keys and unknown values”.</p>
+  </div>
+</figure>
+
+<h2 id="unknown">5. <code>unknown</code> vs <code>any</code>, and narrowing</h2>
+<p><code>any</code> switches the checker off: anything goes, and mistakes come back. <code>unknown</code> means “I don’t know
+yet”: you may store it, but you must <strong>check</strong> what it is before using it. This project forbids
+<code>any</code> (AGENTS.md rule 1) and uses <code>unknown</code> for everything that comes from outside.</p>
+
+<div class="compare">
+  <div class="bad"><div class="label">any: the checker stops helping</div>
+<pre><code class="language-ts">const payload: any = await res.json();
+payload.data.wrod.toUpperCase();
+// compiles, crashes at runtime</code></pre></div>
+  <div class="good"><div class="label">unknown: you must check first</div>
+<pre><code class="language-ts">const payload: unknown = await res.json();
+// payload.data;   // error: payload is unknown
+if (typeof payload === 'object' &amp;&amp; payload !== null
+    &amp;&amp; 'data' in payload) {
+  payload.data;    // ok: narrowed
+}</code></pre></div>
+</div>
+
+<p><strong>Narrowing</strong> means a check that teaches TypeScript more about a value: <code>typeof x === 'string'</code>,
+<code>x !== null</code>, <code>'key' in x</code>, <code>x instanceof Error</code>. A <strong>type guard</strong> is a function that
+does such checks and tells TypeScript the result with <code>value is SomeType</code>.</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/shared/api/httpClient.ts">WebApp/src/shared/api/httpClient.ts</a> · lines 147–163</figcaption>
+<pre><code class="language-ts">function isSuccessEnvelope(payload: unknown): payload is ApiResponse&lt;unknown&gt; {
+  return typeof payload === 'object' &amp;&amp; payload !== null &amp;&amp; 'data' in payload;
+}
+
+interface ErrorEnvelope {
+  error: { code?: string; message?: string; details?: Record&lt;string, unknown&gt; };
+}
+
+function isErrorEnvelope(payload: unknown): payload is ErrorEnvelope {
+  return (
+    typeof payload === 'object' &amp;&amp;
+    payload !== null &amp;&amp;
+    'error' in payload &amp;&amp;
+    typeof payload.error === 'object' &amp;&amp;
+    payload.error !== null
+  );
+}</code></pre>
+  <div class="explain">
+    <p>The return type <code>payload is ErrorEnvelope</code> means “if this returns true, treat <code>payload</code> as an
+    <code>ErrorEnvelope</code>”. After <code>if (isErrorEnvelope(payload))</code>, the code can read
+    <code>payload.error.code</code> safely. Why <code>payload !== null</code>? Because <code>typeof null === 'object'</code> in
+    JavaScript — a famous trap.</p>
+  </div>
+</figure>
+
+<div class="callout tip">
+  <span class="callout-title">catch gives you unknown</span>
+  <p>The backend’s <code>tsconfig.json</code> sets <code>useUnknownInCatchVariables</code>: in <code>catch (error)</code>,
+  <code>error</code> is <code>unknown</code>, because anything can be thrown. You narrow it with
+  <code>error instanceof DOMException</code> (httpClient line 116) or similar checks before using it.</p>
+</div>
+
+<h2 id="const">6. <code>as const</code>, <code>satisfies</code>, <code>keyof typeof</code> and Zod types</h2>
+<p>These tools let you write a list of values <strong>once</strong> and derive the types from it, so the list and the types
+can never disagree.</p>
+
+<div class="example">
+  <div class="example-title">Example — from a value to a type</div>
+<pre><code class="language-ts">const COLORS = ['red', 'green'] as const;   // readonly ['red', 'green'], not string[]
+type Color = (typeof COLORS)[number];        // 'red' | 'green'
+
+const STATUS = { OK: 200, NOT_FOUND: 404 } as const;
+type StatusName = keyof typeof STATUS;       // 'OK' | 'NOT_FOUND'
+
+// satisfies: check the value against a type WITHOUT losing the exact literal types
+const LIMITS = { word: 100 } satisfies Record&lt;string, number&gt;;</code></pre>
+  <div class="explain">
+    <p><code>typeof VALUE</code> (in a type position) gives the type of a value. <code>keyof</code> gives its keys as a union.
+    <code>as const</code> keeps the exact values instead of widening them to <code>string</code> or <code>number</code>.</p>
+  </div>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/shared/errors/errorCodes.ts">Backend/src/shared/errors/errorCodes.ts</a> · lines 6–32 (shortened)</figcaption>
+<pre><code class="language-ts">export const ERROR_STATUS = {
+  VALIDATION_FAILED: 400,
+  MALFORMED_JSON: 400,
+  UNAUTHENTICATED: 401,
+  ...
+  VOCABULARY_NOT_FOUND: 404,
+  ...
+  DATABASE_UNAVAILABLE: 503,
+  GOOGLE_NOT_CONFIGURED: 503,
+} as const satisfies Record&lt;string, number&gt;;
+
+export type ErrorCode = keyof typeof ERROR_STATUS;</code></pre>
+  <div class="explain">
+    <p>One table holds every error code and its status. <code>satisfies</code> checks every value is a number;
+    <code>ErrorCode</code> becomes the union of all the keys. Now <code>new AppError('VOCABULRY_NOT_FOUND')</code> (typo) does not
+    compile, and adding a code to the table automatically makes it valid everywhere.</p>
+  </div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/config/constants.ts">Backend/src/config/constants.ts</a> · lines 34–47 (shortened)</figcaption>
+<pre><code class="language-ts">export const WORD_CLASSES = [
+  'noun',
+  'verb',
+  'adjective',
+  ...
+  'phrasal_verb',
+  'idiom',
+] as const;
+export type WordClass = (typeof WORD_CLASSES)[number];</code></pre>
+  <div class="explain"><p>The same idea for a list. The Zod schema uses the same array (<code>z.enum(WORD_CLASSES)</code>), so the
+  runtime check and the type come from one source.</p></div>
+</figure>
+
+<h3>Types from Zod schemas</h3>
+<p>A Zod schema checks data at runtime. <code>z.infer</code> (or <code>z.output</code>) turns that schema into a TypeScript type,
+so you never write the shape twice:</p>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/vocabulary/vocabulary.schemas.ts">Backend/src/modules/vocabulary/vocabulary.schemas.ts</a> · lines 39 and 72–74</figcaption>
+<pre><code class="language-ts">export const createVocabularyBodySchema = z.object({ ...vocabularyTextFields, wordClass, ipa });
+...
+export type CreateVocabularyInput = z.output&lt;typeof createVocabularyBodySchema&gt;;
+export type UpdateVocabularyInput = z.output&lt;typeof updateVocabularyBodySchema&gt;;
+export type ListVocabularyQuery = z.output&lt;typeof listVocabularyQuerySchema&gt;;</code></pre>
+  <div class="explain"><p><code>z.output</code> is the type <em>after</em> Zod has cleaned the value (trimmed text, defaults
+  filled in). <a href="../../Backend/src/config/envSchema.ts">envSchema.ts</a> line 92 uses <code>z.infer</code>, which means the
+  same thing. Lesson 10 is all about Zod.</p></div>
+</figure>
+
+<h3>One more trick: a type copied from a value</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/i18n/resources.ts">WebApp/src/i18n/resources.ts</a> · lines 37–58 (shortened)</figcaption>
+<pre><code class="language-ts"> * `en` is the reference shape. Typing `vi` as `typeof en` makes a missing Vietnamese key a
+ * compile error; `resources.test.ts` additionally checks for extra or empty keys.
+ */
+export const en = {
+  ...enRefine,
+  common: enCommon,
+  ...
+};
+
+export const vi: typeof en = {
+  ...viRefine,
+  common: viCommon,
+  ...</code></pre>
+  <div class="explain"><p>The English translation files define the shape; the Vietnamese object must have the same
+  shape. Forget one Vietnamese text, and <code>npm run typecheck</code> fails. Lesson 22 covers translations.</p></div>
+</figure>
+
+<h2 id="strict">7. Strict mode and running the checker</h2>
+<p>The compiler’s options live in <code>tsconfig.json</code>. This project turns on the strictest useful settings:</p>
+<figure class="code">
+  <figcaption><a href="../../WebApp/tsconfig.app.json">WebApp/tsconfig.app.json</a> · lines 13–19</figcaption>
+<pre><code class="language-json">    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,</code></pre>
+</figure>
+<table>
+  <tr><th>Flag</th><th>What it catches</th></tr>
+  <tr><td><code>strict</code></td><td>Many checks at once; the most important is <em>strict null checks</em>: a <code>string | null</code> cannot be used as a <code>string</code> until you check it</td></tr>
+  <tr><td><code>noUncheckedIndexedAccess</code></td><td><code>words[0]</code> has type <code>Word | undefined</code>, because the array may be empty</td></tr>
+  <tr><td><code>noImplicitReturns</code></td><td>A function that forgets to <code>return</code> on one path</td></tr>
+  <tr><td><code>noFallthroughCasesInSwitch</code></td><td>A <code>case</code> that forgets <code>break</code>/<code>return</code></td></tr>
+  <tr><td><code>noUnusedLocals</code> / <code>Parameters</code></td><td>Leftover variables (often a sign of a bug)</td></tr>
+</table>
+
+<div class="example">
+  <div class="example-title">Example — run the checker (from the project folder)</div>
+<pre><code class="language-bash">cd WebApp
+npm run typecheck      # runs: tsc -p tsconfig.app.json &amp;&amp; tsc -p tsconfig.node.json
+
+cd ../Backend
+npm run typecheck      # runs: tsc -p tsconfig.json</code></pre>
+  <div class="explain"><p>No output means no errors. Each error shows <code>file(line,col): error TSxxxx: message</code>.
+  <code>tsc</code> here only checks (<code>"noEmit": true</code>); building and running is done by Vite (WebApp) and
+  <code>tsx</code> (Backend dev server). Lesson 05 explains those scripts.</p></div>
+</div>
+
+<h2 id="mistakes">Common mistakes</h2>
+<table>
+  <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+  <tr><td>Using <code>any</code> to silence an error</td><td>The bug is still there, just hidden</td><td><code>unknown</code> + a narrowing check</td></tr>
+  <tr><td>Thinking types check API data</td><td>A wrong response shape crashes at runtime anyway</td><td>Validate outside data with Zod or a type guard</td></tr>
+  <tr><td><code>typeof x === 'object'</code> without <code>x !== null</code></td><td><code>null</code> passes the check, then <code>x.key</code> crashes</td><td>Always add <code>x !== null</code></td></tr>
+  <tr><td><code>as SomeType</code> everywhere</td><td>A cast is a promise to the checker; a wrong one lies</td><td>Narrow instead; keep casts rare and explained (like <code>payload as ApiResponse&lt;T&gt;</code> after the guard)</td></tr>
+  <tr><td><code>@ts-ignore</code> without a reason</td><td>Future readers don’t know if it is still needed</td><td>Not allowed here without a comment explaining why (AGENTS.md rule 1)</td></tr>
+  <tr><td>Following a lint suggestion blindly</td><td>In Phase 6 an <code>interface</code> broke Prisma’s JSON type; a <code>type</code> was needed</td><td>Check the suggestion, and document a real exception in one line (as in <code>types.ts</code>)</td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> In <code>WebApp/src/features/vocabulary/types.ts</code>, hover over
+      <code>VocabularyFormValues</code> in VS Code. Which fields does it have? (<code>Pick</code> copies chosen fields from another type.)</li>
+    <li><span class="task-level">Easy</span> In any WebApp file, write <code>t('navigation.hmoe')</code> and run
+      <code>npm run typecheck</code>. Read the error, then undo the change.</li>
+    <li><span class="task-level">Medium</span> In the TypeScript Playground, write the <code>ImageChange</code> union and a
+      <code>describe</code> function. Add a fourth variant <code>{ type: 'crop' }</code> to the union only. Which error tells you a
+      case is missing? (Hint: look for “Function lacks ending return statement”.)</li>
+    <li><span class="task-level">Medium</span> Write a type guard <code>isWord(value: unknown): value is { word: string }</code> and
+      use it on <code>JSON.parse('{"word":"apple"}')</code>.</li>
+    <li><span class="task-level">Challenge</span> Add a fake code <code>TEST_CODE: 418</code> to <code>ERROR_STATUS</code> on a scratch
+      branch. Run <code>npm run typecheck</code> in <code>Backend</code>, then <code>npm test</code>. Does anything else need to change?
+      Remove it afterwards.</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>What is the difference between <code>ipa?: string</code> and <code>ipa: string | null</code>?</summary>
+    <p><code>ipa?: string</code> means the property may be missing entirely. <code>ipa: string | null</code> means it must be
+    present, and its value is a string or <code>null</code>. The API always sends <code>ipa</code>, sometimes as
+    <code>null</code>.</p></details>
+  <details><summary>Why does the project use <code>unknown</code> for <code>await response.json()</code>?</summary>
+    <p>The data comes from outside; the compiler cannot know its shape. <code>unknown</code> forces a check
+    (<code>isSuccessEnvelope</code>) before use, whereas <code>any</code> would allow anything.</p></details>
+  <details><summary>What type is <code>ErrorCode</code>?</summary>
+    <p>The union of all keys of <code>ERROR_STATUS</code>: <code>'VALIDATION_FAILED' | 'MALFORMED_JSON' | ...</code>. It is
+    derived with <code>keyof typeof ERROR_STATUS</code>.</p></details>
+  <details><summary>With <code>noUncheckedIndexedAccess</code>, what is the type of <code>items[0]</code> for <code>items: string[]</code>?</summary>
+    <p><code>string | undefined</code>, because the array may be empty. You must check it before calling string methods.</p></details>
+  <details><summary>Does TypeScript stop a wrong JSON body from reaching the backend?</summary>
+    <p>No. Types are removed before the code runs. The backend checks bodies at runtime with Zod schemas.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>TypeScript checks your code before it runs; at runtime it is plain JavaScript.</li>
+    <li>Describe shapes with <code>type</code> or <code>interface</code>; describe closed lists with unions of literals.</li>
+    <li>Generics such as <code>ApiResponse&lt;T&gt;</code> reuse one shape for many types.</li>
+    <li>Outside data is <code>unknown</code>; narrow it with checks or a type guard. <code>any</code> is not allowed here.</li>
+    <li>Write a list once (<code>as const</code>) and derive types from it (<code>keyof typeof</code>, <code>z.output</code>,
+      <code>typeof en</code>).</li>
+    <li>Strict flags catch null mistakes and missing returns; <code>npm run typecheck</code> runs the checker.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

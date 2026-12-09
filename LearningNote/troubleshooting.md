@@ -7,7 +7,7 @@
 | Prisma error `P1001` | Can't reach the database server | Docker Desktop running? `DATABASE_URL` correct? |
 | `EADDRINUSE` | Port already in use (often your own dev server) | Stop it, or use another `PORT` |
 | Browser console: CORS error | Origin not in `CORS_ORIGINS` (exact match, no trailing slash) | [Backend local-setup.md](../Backend/AI/Rules/local-setup.md), [app.ts](../Backend/src/app.ts) |
-| Images don't show, or a header can't be read in the browser | `Cross-Origin-Resource-Policy` or missing `exposedHeaders` | [images.routes.ts](../Backend/src/modules/images/images.routes.ts), [app.ts:82](../Backend/src/app.ts#L82) |
+| Images don't show, or a header can't be read in the browser | `Cross-Origin-Resource-Policy` or missing `exposedHeaders` | [images.routes.ts](../Backend/src/modules/images/images.routes.ts), [app.ts:103](../Backend/src/app.ts#L103) |
 | `400 VALIDATION_FAILED` | Body/query doesn't match the Zod schema | `details.issues[]` lists every field; the module's `*.schemas.ts` |
 | `422 REVIEW_*` | A review rule (quantity > eligible, missing group) | [selection.ts](../Backend/src/modules/review/selection.ts) |
 | Every Vitest file fails: "reading 'config'" | Tests run from Git Bash (drive-letter case) | Use PowerShell or the VS Code terminal |

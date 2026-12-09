@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>24 · Business rules as pure functions — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="24-business-rules-pure-functions">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part D · Advanced full-stack · Lesson 24</p>
+  <h1>Business rules as pure functions</h1>
+  <p class="meta"><span class="badge advanced">Advanced</span><span>⏱ about 60 minutes</span><span>Needs Lessons 04, 09, 14</span></p>
+  <p class="lead">The review engine decides which words you see, checks your answers and scores the session. Those
+  decisions are the heart of the app, so they live in <strong>pure functions</strong>: data in, decision out, no
+  database, no clock, no hidden randomness. That makes them easy to read and cheap to test exhaustively.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>What a pure function is, and why business rules belong in one.</li>
+    <li>How to <em>inject</em> time and randomness so “random” code is testable.</li>
+    <li>The strategy-table pattern: one entry per review mode.</li>
+    <li>Sorting on several keys with a final tie-breaker, and computing groups instead of storing them.</li>
+    <li>The partial Fisher–Yates shuffle and a seeded random generator for tests.</li>
+    <li>Text normalization for answer checking, and “hide data by construction”.</li>
+    <li>The mutation check: proving a test really protects a rule.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="pure">1. Pure and impure functions</h2>
+<p>A function is <strong>pure</strong> when two things hold:</p>
+<ul>
+  <li>The same inputs always give the same output.</li>
+  <li>It changes nothing outside itself: no database write, no file, no global variable, no log line.</li>
+</ul>
+<p>Anything that reads the clock (<code>new Date()</code>), rolls dice (<code>Math.random()</code>) or talks to a database
+is <strong>impure</strong>. Impure code is not bad — the app must save data at some point — but it is harder to test,
+because the result depends on the outside world.</p>
+
+<div class="compare">
+  <div class="bad">
+    <div class="label">Impure: hidden inputs</div>
+<pre><code class="language-ts">function isNewWord(word: { createdAt: Date }) {
+  const now = new Date();            // hidden input
+  const ageMs = now.getTime() - word.createdAt.getTime();
+  return ageMs &lt; 7 * 24 * 60 * 60 * 1000;
+}
+// Test result changes every day.</code></pre>
+  </div>
+  <div class="good">
+    <div class="label">Pure: every input is a parameter</div>
+<pre><code class="language-ts">function isNewWord(word: { createdAt: Date }, now: Date) {
+  const ageMs = now.getTime() - word.createdAt.getTime();
+  return ageMs &lt; 7 * 24 * 60 * 60 * 1000;
+}
+// isNewWord(w, new Date('2026-01-02')) is
+// the same answer forever.</code></pre>
+  </div>
+</div>
+
+<div class="analogy">
+  A pure function is a calculator: type 2 + 3 and you get 5 every time, and the calculator does not phone anyone.
+  An impure function is a waiter: the answer depends on what the kitchen has today, and asking changes things.
+  Put the <em>thinking</em> in calculators and keep the waiters thin.
+</div>
+
+<h3>The split in this project</h3>
+<p>The review module has three kinds of files. The <strong>service</strong> loads data and saves results; the
+<strong>pure modules</strong> make every decision; the <strong>repository</strong> talks to PostgreSQL.</p>
+<div class="flow">
+  <div class="step">review.service.ts <small>loads, orchestrates</small></div>
+  <div class="arrow">→</div>
+  <div class="step">selection.ts · scoring.ts · answerNormalization.ts <small>pure decisions</small></div>
+  <div class="arrow">→</div>
+  <div class="step">review.repository.ts <small>persists (Lesson 25)</small></div>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/review/selection.ts">Backend/src/modules/review/selection.ts</a> · lines 3–11</figcaption>
+<pre><code class="language-ts">/**
+ * Review word selection (Backend/AI/Features/review.md → Selection modes). Pure: the service
+ * passes in every candidate (a few small columns per word) plus the group size and an RNG, and
+ * gets back the chosen ids in session order. No database, clock or global randomness here.
+ *
+ * Why select in memory instead of in SQL: a personal vocabulary is at most a few thousand words,
+ * and keeping the rules in plain TypeScript makes tiers, tie-breaking and shuffling directly
+ * unit-testable. If the vocabulary ever grows large, only the service's data loading changes.
+ */</code></pre>
+  <div class="explain"><p>This comment is a design decision written down: the rules could have been SQL
+  <code>ORDER BY</code> clauses, but then every test would need a database. The trade-off (memory vs. testability) is
+  stated, together with when to revisit it.</p></div>
+</figure>
+
+<h2 id="inject">2. Injecting time and randomness</h2>
+<p>If a function needs “now” or a random number, pass it in as a parameter or a dependency. In production you pass
+the real thing; in tests you pass a fixed value.</p>
+
+<div class="example">
+  <div class="example-title">Example — a dice game you can test</div>
+<pre><code class="language-ts">type RandomSource = () =&gt; number;           // returns [0, 1), like Math.random
+
+function rollDie(random: RandomSource): number {
+  return Math.floor(random() * 6) + 1;
+}
+
+rollDie(Math.random);   // production: 1..6, unpredictable
+rollDie(() =&gt; 0);       // test: always 1
+rollDie(() =&gt; 0.99);    // test: always 6</code></pre>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/review/review.service.ts">Backend/src/modules/review/review.service.ts</a> · lines 53–60</figcaption>
+<pre><code class="language-ts">interface ReviewServiceDeps {
+  repository: ReviewRepository;
+  settings: Pick&lt;SettingsRepository, 'get'&gt;;
+  /** Injected clock and RNG keep the service deterministic in tests. */
+  now: () =&gt; Date;
+  random: RandomSource;
+  logger: Pick&lt;Logger, 'error'&gt;;
+}</code></pre>
+  <div class="explain"><p>The service never calls <code>new Date()</code> or <code>Math.random()</code> itself. The composition root
+  wires the real ones: in <a href="../../Backend/src/app.ts">app.ts</a> (lines 210–216) the service is created with
+  <code>now: () =&gt; new Date()</code> and <code>random: Math.random</code>. Tests create it with fixed values. This is the same
+  dependency-injection idea as <code>createApp(dependencies)</code> from Lesson 08.</p></div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/review/selection.test.ts">Backend/src/modules/review/selection.test.ts</a> · lines 35–44 and 136–149</figcaption>
+<pre><code class="language-ts">/** Deterministic RNG (mulberry32), so "random" tests are reproducible. */
+function seeded(seed: number): RandomSource {
+  let state = seed;
+  return () =&gt; {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state &gt;&gt;&gt; 15), 1 | state);
+    t = (t + Math.imul(t ^ (t &gt;&gt;&gt; 7), 61 | t)) ^ t;
+    return ((t ^ (t &gt;&gt;&gt; 14)) &gt;&gt;&gt; 0) / 4_294_967_296;
+  };
+}
+...
+  it('is deterministic for a given RNG seed', () =&gt; {
+    const first = selectWords(
+      words(20),
+      { mode: 'random', quantity: 5 },
+      { groupSize: 30, random: seeded(7) },
+    );
+    const second = selectWords(
+      words(20),
+      { mode: 'random', quantity: 5 },
+      { groupSize: 30, random: seeded(7) },
+    );
+
+    expect(first).toEqual(second);
+  });</code></pre>
+  <div class="explain"><p>A <strong>seeded</strong> generator produces numbers that look random but are the same sequence
+  for the same seed. You do not need to understand the bit operations: the point is that <code>seeded(7)</code> called
+  twice gives the same “random” selection, so a failing test fails the same way every time.</p></div>
+</figure>
+
+<h2 id="strategy">3. The strategy table</h2>
+<p>Review has several quantity modes: <em>random</em>, <em>newest</em> and <em>mostMistaken</em>. A beginner writes
+an <code>if</code>/<code>else</code> chain. This project uses a <strong>strategy table</strong>: an object with one entry per
+mode, each entry answering the same two questions.</p>
+
+<div class="compare">
+  <div class="bad">
+    <div class="label">Rules spread over branches</div>
+<pre><code class="language-ts">if (mode === 'random') { /* filter... pick... */ }
+else if (mode === 'newest') { /* filter... pick... */ }
+else if (mode === 'mostMistaken') { /* ... */ }
+// countEligible() repeats the same branches,
+// and a new mode must be added in both places.</code></pre>
+  </div>
+  <div class="good">
+    <div class="label">One entry per mode</div>
+<pre><code class="language-ts">const STRATEGIES: Record&lt;Mode, Strategy&gt; = {
+  random:       { isEligible, pick },
+  newest:       { isEligible, pick },
+  mostMistaken: { isEligible, pick },
+};
+// TypeScript errors if a mode is missing.</code></pre>
+  </div>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/review/selection.ts">Backend/src/modules/review/selection.ts</a> · lines 113–146</figcaption>
+<pre><code class="language-ts">interface QuantityStrategy {
+  /** Which words this mode may return. */
+  isEligible: (candidate: ReviewCandidate) =&gt; boolean;
+  /** Picks `quantity` ids from the eligible words, in session order. */
+  pick: (eligible: ReviewCandidate[], quantity: number, random: RandomSource) =&gt; string[];
+}
+
+const QUANTITY_STRATEGIES: Record&lt;ReviewQuantityMode, QuantityStrategy&gt; = {
+  random: {
+    isEligible: () =&gt; true,
+    pick: (eligible, quantity, random) =&gt;
+      sampleWithoutReplacement(
+        eligible.map((candidate) =&gt; candidate.id),
+        quantity,
+        random,
+      ),
+  },
+
+  newest: {
+    isEligible: () =&gt; true,
+    pick: (eligible, quantity) =&gt; takeIds([...eligible].sort(compareNewestFirst), quantity),
+  },
+
+  // Tier 1: words with at least one mistake. Tier 2: New words. Reviewed words that were never
+  // answered incorrectly are not eligible. Every tier-1 word ranks above every tier-2 word.
+  mostMistaken: {
+    isEligible: (candidate) =&gt; candidate.incorrectCount &gt; 0 || isNeverReviewed(candidate),
+    pick: (eligible, quantity) =&gt; {
+      const mistaken = eligible.filter((c) =&gt; c.incorrectCount &gt; 0).sort(compareMostMistaken);
+      const fresh = eligible.filter((c) =&gt; c.incorrectCount === 0).sort(compareOldestFirst);
+      return takeIds([...mistaken, ...fresh], quantity);
+    },
+  },
+};</code></pre>
+  <div class="explain">
+    <p><code>Record&lt;ReviewQuantityMode, QuantityStrategy&gt;</code> means “an object with exactly one key per mode”. If
+    someone adds a mode to the list in <code>constants.ts</code> and forgets the table, <code>npm run typecheck</code> fails.</p>
+    <p>Because <code>isEligible</code> is a separate function, <code>countEligible</code> (line 149) reuses it for the
+    numbers shown on the review setup page. One rule, used in two places, written once.</p>
+  </div>
+</figure>
+
+<h3>Results instead of exceptions</h3>
+<p><code>selectWords</code> does not throw. It returns <code>{ ok: true, ids }</code> or <code>{ ok: false, error }</code> (a
+<em>discriminated union</em>, Lesson 04). The pure module stays free of HTTP; the service turns a failure into an
+<code>AppError</code> with the same code (<a href="../../Backend/src/modules/review/review.service.ts">review.service.ts</a>, lines 97–101).</p>
+
+<h2 id="sorting">4. Sorting with tie-breakers, and groups that are computed</h2>
+<p><code>array.sort(compare)</code> calls <code>compare(a, b)</code> and expects a negative number (a first), a positive number
+(b first) or 0 (equal). When two items are “equal” on the first key, you need a second key, and a third. The
+last key must be unique, otherwise the order of equal items can change between runs — and tests flicker.</p>
+
+<div class="example">
+  <div class="example-title">Example — the <code>||</code> trick for several keys</div>
+<pre><code class="language-ts">const people = [
+  { name: 'Lan', age: 30 },
+  { name: 'An', age: 30 },
+  { name: 'Binh', age: 25 },
+];
+people.sort((a, b) =&gt;
+  b.age - a.age ||                    // 1st key: older first (0 when equal → go on)
+  a.name.localeCompare(b.name),       // 2nd key: name A→Z
+);
+// [{An,30}, {Lan,30}, {Binh,25}]</code></pre>
+  <div class="explain"><p><code>0 || x</code> is <code>x</code>, so the next comparison runs only when the previous one says “equal”.</p></div>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/review/selection.ts">Backend/src/modules/review/selection.ts</a> · lines 53–76</figcaption>
+<pre><code class="language-ts">function compareIds(a: string, b: string): number {
+  if (a === b) return 0;
+  return a &lt; b ? -1 : 1;
+}
+
+/** `createdAt ASC, id ASC`: group order, and tier-2 (New) order. */
+export function compareOldestFirst(a: ReviewCandidate, b: ReviewCandidate): number {
+  return a.createdAt.getTime() - b.createdAt.getTime() || compareIds(a.id, b.id);
+}
+...
+/** Tier 1: `incorrectCount DESC, lastReviewedAt ASC, createdAt ASC, id ASC`. */
+function compareMostMistaken(a: ReviewCandidate, b: ReviewCandidate): number {
+  return (
+    b.incorrectCount - a.incorrectCount ||
+    // A mistaken word was always reviewed, so lastReviewedAt is set (DB CHECK); 0 is a fallback.
+    (a.lastReviewedAt?.getTime() ?? 0) - (b.lastReviewedAt?.getTime() ?? 0) ||
+    compareOldestFirst(a, b)
+  );
+}</code></pre>
+  <div class="explain"><p>Read <code>compareMostMistaken</code> as a sentence: “most mistakes first; if equal, the one reviewed
+  longest ago; if equal, the oldest; if equal, by id”. The id is unique, so the order is always the same.</p></div>
+</figure>
+
+<h3>Compute, don’t store</h3>
+<p>Review groups (“Group 1: your first 30 words”) are not a column in the database. They are recomputed on every
+request from <code>createdAt</code> order. A stored group number would go stale the moment a word is deleted.</p>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/review/selection.ts">Backend/src/modules/review/selection.ts</a> · lines 82–106</figcaption>
+<pre><code class="language-ts">/**
+ * Splits all words, oldest first, into consecutive groups of `groupSize` (the last may be
+ * smaller). Recomputed on every request and never stored: a new word joins the last group, and
+ * deleting a word shifts later words forward by one.
+ */
+export function buildGroups(
+  candidates: readonly ReviewCandidate[],
+  groupSize: number,
+): ReviewGroup[] {
+  const ordered = [...candidates].sort(compareOldestFirst);
+  const groups: ReviewGroup[] = [];
+  for (let start = 0; start &lt; ordered.length; start += groupSize) {
+    const members = ordered.slice(start, start + groupSize);
+    ...
+  }
+  return groups;
+}</code></pre>
+  <div class="explain"><p>Notice <code>[...candidates].sort(...)</code>: <code>sort</code> changes the array it is called on, so the
+  function copies it first. A pure function must not modify its inputs.</p></div>
+</figure>
+
+<h2 id="shuffle">5. Random without duplicates: Fisher–Yates</h2>
+<p>To pick 10 random words out of 200, a naive loop picks a random index 10 times — and may pick the same word twice.
+The <strong>Fisher–Yates shuffle</strong> avoids that: walk through the positions, and swap each one with a random
+position at or after it. Items are swapped, never copied, so each appears once. A <em>partial</em> shuffle stops after
+the first <code>quantity</code> positions.</p>
+
+<pre class="diagram">
+ pool: [a b c d e]     i=0, pick j in 0..4 → j=3   swap → [d b c a e]
+                       i=1, pick j in 1..4 → j=4   swap → [d e c a b]
+ quantity = 2 → stop and return [d e]   (each letter can appear only once)
+</pre>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/review/selection.ts">Backend/src/modules/review/selection.ts</a> · lines 196–218</figcaption>
+<pre><code class="language-ts">/**
+ * Partial Fisher–Yates shuffle: uniformly random, and each id appears at most once because ids
+ * are swapped, never copied. Only the first `quantity` positions are shuffled.
+ */
+export function sampleWithoutReplacement(
+  ids: readonly string[],
+  quantity: number,
+  random: RandomSource,
+): string[] {
+  const pool = [...ids];
+  const count = Math.min(quantity, pool.length);
+  for (let i = 0; i &lt; count; i += 1) {
+    const remaining = pool.length - i;
+    // Clamp in case a custom RNG returns exactly 1.
+    const j = i + Math.min(Math.floor(random() * remaining), remaining - 1);
+    const current = pool[i];
+    const chosen = pool[j];
+    if (current === undefined || chosen === undefined) break;
+    pool[i] = chosen;
+    pool[j] = current;
+  }
+  return pool.slice(0, count);
+}</code></pre>
+  <div class="explain"><p>The clamp exists because the random source is injected: a test may pass <code>() =&gt; 1</code>, which
+  <code>Math.random</code> never returns. The test “never repeats an id, even with an RNG stuck at its extremes”
+  (<a href="../../Backend/src/modules/review/selection.test.ts">selection.test.ts</a>, line 173) tries exactly
+  <code>() =&gt; 0</code>, <code>() =&gt; 0.999_999</code> and <code>() =&gt; 1</code>.</p></div>
+</figure>
+
+<h2 id="normalize">6. Checking answers: normalization</h2>
+<p>Comparing <code>answer === word</code> is too strict. People type extra spaces, capitals, or Vietnamese keyboards
+produce accents as two characters (<code>e</code> + a combining mark) instead of one. <strong>Normalization</strong> turns
+both sides into one standard form before comparing.</p>
+
+<div class="example">
+  <div class="example-title">Example — two strings that look the same but are not (try it in Node)</div>
+<pre><code class="language-js">const composed = 'é';          // é as one character
+const decomposed = 'é';       // e + combining acute accent
+console.log(composed === decomposed);                                   // false
+console.log(composed.normalize('NFC') === decomposed.normalize('NFC')); // true</code></pre>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/review/answerNormalization.ts">Backend/src/modules/review/answerNormalization.ts</a> · lines 1–23</figcaption>
+<pre><code class="language-ts">/**
+ * Answer checking rules (Backend/AI/Features/review.md → Answer normalization). Pure.
+ *
+ * NFC first, so a Vietnamese keyboard that types decomposed accents ("e" + combining mark)
+ * still matches a word stored in composed form. Internal runs of whitespace (spaces, tabs,
+ * non-breaking spaces) collapse to one space, so "look  after" matches "look after".
+ * Lower-casing uses the English locale explicitly, so the result never depends on the server's
+ * locale (e.g. Turkish dotless i).
+ */
+export function normalizeAnswer(value: string): string {
+  return value.normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en');
+}
+
+/** `null`, `""` and whitespace-only answers mean the question was skipped. */
+export function isSkippedAnswer(answer: string | null): boolean {
+  return answer === null || answer.trim() === '';
+}
+
+/** Correct iff the normalized answer equals the normalized word. Skipped answers are never correct. */
+export function isCorrectAnswer(answer: string | null, word: string): boolean {
+  if (answer === null || isSkippedAnswer(answer)) return false;
+  return normalizeAnswer(answer) === normalizeAnswer(word);
+}</code></pre>
+  <div class="explain"><p>Four steps in a fixed order: NFC → trim → collapse whitespace → lowercase with the
+  <code>'en'</code> locale. The import’s duplicate detection reuses this exact function on the word and the
+  Vietnamese meaning (<a href="../../Backend/src/modules/backup/duplicateDetection.ts">duplicateDetection.ts</a>, line 18;
+  Lesson 29), so both features agree on what “the same text” means.</p></div>
+</figure>
+
+<h3>Scoring: skipped changes nothing</h3>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/review/scoring.ts">Backend/src/modules/review/scoring.ts</a> · lines 85–93 and 125–134</figcaption>
+<pre><code class="language-ts">  for (const { vocabularyId, answer } of input.answers) {
+    const word = wordsById.get(vocabularyId);
+    if (word === undefined) {
+      removedVocabularyIds.push(vocabularyId);
+      continue;
+    }
+    const status = scoreAnswer(answer, word.word);
+    if (status === 'correct') correctIds.push(word.id);
+    if (status === 'incorrect') incorrectIds.push(word.id);
+...
+export function scoreAnswer(answer: string | null, word: string): ReviewItemStatus {
+  if (isSkippedAnswer(answer)) return 'skipped';
+  return isCorrectAnswer(answer, word) ? 'correct' : 'incorrect';
+}
+
+/** correct ÷ total × 100, rounded to one decimal; 0 when there are no questions. */
+export function calculatePercentage(correct: number, total: number): number {
+  if (total === 0) return 0;
+  return Math.round((correct / total) * 1000) / 10;
+}</code></pre>
+  <div class="explain"><p><code>scoreSubmission</code> does not update any counter. It returns <em>lists</em>:
+  <code>correctIds</code> and <code>incorrectIds</code>. A skipped word is in neither list, so its statistics stay untouched.
+  The repository applies the lists inside a transaction (Lesson 25). Also note the edge cases handled on purpose:
+  a word deleted during the session (<code>removedVocabularyIds</code>) and zero questions (no division by zero).</p></div>
+</figure>
+
+<h2 id="construction">7. Hide data by construction</h2>
+<p>A review question must not contain the answer. You could send the whole word and trust the UI not to show it —
+but anyone can open DevTools and read the response. The safer design: the question type has <strong>no field</strong>
+for the word, so the server cannot send it even by mistake.</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/review/review.mapper.ts">Backend/src/modules/review/review.mapper.ts</a> · lines 9–21</figcaption>
+<pre><code class="language-ts">/**
+ * A question in a review session. There is deliberately NO `word` field: the English word stays
+ * hidden until the session is submitted, by construction rather than by UI discipline.
+ */
+export interface ReviewQuestionDto {
+  id: string;
+  vietnameseMeaning: string;
+  englishMeaning: string;
+  /** A clue that does not give the word away. `ipa` is deliberately not sent (it would). */
+  wordClass: WordClass | null;
+  image: string | null;
+  isNew: boolean;
+}</code></pre>
+  <div class="explain"><p>The same thinking applies to the pronunciation: <code>ipa</code> is left out because
+  <code>/ˈæp.əl/</code> gives away “apple”. Groups on the options endpoint also leave out their word ids
+  (<code>ReviewGroupSummary</code> in review.service.ts, line 30). Ask of every field: “what does this reveal?”</p></div>
+</figure>
+
+<h2 id="mutation">8. The mutation check: does the test really protect the rule?</h2>
+<p>A green test proves nothing until you have seen it <strong>fail for the right reason</strong>. The mutation check is
+simple: break the rule on purpose, run the tests, see one fail, then restore the code.</p>
+<div class="flow">
+  <div class="step">Change one rule <small>e.g. sort DESC instead of ASC</small></div>
+  <div class="arrow">→</div>
+  <div class="step">npm test <small>a test must turn red</small></div>
+  <div class="arrow">→</div>
+  <div class="step">Read the test name <small>it should explain the rule</small></div>
+  <div class="arrow">→</div>
+  <div class="step">Restore <small><code>git diff</code> must be empty</small></div>
+</div>
+<p>Pure functions make this fast: the whole selection test file runs in milliseconds, without Docker.</p>
+
+<div class="callout warn">
+  <span class="callout-title">Run tests from PowerShell or the VS Code terminal</span>
+  On this machine, running Vitest from Git Bash made <em>every</em> test file fail with “Cannot read properties of
+  undefined (reading 'config')”: the drive letter reached Node as <code>E:</code> in one place and <code>e:</code> in
+  another, so Vitest loaded two copies of itself. When everything fails at once, suspect the environment first.
+</div>
+
+<h2 id="mistakes">Common mistakes</h2>
+<table>
+  <tr><th>Mistake</th><th>What goes wrong</th><th>What this project does</th></tr>
+  <tr><td>Calling <code>new Date()</code> / <code>Math.random()</code> inside a rule</td><td>Tests are flaky or impossible to write</td><td>Injected <code>now</code> and <code>random</code>; <code>seeded(42)</code> in tests</td></tr>
+  <tr><td>Sorting without a unique last key</td><td>Equal items swap places between runs</td><td><code>id</code> is always the final tie-breaker</td></tr>
+  <tr><td>Picking random indexes in a loop</td><td>The same word appears twice</td><td>Partial Fisher–Yates: swap, never copy</td></tr>
+  <tr><td><code>array.sort()</code> on an input array</td><td>The caller’s data changes behind its back</td><td>Copy first: <code>[...candidates].sort(...)</code>; a test checks the input is unchanged</td></tr>
+  <tr><td>Comparing answers with <code>===</code></td><td>“Apple ” or decomposed accents count as wrong</td><td><code>normalizeAnswer</code>: NFC, trim, collapse spaces, lowercase <code>'en'</code></td></tr>
+  <tr><td>Sending the answer and hiding it in the UI</td><td>Anyone reads it in the Network tab</td><td><code>ReviewQuestionDto</code> has no <code>word</code> and no <code>ipa</code></td></tr>
+  <tr><td>Trusting a green test you never saw fail</td><td>The test may not cover the path at all</td><td>Mutation check before trusting it</td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> In Node, run <code>'  Look   AFTER '.normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en')</code>.
+      What comes out? Which step removed which problem?</li>
+    <li><span class="task-level">Easy</span> Call the API by hand while signed in to the WebApp: open DevTools → Network, start a review,
+      and open the <code>selections</code> response. Confirm that no item has a <code>word</code> or <code>ipa</code> field.</li>
+    <li><span class="task-level">Medium</span> Mutation check: in <code>selection.ts</code>, change <code>compareMostMistaken</code> so
+      <code>lastReviewedAt</code> sorts descending (swap <code>a</code> and <code>b</code> on that line). Run <code>npm test</code> in
+      <code>Backend</code> (PowerShell). Which test names tell you what broke? Restore the line.</li>
+    <li><span class="task-level">Medium</span> In <code>sampleWithoutReplacement</code>, remove the <code>Math.min(..., remaining - 1)</code> clamp.
+      Which test fails, and with which random source?</li>
+    <li><span class="task-level">Challenge</span> Design a fourth quantity mode, <code>oldest</code> (the oldest words first). Which files
+      change? (Hint: the list of modes in <code>constants.ts</code>, one entry in <code>QUANTITY_STRATEGIES</code>, a test, and the
+      translation keys in both clients.) Write the strategy entry and its test on a practice branch.</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>Is <code>scoreSubmission</code> pure even though it receives <code>now</code>?</summary>
+    <p>Yes. <code>now</code> is a parameter, so the same inputs (including the same <code>now</code>) always give the same
+    result, and the function writes nothing. Reading <code>new Date()</code> inside it would make it impure.</p></details>
+  <details><summary>Why is <code>id</code> the last key in every comparator?</summary>
+    <p>It is unique, so no two words are ever “equal”. The order is fully decided and stable between runs, in
+    production and in tests.</p></details>
+  <details><summary>Why are review groups computed on each request instead of stored?</summary>
+    <p>Groups depend on the current set of words. Adding or deleting a word would make a stored group number wrong;
+    computing it from <code>createdAt</code> order is always correct.</p></details>
+  <details><summary>A user answers “  APPLE ” for “apple”. Correct, incorrect or skipped?</summary>
+    <p>Correct: normalization trims and lowercases both sides. An answer of only spaces would be <em>skipped</em>, and a
+    skipped answer changes no statistics.</p></details>
+  <details><summary>What does “hide data by construction” mean here?</summary>
+    <p>The question type has no field for the word, so no code path can send it. Safety comes from the shape of the
+    data, not from developers remembering to hide something in the UI.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>Put business decisions in pure functions; keep services and repositories thin around them.</li>
+    <li>Inject the clock and the random source. Tests use fixed values and a seeded generator.</li>
+    <li>A strategy table gives each mode one entry; TypeScript checks that none is missing.</li>
+    <li>Sort with several keys ending in a unique one; compute derived data such as groups instead of storing it.</li>
+    <li>Fisher–Yates picks random items without duplicates; normalization makes answer checks fair.</li>
+    <li>Leave secret fields out of the response type, and prove each test with a mutation check.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

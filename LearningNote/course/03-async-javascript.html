@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>03 · Asynchronous JavaScript: promises, async/await, fetch — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="03-async-javascript">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part A · Foundations · Lesson 03</p>
+  <h1>Asynchronous JavaScript: promises, async/await, fetch</h1>
+  <p class="meta"><span class="badge beginner">Beginner</span><span>⏱ about 45 minutes</span><span>Needs: Lesson 02</span></p>
+  <p class="lead">Almost everything interesting in a full-stack app takes time: asking the database, calling the API,
+  loading a script from Google, reading a file. JavaScript handles waiting without freezing, using
+  <strong>promises</strong> and <strong>async/await</strong>. Understanding them removes half of all beginner bugs.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>Why JavaScript does not stop and wait, in plain words (the event loop).</li>
+    <li>How callbacks led to promises, and promises to <code>async</code>/<code>await</code>.</li>
+    <li>How to handle failures with <code>try</code> / <code>catch</code> / <code>finally</code>.</li>
+    <li>How to run several tasks at once with <code>Promise.all</code> and race them with <code>Promise.race</code>.</li>
+    <li>How <code>fetch</code> works, and how to cancel work with <code>AbortController</code>.</li>
+    <li>What an async generator is (used to stream the backup file).</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="event-loop">1. Why JavaScript does not wait</h2>
+<p>JavaScript runs your code on <strong>one thread</strong>: it does one thing at a time. If it stopped and waited 200 ms
+for every database answer, a server could serve only five requests a second, and a web page would freeze on every
+click.</p>
+<p>So slow work (network, disk, timers) is handed to the system. JavaScript continues with other code. When the slow
+work finishes, its follow-up code is put in a queue, and the <strong>event loop</strong> runs it as soon as JavaScript is free.</p>
+
+<div class="analogy">
+  A café with one barista. She takes your order, starts the coffee machine, and takes the next order while the
+  machine runs. When the machine beeps, she finishes your cup. She never stands and stares at the machine — but she
+  also never makes two things at the very same moment.
+</div>
+
+<div class="example">
+  <div class="example-title">Example — the order of output surprises everyone once</div>
+<pre><code class="language-js">console.log('1. order taken');
+setTimeout(() =&gt; console.log('3. coffee ready'), 0);
+console.log('2. next customer');
+
+// Output:
+// 1. order taken
+// 2. next customer
+// 3. coffee ready     ← even with a delay of 0 ms</code></pre>
+  <div class="explain"><p><code>setTimeout</code> puts its callback in the queue. The queue is only processed when the
+  current code has finished, so line 3 prints last.</p></div>
+</div>
+
+<h2 id="promises">2. From callbacks to promises</h2>
+<p>The oldest style was the <strong>callback</strong>: “call this function when you are done”. With several steps in a
+row, callbacks nest deeper and deeper and errors are easy to lose.</p>
+<p>A <strong>promise</strong> is an object that represents a result that will arrive later. It is in one of three states:</p>
+<div class="flow">
+  <div class="step">pending <small>still working</small></div>
+  <div class="arrow">→</div>
+  <div class="step">fulfilled <small>has a value</small></div>
+  <div class="arrow">or</div>
+  <div class="step">rejected <small>has an error</small></div>
+</div>
+
+<div class="example">
+  <div class="example-title">Example — creating and using a promise</div>
+<pre><code class="language-js">function wait(ms) {
+  return new Promise((resolve) =&gt; {
+    setTimeout(() =&gt; resolve(`waited ${ms} ms`), ms);
+  });
+}
+
+wait(500)
+  .then((message) =&gt; console.log(message))      // runs when fulfilled
+  .catch((error) =&gt; console.log('failed', error)) // runs when rejected
+  .finally(() =&gt; console.log('done either way'));  // always runs</code></pre>
+  <div class="explain"><p><code>new Promise((resolve, reject) =&gt; ...)</code> wraps old callback-style work.
+  <code>.then</code> receives the value, <code>.catch</code> the error, <code>.finally</code> runs in both cases. You will rarely
+  write <code>new Promise</code> yourself; libraries return promises for you.</p></div>
+</div>
+
+<h3>In this project: wrapping a script load in a promise</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/auth/googleIdentity.ts">WebApp/src/features/auth/googleIdentity.ts</a> · lines 64–82</figcaption>
+<pre><code class="language-ts">  const promise = new Promise&lt;GoogleIdentityApi&gt;((resolve, reject) =&gt; {
+    const script = document.createElement('script');
+    script.src = `${GOOGLE_IDENTITY_SCRIPT_URL}?hl=${language}`;
+    script.async = true;
+    script.setAttribute(SCRIPT_MARKER, '');
+    const fail = (): void =&gt; {
+      script.remove();
+      if (loaded?.promise === promise) loaded = undefined;
+      reject(new Error('Google Identity Services could not be loaded'));
+    };
+    script.onload = () =&gt; {
+      if (window.google === undefined) fail();
+      else resolve(window.google);
+    };
+    script.onerror = fail;
+    document.head.append(script);
+  });
+  loaded = { language, promise };
+  return promise;</code></pre>
+  <div class="explain">
+    <p>The browser reports a script load with two callbacks, <code>onload</code> and <code>onerror</code>. This code turns them
+    into one promise: success calls <code>resolve</code>, failure calls <code>reject</code>. The promise is also saved in
+    <code>loaded</code>, so a second caller for the same language gets the same promise instead of loading the script
+    twice. Lesson 28 covers the rest of Google sign-in.</p>
+  </div>
+</figure>
+
+<h3>In this project: <code>.finally</code></h3>
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/app/_layout.tsx">MobileApp/src/app/_layout.tsx</a> · lines 17–27</figcaption>
+<pre><code class="language-tsx">export default function RootLayout() {
+  const [languageReady, setLanguageReady] = useState(false);
+
+  useEffect(() =&gt; {
+    void restoreLanguageHint().finally(() =&gt; {
+      setLanguageReady(true);
+      void SplashScreen.hideAsync();
+    });
+  }, []);
+
+  if (!languageReady) return null;</code></pre>
+  <div class="explain"><p>When the phone app starts, it reads the last-used language from storage (a slow, async
+  step). Whether that works or fails, the splash screen must disappear — so the code uses <code>.finally</code>, not
+  <code>.then</code>. If it used <code>.then</code>, a storage error would leave the app stuck on the splash screen
+  forever. <code>void</code> tells the linter “I know this returns a promise and I am not awaiting it, on purpose”.</p></div>
+</figure>
+
+<h2 id="async-await">3. async / await: promises that read like normal code</h2>
+<p><code>await</code> pauses <em>this function</em> until the promise settles, and gives you its value. Other code keeps
+running in the meantime. You can only use <code>await</code> inside a function marked <code>async</code>, and an
+<code>async</code> function always returns a promise.</p>
+
+<div class="compare">
+  <div class="bad"><div class="label">.then chains (harder to read)</div>
+<pre><code class="language-js">function loadWord(id) {
+  return fetch(`/api/v1/vocabularies/${id}`)
+    .then((res) =&gt; res.json())
+    .then((body) =&gt; body.data.word);
+}</code></pre></div>
+  <div class="good"><div class="label">async / await (reads top to bottom)</div>
+<pre><code class="language-js">async function loadWord(id) {
+  const res = await fetch(`/api/v1/vocabularies/${id}`);
+  const body = await res.json();
+  return body.data.word;
+}</code></pre></div>
+</div>
+
+<h3>Errors: try / catch / finally</h3>
+<p>When an awaited promise is rejected, <code>await</code> <strong>throws</strong>. You handle it with <code>try</code> /
+<code>catch</code>, exactly like a normal error. <code>finally</code> runs whatever happened — perfect for clean-up.</p>
+
+<div class="example">
+  <div class="example-title">Example — handling failure</div>
+<pre><code class="language-js">async function safeLoad() {
+  try {
+    const res = await fetch('http://127.0.0.1:9/nothing-here');  // nothing listens on port 9
+    return await res.json();
+  } catch (error) {
+    console.log('Could not reach the server:', error.message);
+    return null;
+  } finally {
+    console.log('hide the loading spinner');
+  }
+}
+safeLoad();</code></pre>
+</div>
+
+<div class="callout warn">
+  <span class="callout-title">The forgotten await</span>
+  <p>Without <code>await</code>, you get the <em>promise</em>, not the value. <code>const body = res.json();</code> gives a
+  pending promise, and <code>body.data</code> is <code>undefined</code>. Worse, if that promise is rejected, no
+  <code>catch</code> sees it. The project’s lint rule <code>no-floating-promises</code> reports every promise that is neither
+  awaited nor marked with <code>void</code> (Lesson 05 shows how to run the linter).</p>
+</div>
+
+<h2 id="parallel">4. Running tasks at the same time: Promise.all and Promise.race</h2>
+<p>Two <code>await</code>s in a row run one <em>after</em> the other. When the tasks do not depend on each other, start them
+together and wait for both with <code>Promise.all</code>. It gives back an array of results in the same order, and
+rejects as soon as one of them rejects.</p>
+
+<div class="example">
+  <div class="example-title">Example — sequential vs parallel</div>
+<pre><code class="language-js">const wait = (ms, value) =&gt; new Promise((resolve) =&gt; setTimeout(() =&gt; resolve(value), ms));
+
+console.time('sequential');
+const a = await wait(300, 'settings');
+const b = await wait(300, 'words');
+console.timeEnd('sequential');        // about 600 ms
+
+console.time('parallel');
+const [c, d] = await Promise.all([wait(300, 'settings'), wait(300, 'words')]);
+console.timeEnd('parallel');          // about 300 ms
+console.log(c, d);                    // settings words</code></pre>
+  <div class="explain"><p>Top-level <code>await</code> works in the browser console and in Node’s prompt. Note the array
+  destructuring (Lesson 02) on the results.</p></div>
+</div>
+
+<h3>In this project</h3>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/review/review.service.ts">Backend/src/modules/review/review.service.ts</a> · lines 74–78</figcaption>
+<pre><code class="language-ts">    async getOptions(userId) {
+      const [{ reviewGroupSize }, candidates] = await Promise.all([
+        settings.get(userId),
+        repository.listCandidates(userId),
+      ]);</code></pre>
+  <div class="explain"><p>The review options need the user’s settings <em>and</em> their word list. The two database
+  queries are independent, so they run at the same time. The first result is destructured further to pick
+  <code>reviewGroupSize</code> straight out of the settings object.</p></div>
+</figure>
+
+<p><code>Promise.race</code> settles as soon as the <em>first</em> promise settles. The health check uses it to put a time
+limit on the database ping:</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/health/health.service.ts">Backend/src/modules/health/health.service.ts</a> · lines 42–55</figcaption>
+<pre><code class="language-ts">/** true if the promise resolves before the timeout; false if it rejects or is too slow. */
+async function resolvesWithin(promise: Promise&lt;unknown&gt;, timeoutMs: number): Promise&lt;boolean&gt; {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise&lt;false&gt;((resolve) =&gt; {
+    timer = setTimeout(() =&gt; {
+      resolve(false);
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([promise.then(() =&gt; true).catch(() =&gt; false), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}</code></pre>
+  <div class="explain">
+    <p>Read it step by step:</p>
+    <ol>
+      <li><code>timeout</code> is a promise that becomes <code>false</code> after <code>timeoutMs</code>.</li>
+      <li><code>promise.then(() =&gt; true).catch(() =&gt; false)</code> turns the ping into “true if it worked, false if it
+        failed” — it can never reject.</li>
+      <li><code>Promise.race</code> takes whichever answers first.</li>
+      <li><code>finally</code> clears the timer in every case, so no forgotten timer keeps running.</li>
+    </ol>
+    <p>The result: <code>/health</code> always answers quickly, even when the database hangs.</p>
+  </div>
+</figure>
+
+<h2 id="fetch">5. fetch: talking HTTP from JavaScript</h2>
+<p><code>fetch(url, options)</code> returns a promise of a <code>Response</code>. Two facts trip up every beginner:</p>
+<ol>
+  <li><strong><code>fetch</code> does not reject on 404 or 500.</strong> It only rejects when there is no response at all
+    (server down, wrong address, CORS block). You must check <code>response.ok</code> or <code>response.status</code> yourself.</li>
+  <li><strong>The body is read separately</strong>, and that is async too: <code>await response.json()</code>.</li>
+</ol>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/shared/api/httpClient.ts">WebApp/src/shared/api/httpClient.ts</a> · lines 39–61</figcaption>
+<pre><code class="language-ts">export async function apiRequest&lt;T&gt;(
+  path: string,
+  { method = 'GET', query, body, signal }: RequestOptions = {},
+): Promise&lt;ApiResponse&lt;T&gt;&gt; {
+  const { url, response } = await send(path, { method, query, body, signal });
+
+  if (response.status === 204) {
+    return { data: undefined as T };
+  }
+
+  const payload: unknown = await response.json().catch(() =&gt; undefined);
+
+  if (!response.ok) throw toApiError(response, payload);
+
+  if (!isSuccessEnvelope(payload)) {
+    throw new ApiError({
+      kind: 'invalid-response',
+      status: response.status,
+      message: `Unexpected response from ${url}`,
+    });
+  }
+  return payload as ApiResponse&lt;T&gt;;
+}</code></pre>
+  <div class="explain">
+    <p>Every request in the WebApp goes through this function. You can see both facts handled:</p>
+    <ul>
+      <li><code>204 No Content</code> has no body, so it returns before trying to read one.</li>
+      <li><code>response.json().catch(() =&gt; undefined)</code>: if the body is not JSON (for example an HTML error page from a
+        proxy), it becomes <code>undefined</code> instead of crashing.</li>
+      <li><code>if (!response.ok) throw ...</code>: a 4xx/5xx is turned into an exception <em>on purpose</em>, so callers use
+        normal <code>try</code>/<code>catch</code>.</li>
+    </ul>
+    <p>The network failure case (fetch itself rejecting) is handled inside <code>send</code>, which you saw in Lesson 01.</p>
+  </div>
+</figure>
+
+<h2 id="abort">6. Cancelling work: AbortController and AbortSignal</h2>
+<p>Sometimes you start async work and then stop caring about the result: the user typed another letter in Search, or
+left the page. An <strong><code>AbortController</code></strong> lets you say “never mind”. You pass its
+<code>signal</code> to the work; calling <code>abort()</code> cancels it.</p>
+
+<div class="example">
+  <div class="example-title">Example — cancel a fetch</div>
+<pre><code class="language-js">const controller = new AbortController();
+const request = fetch('https://example.com', { signal: controller.signal });
+controller.abort();          // changed our mind
+
+try {
+  await request;
+} catch (error) {
+  console.log(error.name);   // AbortError
+}</code></pre>
+  <div class="explain"><p>That is why <code>send</code> in <code>httpClient.ts</code> re-throws an <code>AbortError</code> unchanged
+  (line 116): a cancelled request is not a network failure and must not show an error message. TanStack Query
+  (Lesson 19) passes a signal for you and aborts outdated requests.</p></div>
+</div>
+
+<h3>In this project: a signal for your own async work</h3>
+<p>A signal is not only for <code>fetch</code>. Any async function can accept one and check <code>signal.aborted</code>:</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/auth/googleIdentity.ts">WebApp/src/features/auth/googleIdentity.ts</a> · lines 111–119</figcaption>
+<pre><code class="language-ts">export async function renderGoogleButton({
+  clientId,
+  container,
+  language,
+  onCredential,
+  signal,
+}: RenderGoogleButtonOptions): Promise&lt;() =&gt; void&gt; {
+  const api = await loadGoogleIdentity(language);
+  if (signal?.aborted === true) return () =&gt; undefined;</code></pre>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/auth/components/GoogleSignIn.tsx">WebApp/src/features/auth/components/GoogleSignIn.tsx</a> · lines 37–71</figcaption>
+<pre><code class="language-tsx">  useEffect(() =&gt; {
+    const container = containerRef.current;
+    if (container === null) return undefined;
+
+    // Aborted on cleanup. React (StrictMode in development) can clean up and run this effect
+    // again before Google's script has loaded; the cancelled run must not draw a button.
+    const cancelled = new AbortController();
+    let teardown: (() =&gt; void) | undefined;
+    renderGoogleButton({
+      ...
+      signal: cancelled.signal,
+    }).then(
+      (remove) =&gt; {
+        if (cancelled.signal.aborted) {
+          remove();
+          return;
+        }
+        teardown = remove;
+        setLoadFailed(false);
+      },
+      () =&gt; {
+        if (!cancelled.signal.aborted) setLoadFailed(true);
+      },
+    );
+
+    return () =&gt; {
+      cancelled.abort();
+      teardown?.();
+    };
+  }, [clientId, language]);</code></pre>
+  <div class="explain">
+    <p>This fixed a real bug: the login page showed “or” but no Google button. In development React runs each effect
+    twice (StrictMode, Lesson 17). The first run was cancelled, but its async work finished later and wiped the
+    button of the second run. Now each run has its own <code>AbortController</code>; when React cleans up, it calls
+    <code>abort()</code>, and the late result is thrown away. Note <code>.then(onSuccess, onFailure)</code>: the second
+    argument handles rejection, like a <code>.catch</code>.</p>
+  </div>
+</figure>
+
+<h2 id="generators">7. Async generators (a peek ahead)</h2>
+<p>A normal function returns one value. A <strong>generator</strong> (<code>function*</code>) can <code>yield</code> many values,
+one at a time, pausing in between. An <strong>async generator</strong> (<code>async function*</code>) can also
+<code>await</code> between them. You read one with <code>for await ... of</code>.</p>
+
+<div class="example">
+  <div class="example-title">Example — producing values one at a time</div>
+<pre><code class="language-js">async function* countSlowly() {
+  for (let i = 1; i &lt;= 3; i++) {
+    await new Promise((r) =&gt; setTimeout(r, 300));
+    yield i;
+  }
+}
+
+for await (const n of countSlowly()) {
+  console.log(n);   // 1 ... 2 ... 3, each after 300 ms
+}</code></pre>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/backup/backup.service.ts">Backend/src/modules/backup/backup.service.ts</a> · lines 106–127 (shortened)</figcaption>
+<pre><code class="language-ts">      // One record at a time, so only one image is in memory at once.
+      async function* chunks(): AsyncGenerator&lt;string&gt; {
+        yield `{"version":${String(BACKUP_FORMAT_VERSION)},"exportedAt":${JSON.stringify(exportedAt.toISOString())},"vocabularies":[`;
+        for (const [position, record] of records.entries()) {
+          const entry = {
+            id: record.id,
+            word: record.word,
+            ...
+            image: await exportImage(record),
+          };
+          yield `${position === 0 ? '' : ','}${JSON.stringify(entry)}`;
+        }
+        yield ']}';
+      }</code></pre>
+  <div class="explain"><p>A backup with hundreds of images could be very large. Instead of building one giant string,
+  the export yields the JSON piece by piece, and the route streams each piece to the browser as it is produced
+  (<a href="../../Backend/src/modules/backup/backup.routes.ts">backup.routes.ts</a>, line 31). Lesson 29 explains streaming
+  in detail.</p></div>
+</figure>
+
+<h2 id="mistakes">Common mistakes</h2>
+<table>
+  <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+  <tr><td>Forgetting <code>await</code></td><td>You get a pending promise; errors are lost</td><td>Await it, or mark it <code>void</code> on purpose; the linter catches this</td></tr>
+  <tr><td>Expecting <code>fetch</code> to throw on 404/500</td><td>Error responses are treated as success</td><td>Check <code>response.ok</code>, as <code>apiRequest</code> does</td></tr>
+  <tr><td>Two independent <code>await</code>s in a row</td><td>The page is twice as slow as needed</td><td><code>Promise.all</code></td></tr>
+  <tr><td>Async work in a React effect without cancellation</td><td>A late result overwrites newer state; in this project the Google button disappeared</td><td>An <code>AbortController</code> per effect run, aborted in the cleanup</td></tr>
+  <tr><td>Showing an error for an aborted request</td><td>The user sees “cannot reach the server” while typing</td><td>Treat <code>AbortError</code> as “ignore”</td></tr>
+  <tr><td>Using <code>.then</code> where clean-up must always happen</td><td>A failure leaves a spinner or splash screen up forever</td><td><code>finally</code></td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> Run the café example in the console. Then add a second
+      <code>setTimeout</code> with 0 ms before the first. In which order do they print?</li>
+    <li><span class="task-level">Easy</span> With the backend running, write an <code>async</code> function in the console that
+      fetches <code>http://127.0.0.1:3000/api/v1/health</code> and returns <code>body.data.time</code>.</li>
+    <li><span class="task-level">Medium</span> Fetch <code>http://127.0.0.1:3000/api/v1/nothing</code>. Does
+      <code>fetch</code> reject? Print <code>response.status</code> and the error <code>code</code> from the body.</li>
+    <li><span class="task-level">Medium</span> Write your own <code>resolvesWithin(promise, ms)</code> in plain JavaScript and
+      test it with a promise that takes 100 ms and one that takes 2000 ms, with a limit of 500 ms.</li>
+    <li><span class="task-level">Challenge</span> Write a function that fetches the health endpoint but gives up after
+      50 ms, using <code>AbortController</code> and <code>setTimeout</code>. Stop the backend and try again: which error do you
+      get in each case?</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>Why does <code>setTimeout(fn, 0)</code> not run <code>fn</code> immediately?</summary>
+    <p>The callback goes into a queue. The event loop only runs it after the code that is currently running has
+    finished.</p></details>
+  <details><summary>What does an <code>async</code> function return?</summary>
+    <p>Always a promise. If the function returns <code>5</code>, callers get a promise that is fulfilled with 5; if it
+    throws, the promise is rejected.</p></details>
+  <details><summary>The API answers <code>422</code>. Does <code>fetch</code> reject?</summary>
+    <p>No. Any HTTP answer fulfils the promise. <code>fetch</code> rejects only when no response arrives. Check
+    <code>response.ok</code> (false for 4xx and 5xx).</p></details>
+  <details><summary>When would you use <code>Promise.all</code> instead of two <code>await</code>s?</summary>
+    <p>When the two tasks do not depend on each other’s result. They then run at the same time, like settings and
+    candidates in <code>review.service.ts</code>.</p></details>
+  <details><summary>Why does <code>restoreLanguageHint()</code> use <code>.finally</code> and not <code>.then</code>?</summary>
+    <p>The splash screen must hide even if reading the stored language fails. <code>.then</code> would skip that on failure
+    and leave the app stuck.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>JavaScript runs one thing at a time; slow work finishes later and its follow-up runs from a queue.</li>
+    <li>A promise is a future value: pending, then fulfilled or rejected. <code>async</code>/<code>await</code> lets you write it
+      top to bottom, with <code>try</code>/<code>catch</code>/<code>finally</code> for failures and clean-up.</li>
+    <li><code>Promise.all</code> runs independent work together; <code>Promise.race</code> takes the first to finish (a timeout).</li>
+    <li><code>fetch</code> rejects only when there is no response; check the status yourself.</li>
+    <li><code>AbortController</code> cancels work whose result you no longer want — essential inside React effects.</li>
+    <li>Async generators produce data piece by piece, which lets the backup export stream.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

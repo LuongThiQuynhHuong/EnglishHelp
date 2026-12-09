@@ -22,9 +22,9 @@
 | Token stored as a hash | [sessionToken.ts:11](../Backend/src/modules/auth/sessionToken.ts#L11) | `generateSessionToken` / `hashSessionToken` |
 | Cookie flags | [cookies.ts:28](../Backend/src/modules/auth/cookies.ts#L28) | `HttpOnly`, `SameSite=Lax`, `Secure` |
 | Origin check | [originCheck.ts:15](../Backend/src/middleware/originCheck.ts#L15) | Safe methods and "no Origin header" pass |
-| Middleware order | [app.ts:172](../Backend/src/app.ts#L172) | `/auth` router first, then `router.use(requireAuth)` |
+| Middleware order | [app.ts:174](../Backend/src/app.ts#L174) | `/auth` router first, then `router.use(requireAuth)` |
 | Sliding session | [auth.service.ts:166](../Backend/src/modules/auth/auth.service.ts#L166) | `authenticate` extends the session once per interval |
-| First account adopts old data | [auth.repository.ts:61](../Backend/src/modules/auth/auth.repository.ts#L61) | Advisory lock, then `UPDATE … WHERE user_id IS NULL` |
+| First account adopts old data | [auth.repository.ts:62](../Backend/src/modules/auth/auth.repository.ts#L62) | Advisory lock, then `UPDATE … WHERE user_id IS NULL` |
 | Why `user_id` stays nullable | [migration.sql](../Backend/prisma/migrations/20261207140000_add_users_and_ownership/migration.sql) | The header comment |
 | Every query takes `userId` | [vocabulary.repository.ts:29](../Backend/src/modules/vocabulary/vocabulary.repository.ts#L29) | `userId` is the first parameter |
 | Two users cannot see each other | [isolation.int.test.ts](../Backend/tests/integration/isolation.int.test.ts) | Every endpoint, two accounts |

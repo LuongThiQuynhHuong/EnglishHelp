@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>English Helper — Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="home">
+
+<section class="hero">
+  <p class="crumb">A beginner-to-advanced course built on a real project</p>
+  <h1>Learn full-stack development with English Helper</h1>
+  <p class="lead">
+    English Helper is a vocabulary app with a <strong>PostgreSQL</strong> database, an
+    <strong>Express + Node.js</strong> API, a <strong>React</strong> web app and a
+    <strong>React Native</strong> phone app. This course teaches each technology from zero, then shows
+    you exactly where and why this project uses it — with real code you can open, change and break.
+  </p>
+</section>
+
+<div class="overall" role="progressbar" aria-label="Course progress"><div id="overall-bar"></div></div>
+<p class="meta"><span id="overall-text"></span> · <a href="#" id="reset-progress">reset progress</a></p>
+
+<h2>How the pieces fit together</h2>
+<div class="arch">
+  <div class="row">
+    <div class="step">WebApp · React<small>runs in the browser · port 5173</small></div>
+    <div class="step">MobileApp · React Native<small>runs on the phone · Expo</small></div>
+  </div>
+  <div class="arrow">▼ HTTP requests with JSON · <code>/api/v1/…</code> ▲</div>
+  <div class="row">
+    <div class="step">Backend · Express on Node.js<small>port 3000 · routes → controllers → services → repositories</small></div>
+  </div>
+  <div class="arrow">▼ SQL, written for us by Prisma ▲</div>
+  <div class="row">
+    <div class="step db">PostgreSQL<small>runs in Docker · the single source of truth</small></div>
+  </div>
+</div>
+<p>That is the <strong>PERN</strong> stack: <strong>P</strong>ostgreSQL, <strong>E</strong>xpress, <strong>R</strong>eact, <strong>N</strong>ode.js — plus React Native for mobile.</p>
+
+<h2>Your learning path</h2>
+<div class="roadmap">
+  <span class="stop">A · Foundations</span><span class="arrow">→</span>
+  <span class="stop">B · Backend</span><span class="arrow">→</span>
+  <span class="stop">C · React</span><span class="arrow">→</span>
+  <span class="stop">D · Advanced</span><span class="arrow">→</span>
+  <span class="stop">E · Mobile</span><span class="arrow">→</span>
+  <span class="stop">F · Mastery</span>
+</div>
+
+<div class="callout tip">
+  <span class="callout-title">How to study each lesson</span>
+  <ol>
+    <li><strong>Read the concept</strong> and run the small example yourself (Node or the browser console is enough).</li>
+    <li><strong>Open the real file</strong> shown under “In this project”. Every code box names the file and line.</li>
+    <li><strong>Do the practice tasks</strong>. Breaking code on purpose and watching a test fail is the fastest way to learn.</li>
+    <li><strong>Answer “Check yourself”</strong> before opening the answers, then mark the lesson complete.</li>
+  </ol>
+</div>
+
+<div class="callout note">
+  <span class="callout-title">Before you start</span>
+  <p>You need Node.js 22.12 or newer, npm, Docker Desktop and VS Code. Lesson 05 walks you through running the
+  backend and the web app. Part E needs the Android SDK and an emulator; you can read it before you install those.</p>
+  <p>This course is built on top of the shorter <a href="../README.md">learning notes</a>; the
+  <a href="../troubleshooting.md">troubleshooting index</a> is still the quickest place to look up an error message.</p>
+</div>
+
+<div class="parts" id="parts"></div>
+
+</main>
+</div>
+</body>
+</html>

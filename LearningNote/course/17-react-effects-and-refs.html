@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>17 · Effects, refs and custom hooks — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="17-react-effects-and-refs">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part C · Frontend: React WebApp · Lesson 17</p>
+  <h1>Effects, refs and custom hooks</h1>
+  <p class="meta"><span class="badge intermediate">Intermediate</span><span>⏱ about 60 minutes</span><span>Needs: Lesson 16</span></p>
+  <p class="lead">Rendering must be pure: given the same props and state, a component returns the same JSX and
+  changes nothing else. But apps also need to <em>do</em> things — set the tab title, listen to the window, load a
+  script, start a timer. <strong>Effects</strong> are where that happens, and <strong>refs</strong> hold values React
+  should not redraw for. These two tools caused most of the real bugs in this WebApp, so this lesson shows each bug
+  and its fix.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>When to use <code>useEffect</code> (and when not to).</li>
+    <li>How the dependency array and the cleanup function work.</li>
+    <li>Why React runs effects twice in development (<code>StrictMode</code>) and how to write effects that survive it.</li>
+    <li>What <code>useRef</code> is for: DOM elements and values that must not trigger a render.</li>
+    <li>How to guard effects against loops and repeated runs, with real examples.</li>
+    <li>How to write your own hooks, and the rules every hook must follow.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="what">1. Effects synchronise with the outside world</h2>
+<p><code>useEffect(fn, deps)</code> tells React: “after you have put this render on the screen, run <code>fn</code>”.
+Use it to keep something <strong>outside React</strong> in step with your props and state: the document title, a
+browser event listener, a timer, a third-party widget.</p>
+
+<div class="example">
+  <div class="example-title">Example — keep the tab title in sync</div>
+<pre><code class="language-tsx">import { useEffect, useState } from 'react';
+
+function Inbox() {
+  const [unread, setUnread] = useState(3);
+
+  useEffect(() =&gt; {
+    document.title = `(${unread}) English Helper`;
+  }, [unread]);                       // run again only when `unread` changes
+
+  return &lt;button onClick={() =&gt; setUnread(0)}&gt;Mark all read&lt;/button&gt;;
+}</code></pre>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/shared/components/Page.tsx">WebApp/src/shared/components/Page.tsx</a> · lines 20–27</figcaption>
+<pre><code class="language-tsx">export function Page({ title, extra, children }: PageProps) {
+  const { t } = useTranslation();
+  const headingId = useId();
+  const documentTitle = t('common.documentTitle', { page: title });
+
+  useEffect(() =&gt; {
+    document.title = documentTitle;
+  }, [documentTitle]);</code></pre>
+  <div class="explain">
+    <p>The same idea in the project: every page’s title becomes the browser tab title, and it follows a language change
+    because <code>documentTitle</code> is a dependency.</p>
+  </div>
+</figure>
+
+<div class="callout warn">
+  <span class="callout-title">You often don’t need an effect</span>
+  If you only want to <em>compute</em> something from props or state, compute it during render (Lesson 16, “derive,
+  don’t store”). An effect that sets state from other state costs an extra render and can loop. The search page
+  resets its page number without any effect for exactly that reason.
+</div>
+
+<h2 id="deps">2. The dependency array</h2>
+<table>
+  <tr><th>You write</th><th>The effect runs</th></tr>
+  <tr><td><code>useEffect(fn)</code></td><td>After <em>every</em> render (rarely what you want)</td></tr>
+  <tr><td><code>useEffect(fn, [])</code></td><td>Once after the component appears (“mount”)</td></tr>
+  <tr><td><code>useEffect(fn, [a, b])</code></td><td>After mount, and again whenever <code>a</code> or <code>b</code> changed (compared with <code>Object.is</code>)</td></tr>
+</table>
+<p>The rule: <strong>list every value from the component that the effect reads.</strong> The lint rule
+<code>react-hooks/exhaustive-deps</code> checks this for you. Leaving one out means the effect keeps using an old value.</p>
+
+<div class="callout note">
+  <span class="callout-title">Identity matters</span>
+  Objects and functions created during render are <em>new</em> on every render, so as dependencies they make the effect
+  run every time. That is the root of two real bugs below (the search URL loop and the double dialog).
+</div>
+
+<h2 id="cleanup">3. Cleanup: undo what the effect did</h2>
+<p>An effect can return a function. React calls it before running the effect again and when the component disappears
+(“unmount”). Anything you start — a timer, a listener, a subscription — you stop in the cleanup.</p>
+
+<div class="example">
+  <div class="example-title">Example — a clock that stops when it leaves the screen</div>
+<pre><code class="language-tsx">function Clock() {
+  const [now, setNow] = useState(() =&gt; new Date());
+
+  useEffect(() =&gt; {
+    const id = setInterval(() =&gt; setNow(new Date()), 1000);
+    return () =&gt; clearInterval(id);          // cleanup
+  }, []);
+
+  return &lt;p&gt;{now.toLocaleTimeString()}&lt;/p&gt;;
+}</code></pre>
+  <div class="explain"><p>Without the cleanup, every time <code>Clock</code> is shown again a new interval starts and the old
+  ones keep running forever — a memory leak, and “setState on an unmounted component”.</p></div>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/hooks/useLeaveReviewGuard.ts">WebApp/src/features/review/hooks/useLeaveReviewGuard.ts</a> · lines 51–60</figcaption>
+<pre><code class="language-ts">  useEffect(() =&gt; {
+    if (!active) return;
+    const warn = (event: BeforeUnloadEvent) =&gt; {
+      event.preventDefault();
+    };
+    window.addEventListener('beforeunload', warn);
+    return () =&gt; {
+      window.removeEventListener('beforeunload', warn);
+    };
+  }, [active]);</code></pre>
+  <div class="explain">
+    <p>While a review is in progress (<code>active</code>), closing or reloading the tab asks for confirmation. When the
+    session ends, <code>active</code> becomes <code>false</code>: React runs the cleanup (listener removed) and the new effect
+    returns early. Add and remove always come as a pair. The debounce hook from Lesson 16 does the same with
+    <code>clearTimeout</code>.</p>
+  </div>
+</figure>
+
+<h2 id="strictmode">4. StrictMode runs effects twice — on purpose</h2>
+<p>In development, <code>&lt;StrictMode&gt;</code> (in <a href="../../WebApp/src/main.tsx">main.tsx</a>) mounts each component,
+immediately unmounts it, and mounts it again. So every effect runs, cleans up, and runs again. This simulates real
+situations (leaving and returning to a page) and exposes effects whose cleanup is missing or wrong. Production
+builds run effects once.</p>
+
+<pre class="diagram">
+development:   mount → effect ▶ cleanup ◀ → effect ▶          (a bug shows up here)
+production:    mount → effect ▶
+</pre>
+
+<h3>The real bug: the Google button that disappeared</h3>
+<p>The login page draws Google’s sign-in button, which needs Google’s script to load first — an <em>asynchronous</em> step
+started in an effect. In the first version, the login page showed “or” but no button (Phase 10b). Under StrictMode,
+the first run was cancelled, but when the script finished loading, its late cleanup wiped the button drawn by the
+second run.</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/auth/components/GoogleSignIn.tsx">WebApp/src/features/auth/components/GoogleSignIn.tsx</a> · lines 37–71</figcaption>
+<pre><code class="language-tsx">  useEffect(() =&gt; {
+    const container = containerRef.current;
+    if (container === null) return undefined;
+
+    // Aborted on cleanup. React (StrictMode in development) can clean up and run this effect
+    // again before Google's script has loaded; the cancelled run must not draw a button.
+    const cancelled = new AbortController();
+    let teardown: (() =&gt; void) | undefined;
+    renderGoogleButton({
+      clientId,
+      container,
+      language,
+      onCredential: (credential) =&gt; {
+        loginRef.current({ credential });
+      },
+      signal: cancelled.signal,
+    }).then(
+      (remove) =&gt; {
+        if (cancelled.signal.aborted) {
+          remove();
+          return;
+        }
+        teardown = remove;
+        setLoadFailed(false);
+      },
+      () =&gt; {
+        if (!cancelled.signal.aborted) setLoadFailed(true);
+      },
+    );
+
+    return () =&gt; {
+      cancelled.abort();
+      teardown?.();
+    };
+  }, [clientId, language]);</code></pre>
+  <div class="explain">
+    <p>The pattern for <strong>async work in an effect</strong>: create an <code>AbortController</code> per run, pass its
+    <code>signal</code> to the async function, and abort it in the cleanup. When the promise finishes, check
+    <code>signal.aborted</code> before touching the screen. The fix also gave each call its <em>own</em> holder element
+    (<a href="../../WebApp/src/features/auth/googleIdentity.ts">googleIdentity.ts</a>, lines 132–135), so one teardown can only
+    remove its own button. A test that renders with StrictMode reproduced the bug before the fix.</p>
+  </div>
+</figure>
+
+<h2 id="refs">5. Refs: memory that does not cause a render</h2>
+<p><code>useRef(initial)</code> returns an object <code>{ current: initial }</code> that React keeps for the whole life of
+the component. Changing <code>ref.current</code> does <strong>not</strong> render again. Two uses:</p>
+<table>
+  <tr><th>Use</th><th>Example</th></tr>
+  <tr><td>Point to a DOM element</td><td><code>const containerRef = useRef&lt;HTMLDivElement&gt;(null);</code> … <code>&lt;div ref={containerRef} /&gt;</code> — Google draws into it</td></tr>
+  <tr><td>Remember a value between renders without showing it</td><td>“Is a request already running?”, “Did I already ask?”, “What did I last write?”</td></tr>
+</table>
+
+<div class="compare">
+  <div class="bad"><div class="label">State: shown on screen, re-renders</div>
+<pre><code class="language-tsx">const [count, setCount] = useState(0);
+// use for things the user sees</code></pre></div>
+  <div class="good"><div class="label">Ref: hidden, instant, no re-render</div>
+<pre><code class="language-tsx">const inFlight = useRef(false);
+// use for flags and bookkeeping</code></pre></div>
+</div>
+
+<h3>In this project: stopping a double submit</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/hooks/useSubmitReview.ts">WebApp/src/features/review/hooks/useSubmitReview.ts</a> · lines 13–47</figcaption>
+<pre><code class="language-ts">/**
+ * Submits the active session once. A ref guards against a double click that lands before React
+ * re-renders the disabled button; the backend's submissionId idempotency is the second line of
+ * defense. A failed submit keeps the session (and its submissionId), so Retry is safe.
+ */
+export function useSubmitReview(): () =&gt; Promise&lt;void&gt; {
+  const { state, dispatch } = useReviewSession();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const invalidate = useInvalidate();
+  const inFlight = useRef(false);
+
+  return useCallback(async () =&gt; {
+    if (state.status !== 'active' || inFlight.current) return;
+    inFlight.current = true;
+    dispatch({ type: 'submitStarted' });
+    try {
+      ...
+    } catch (error) {
+      dispatch({ type: 'submitFailed', error });
+    } finally {
+      inFlight.current = false;
+    }
+  }, [state, dispatch, navigate, queryClient, invalidate]);
+}</code></pre>
+  <div class="explain">
+    <p>The button is also disabled while submitting, but that happens on the <em>next</em> render. A fast double click can
+    arrive before it. The ref changes <em>immediately</em>, so the second click returns at once. (The backend also
+    refuses to count one session twice — Lesson 25.) <code>useCallback</code> keeps the same function between renders
+    unless a dependency changes.</p>
+  </div>
+</figure>
+
+<h3>Keeping the latest value for a long-lived callback</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/auth/components/GoogleSignIn.tsx">WebApp/src/features/auth/components/GoogleSignIn.tsx</a> · lines 30–35</figcaption>
+<pre><code class="language-tsx">  // The button is drawn once per language, not once per render: the callback it holds must stay
+  // valid, so it calls the latest `login` through this ref.
+  const loginRef = useRef(login);
+  useEffect(() =&gt; {
+    loginRef.current = login;
+  }, [login]);</code></pre>
+  <div class="explain"><p>Google keeps the callback it was given. Redrawing the button every render would flicker, so the
+  callback reads <code>loginRef.current</code>, which always holds the newest <code>login</code>.</p></div>
+</figure>
+
+<h2 id="guards">6. Guarding effects: loops, repeats and “only at mount”</h2>
+<p>Three real problems, one tool: a ref that remembers what already happened.</p>
+
+<h3>a) An effect that writes what it depends on — the search URL loop</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/search/pages/SearchPage.tsx">WebApp/src/features/search/pages/SearchPage.tsx</a> · lines 38–47</figcaption>
+<pre><code class="language-tsx">  // Write the settled term to the URL (replace: typing must not flood the history). The ref
+  // guard matters: React Router gives `setSearchParams` a new identity after every URL change,
+  // so without it this effect would re-run and rewrite the URL in a loop. Returning to this page
+  // (e.g. Back from a word) remounts it and re-reads ?q=… above.
+  const lastWrittenTerm = useRef(term);
+  useEffect(() =&gt; {
+    if (term === lastWrittenTerm.current) return;
+    lastWrittenTerm.current = term;
+    setSearchParams(term === '' ? {} : { [QUERY_PARAM]: term }, { replace: true });
+  }, [term, setSearchParams]);</code></pre>
+  <div class="explain">
+    <p>Writing the URL changes <code>setSearchParams</code>’s identity → the effect runs again → writes again → … The ref
+    remembers the last term written, so the effect does work only when the term really changed.</p>
+  </div>
+</figure>
+
+<h3>b) An effect whose dependency is a new object every render — the double dialog</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/hooks/useLeaveReviewGuard.ts">WebApp/src/features/review/hooks/useLeaveReviewGuard.ts</a> · lines 21–49</figcaption>
+<pre><code class="language-ts">  // `blocker` is a new object on every render; without this the dialog would open repeatedly.
+  const confirming = useRef(false);
+  ...
+  useEffect(() =&gt; {
+    if (blocker.state !== 'blocked' || confirming.current) return;
+    confirming.current = true;
+    modal.confirm({
+      title: t('review.session.leave.title'),
+      ...
+      onOk: () =&gt; {
+        confirming.current = false;
+        blocker.proceed();
+      },
+      onCancel: () =&gt; {
+        confirming.current = false;
+        blocker.reset();
+      },
+    });
+  }, [blocker, modal, t]);</code></pre>
+  <div class="explain"><p>The “Leave this review?” dialog opened twice before the <code>confirming</code> ref existed. Now the
+  effect opens it once and the ref is cleared only when the user answers.</p></div>
+</figure>
+
+<h3>c) “On mount” is not the same as “on change”</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/pages/ReviewSetupPage.tsx">WebApp/src/features/review/pages/ReviewSetupPage.tsx</a> · lines 34–41</figcaption>
+<pre><code class="language-tsx">  const { state, dispatch } = useReviewSession();
+  // Checked once, at mount: arriving here means any previous session was left (confirmed in the
+  // leave dialog) or finished, so drop it and /review/session cannot show it again. Later
+  // changes must not reset: "Start" makes the session active while this page is still shown.
+  const hadSessionOnArrival = useRef(state.status !== 'idle');
+  useEffect(() =&gt; {
+    if (hadSessionOnArrival.current) dispatch({ type: 'reset' });
+  }, [dispatch]);</code></pre>
+  <div class="explain">
+    <p>A first version reacted to the session state and reset it — including right after the user pressed Start. Storing
+    the state <em>at arrival</em> in a ref makes the effect answer the right question: “was there a session when I got
+    here?”.</p>
+  </div>
+</figure>
+
+<p>The same idea makes a “start once” effect safe under StrictMode’s double run:</p>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/pages/ReviewSessionPage.tsx">WebApp/src/features/review/pages/ReviewSessionPage.tsx</a> · lines 45–56</figcaption>
+<pre><code class="language-tsx">/** Starts the requested session once (the ref survives StrictMode's double effect run). */
+function QuickStart({ request }: { request: SelectionRequest }) {
+  const { t } = useTranslation();
+  const start = useStartReview();
+  const started = useRef(false);
+  const { mutate } = start;
+
+  useEffect(() =&gt; {
+    if (started.current) return;
+    started.current = true;
+    mutate(request);
+  }, [mutate, request]);</code></pre>
+</figure>
+
+<h2 id="custom-hooks">7. Writing custom hooks, and the rules of hooks</h2>
+<p>When a component’s logic grows, move it into a function named <code>useSomething</code>. The component becomes short and
+the logic gets a name. Hooks can call other hooks and return anything: a value, an object, or a function.</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/vocabulary/hooks/useFinishVocabularySave.ts">WebApp/src/features/vocabulary/hooks/useFinishVocabularySave.ts</a> · lines 12–53</figcaption>
+<pre><code class="language-ts">/**
+ * Runs after the word's TEXT was saved (Refine create/update succeeded):
+ *   1. apply the image change (upload or remove),
+ *   2. refresh cached word data (the image URL changed),
+ *   3. open the word's detail page.
+ * ...
+ */
+export function useFinishVocabularySave() {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const invalidate = useInvalidate();
+  const { open } = useNotification();
+
+  return useCallback(
+    async (word: Vocabulary, change: ImageChange) =&gt; {
+      try {
+        if (change.type === 'set') await uploadVocabularyImage(word.id, change.file);
+        if (change.type === 'remove') await deleteVocabularyImage(word.id);
+        if (change.type !== 'keep') {
+          await invalidate({
+            resource: VOCABULARY_RESOURCE,
+            invalidates: ['detail', 'list'],
+            id: word.id,
+          });
+        }
+        void navigate(VOCABULARY_ROUTES.show(word.id));
+      } catch (error) {
+        open?.({
+          type: 'error',
+          message: t('vocabulary.image.saveFailed', {
+            word: word.word,
+            reason: getErrorMessage(error),
+          }),
+        });
+        void navigate(VOCABULARY_ROUTES.edit(word.id));
+      }
+    },
+    [invalidate, navigate, open, t],
+  );
+}</code></pre>
+  <div class="explain">
+    <p>Both the create page and the edit page need “after the text is saved, save the image, refresh, navigate”. The hook
+    gathers four other hooks and returns one function. Each page calls <code>const finishSave = useFinishVocabularySave();</code>
+    and later <code>finishSave(word, change)</code>.</p>
+  </div>
+</figure>
+
+<h3>The rules of hooks</h3>
+<p>React identifies each hook by its <strong>call order</strong> in the component. So:</p>
+<ol>
+  <li>Call hooks only at the <strong>top level</strong> of a component or custom hook — never inside <code>if</code>, loops, or nested functions.</li>
+  <li>Call hooks only from <strong>components or other hooks</strong>, not from plain functions.</li>
+  <li>Name custom hooks <code>useSomething</code>, so the lint rule can check them.</li>
+</ol>
+<div class="compare">
+  <div class="bad"><div class="label">Hook inside a condition</div>
+<pre><code class="language-tsx">if (clientId) {
+  const ref = useRef(null);   // order changes!
+}</code></pre></div>
+  <div class="good"><div class="label">Split into a component instead</div>
+<pre><code class="language-tsx">return clientId === undefined
+  ? null
+  : &lt;GoogleButton clientId={clientId} /&gt;;</code></pre></div>
+</div>
+<p>The right-hand version is exactly how <a href="../../WebApp/src/features/auth/components/GoogleSignIn.tsx">GoogleSignIn.tsx</a>
+(lines 18–21) avoids a conditional hook: the hooks live in <code>GoogleButton</code>, which is only rendered when there is a client ID.</p>
+
+<h2 id="mistakes">Problems we hit, and how we solved them</h2>
+<table>
+  <tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr>
+  <tr><td>Typing in Search made the URL rewrite itself in a loop</td><td>The effect depended on <code>setSearchParams</code>, which gets a new identity after every URL change</td><td><code>lastWrittenTerm</code> ref guard</td></tr>
+  <tr><td>“Leave this review?” opened twice</td><td><code>blocker</code> is a new object each render, so the effect re-ran while still blocked</td><td><code>confirming</code> ref</td></tr>
+  <tr><td>The reset fired right after pressing Start</td><td>The effect reacted to the session becoming active</td><td>Check the state at mount only (<code>hadSessionOnArrival</code> ref)</td></tr>
+  <tr><td>Login page showed “or” but no Google button</td><td>StrictMode’s cancelled first run wiped the second run’s button when the script arrived</td><td><code>AbortController</code> per run + own holder element per button</td></tr>
+  <tr><td>Console warning: Google <code>initialize</code> called more than once</td><td>Google keeps one global callback, but login and register each mount a button</td><td>Initialise once; route credentials to the active button (<code>activeHandler</code> in googleIdentity.ts)</td></tr>
+  <tr><td>A double click could submit twice</td><td>The disabled state arrives on the next render</td><td><code>inFlight</code> ref, plus server idempotency</td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> Write the <code>Clock</code> from section 3, then delete the cleanup line. Show and hide the clock a few
+      times with a toggle button and log inside the interval. What do you see in the console?</li>
+    <li><span class="task-level">Easy</span> Add <code>console.log('effect')</code> inside the effect of <code>Page.tsx</code> and reload a page
+      with the Console open. Why does it print twice in development? Remove the log.</li>
+    <li><span class="task-level">Medium</span> In <code>SearchPage.tsx</code>, comment out the line <code>if (term === lastWrittenTerm.current) return;</code>
+      and type a search with DevTools open. Watch the URL and the CPU. Restore the line.</li>
+    <li><span class="task-level">Medium</span> In <code>useSubmitReview.ts</code>, explain in one sentence why <code>inFlight</code> is a ref and not
+      state. What would go wrong with <code>useState(false)</code>?</li>
+    <li><span class="task-level">Challenge</span> Write a hook <code>useOnlineStatus(): boolean</code> that listens to the window’s
+      <code>online</code> and <code>offline</code> events and cleans up after itself. Check it under StrictMode by toggling
+      DevTools → Network → Offline.</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>What is the difference between <code>useEffect(fn)</code> and <code>useEffect(fn, [])</code>?</summary>
+    <p>Without an array the effect runs after every render. With <code>[]</code> it runs once after mount (and, in
+    development under StrictMode, once more after a simulated unmount).</p></details>
+  <details><summary>When does React call an effect’s cleanup function?</summary>
+    <p>Before running the effect again (because a dependency changed) and when the component unmounts.</p></details>
+  <details><summary>Why does the Google button effect use an <code>AbortController</code>?</summary>
+    <p>Loading the script is asynchronous. If the effect is cleaned up before the script arrives, the late result must not
+    draw a button. The cleanup aborts the signal, and the code checks <code>signal.aborted</code> before drawing.</p></details>
+  <details><summary>You need a value that survives renders but is never shown. State or ref?</summary>
+    <p>A ref. Changing it does not trigger a render and the new value is available immediately.</p></details>
+  <details><summary>Why can’t you call <code>useRef</code> inside an <code>if</code>?</summary>
+    <p>React matches hooks by their call order. A condition would change the order between renders and give one hook
+    another hook’s data.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>Effects synchronise React with things outside it; plain calculations belong in render.</li>
+    <li>List every value the effect reads in its dependency array; return a cleanup for anything you start.</li>
+    <li>StrictMode runs effects twice in development; async effects need an <code>AbortController</code> and an aborted check.</li>
+    <li>Refs hold DOM elements and bookkeeping values without re-rendering; they guard against loops, double clicks and repeated dialogs.</li>
+    <li>Custom hooks name and reuse logic; hooks are always called at the top level, in the same order.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

@@ -12,9 +12,10 @@ Each lesson has the same parts:
 | **Problems we hit, and how we solved them** | Real issues from building the phase: symptom → cause → fix → lesson |
 | **Try it** | Small experiments that make the ideas stick |
 
-**Setup:** start PostgreSQL (`npm run db:up` in `Backend`), then `npm run dev` in both `Backend/` and `WebApp/`, and open http://localhost:5173. Details are in [the project README](../README.md). Line links point at the code as of the Google sign-in commit; if a line moved, search the file for the name shown.
+**Setup:** start PostgreSQL (`npm run db:up` in `Backend`), then `npm run dev` in both `Backend/` and `WebApp/`, and open http://localhost:5173. Details are in [the project README](../README.md). Line links are kept current (see *Quality* below); if one has moved anyway, search the file for the name shown.
 
 ## Start here
+- **New to web development?** Open [course/index.html](course/index.html) in a browser: a beginner-to-advanced HTML course (37 lessons) that teaches JavaScript, TypeScript, PostgreSQL, Express, React and React Native from zero, using this project's code. The notes below are the short reference version.
 - [The big picture: one request, every layer](big-picture.md): follow one action (saving a word) from the browser to the database and back. Read this first.
 
 ## Lessons, in the order they were built
@@ -55,10 +56,11 @@ The rule lives in [AGENTS.md](../AGENTS.md#learning-notes). In short: **a change
 1. A change that belongs to an existing lesson updates that lesson's file: a row in *Where to see it*, a row in *Problems we hit*, or a bullet in *What you learn*.
 2. A new feature or a new area gets a new lesson file `phase-NN-<topic>.md`, copied from the parts in the table above, plus a row in the lesson table in this README and `← Previous · Index · Next →` links at the bottom of the files next to it.
 3. A symptom someone could search for also gets a row in [the troubleshooting index](troubleshooting.md). A reusable method gets an item in [the debugging techniques](debugging-techniques.md).
+4. The [HTML course](course/index.html) teaches the same code at beginner level. A change to code that a lesson quotes, or to behaviour a lesson describes, updates that lesson too (search `course/*.html` for the file path). A new lesson is one HTML file, copied from an existing lesson, plus one entry in `PARTS` in [course/assets/course.js](course/assets/course.js).
 
 **Quality**
 - Write for a developer who has not seen this code. Explain the *why*; the code already shows the *what*.
 - Only write what really happened or what the code really does. Say so plainly when a cause was not isolated.
-- Link to the real file (with a line where it helps). Check that every link resolves.
+- Link to the real file (with a line where it helps). Check that every link resolves, and that each line link still points at the code it names.
 - Keep a lesson file under about 250 lines. If it grows past that, split it.
 - Never put secrets, tokens, client IDs or personal data in a note.

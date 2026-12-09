@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>06 · SQL and PostgreSQL basics — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="06-sql-and-postgresql">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part B · Backend · Lesson 06</p>
+  <h1>SQL and PostgreSQL basics</h1>
+  <p class="meta"><span class="badge beginner">Beginner</span><span>⏱ about 60 minutes</span><span>Needs: Lesson 01, Docker Desktop</span></p>
+  <p class="lead">Every word, every review count and every account in English Helper lives in <strong>PostgreSQL</strong>.
+  In this lesson you learn how a relational database stores data, how to read and change it with <strong>SQL</strong>,
+  and how the database itself can refuse bad data.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>Tables, rows, columns and data types.</li>
+    <li>Primary keys, and why this project uses UUIDv7 ids.</li>
+    <li>The four basic statements: <code>SELECT</code>, <code>INSERT</code>, <code>UPDATE</code>, <code>DELETE</code>, with <code>WHERE</code>, <code>ORDER BY</code> and <code>LIMIT</code>.</li>
+    <li>What <code>NULL</code> means and how to test for it.</li>
+    <li>Constraints (<code>NOT NULL</code>, <code>UNIQUE</code>, <code>CHECK</code>, <code>FOREIGN KEY</code>), indexes and transactions.</li>
+    <li>How this project runs PostgreSQL in Docker, and how to look inside it.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="tables">1. Tables, rows and columns</h2>
+<p>A <strong>relational database</strong> stores data in <strong>tables</strong>. A table looks like a spreadsheet:
+each <strong>column</strong> has a name and a type, each <strong>row</strong> is one record.</p>
+
+<table>
+  <tr><th>id</th><th>word</th><th>vietnamese_meaning</th><th>review_count</th><th>last_reviewed_at</th></tr>
+  <tr><td>0193a1…</td><td>apple</td><td>quả táo</td><td>3</td><td>2026-12-08 09:15:00+00</td></tr>
+  <tr><td>0193a2…</td><td>run</td><td>chạy</td><td>0</td><td><em>NULL</em></td></tr>
+</table>
+
+<div class="analogy">
+  A table is a printed form with fixed boxes. Every row fills in the same boxes. The database checks each box:
+  you cannot write letters in a number box, and some boxes may never be left empty.
+</div>
+
+<h3>Data types you will meet</h3>
+<table>
+  <tr><th>Type</th><th>Holds</th><th>Used here for</th></tr>
+  <tr><td><code>UUID</code></td><td>A 128-bit identifier</td><td>Every <code>id</code></td></tr>
+  <tr><td><code>VARCHAR(n)</code></td><td>Text up to <em>n</em> characters</td><td><code>word VARCHAR(100)</code>, meanings</td></tr>
+  <tr><td><code>INTEGER</code></td><td>Whole numbers</td><td><code>review_count</code>, <code>correct_count</code></td></tr>
+  <tr><td><code>TIMESTAMPTZ(3)</code></td><td>A moment in time, with time zone, millisecond precision</td><td><code>created_at</code>, <code>last_reviewed_at</code></td></tr>
+  <tr><td><code>JSONB</code></td><td>A JSON document stored in binary form</td><td>The stored review result</td></tr>
+</table>
+
+<h2 id="keys">2. Primary keys and UUIDv7</h2>
+<p>A <strong>primary key</strong> is the column that identifies a row. It must be unique and never <code>NULL</code>.
+Many tutorials use an auto-increment number (1, 2, 3…). This project uses <strong>UUIDs</strong>, long random-looking
+ids such as <code>0193a1f2-7c4e-7b1a-9d2e-5f6a7b8c9d0e</code>.</p>
+<ul>
+  <li>A UUID can be created <em>before</em> the row is saved, by any program, without asking the database.</li>
+  <li>Ids do not reveal how many rows exist, and nobody can guess the next one.</li>
+  <li><strong>Version 7</strong> UUIDs start with the creation time, so new ids sort after old ones. That keeps indexes compact.</li>
+</ul>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/prisma/migrations/20261201161501_init/migration.sql">Backend/prisma/migrations/20261201161501_init/migration.sql</a> · lines 1–16</figcaption>
+<pre><code class="language-sql">-- CreateTable
+CREATE TABLE "vocabularies" (
+    "id" UUID NOT NULL,
+    "word" VARCHAR(100) NOT NULL,
+    "vietnamese_meaning" VARCHAR(500) NOT NULL,
+    "english_meaning" VARCHAR(1000) NOT NULL,
+    "image_key" VARCHAR(255),
+    "review_count" INTEGER NOT NULL DEFAULT 0,
+    "correct_count" INTEGER NOT NULL DEFAULT 0,
+    "incorrect_count" INTEGER NOT NULL DEFAULT 0,
+    "last_reviewed_at" TIMESTAMPTZ(3),
+    "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updated_at" TIMESTAMPTZ(3) NOT NULL,
+
+    CONSTRAINT "vocabularies_pkey" PRIMARY KEY ("id")
+);</code></pre>
+  <div class="explain">
+    <p>This is the very first table of the project. Read each line as “column name, type, rules”.
+    <code>NOT NULL</code> means the box must be filled. <code>DEFAULT 0</code> fills the box when an insert leaves it out.
+    <code>image_key</code> and <code>last_reviewed_at</code> have no <code>NOT NULL</code>, so they may be empty.
+    The <code>id</code> has no default: Prisma creates the UUIDv7 in Node before inserting (Lesson 07).</p>
+  </div>
+</figure>
+
+<div class="callout note">
+  <span class="callout-title">snake_case in the database, camelCase in code</span>
+  The database uses <code>vietnamese_meaning</code>; TypeScript uses <code>vietnameseMeaning</code>. Prisma translates between
+  the two with <code>@map</code> (Lesson 07). Column names in double quotes keep their exact spelling.
+</div>
+
+<h2 id="crud">3. Reading and changing data: the four statements</h2>
+<p>SQL (Structured Query Language) is how you talk to the database. Four statements cover most daily work.</p>
+
+<div class="example">
+  <div class="example-title">Example — try these in a scratch table (section 7 shows how to open psql)</div>
+<pre><code class="language-sql">-- Create a practice table (not part of the app)
+CREATE TABLE fruits (
+  id    SERIAL PRIMARY KEY,
+  name  VARCHAR(50) NOT NULL,
+  price INTEGER NOT NULL
+);
+
+-- C: create rows
+INSERT INTO fruits (name, price) VALUES ('apple', 10), ('banana', 5), ('cherry', 30);
+
+-- R: read rows. WHERE filters, ORDER BY sorts, LIMIT takes the first n
+SELECT name, price FROM fruits WHERE price &gt;= 10 ORDER BY price DESC LIMIT 2;
+--  name   | price
+--  cherry |    30
+--  apple  |    10
+
+-- U: change rows. Without WHERE it would change EVERY row!
+UPDATE fruits SET price = price + 1 WHERE name = 'apple';
+
+-- D: delete rows
+DELETE FROM fruits WHERE name = 'banana';
+
+-- Count rows
+SELECT COUNT(*) FROM fruits;   -- 2
+
+DROP TABLE fruits;             -- clean up</code></pre>
+  <div class="explain">
+    <p><code>price = price + 1</code> is a <strong>relative update</strong>: the database reads and writes the value in one step.
+    The review engine uses exactly this to add to the counters (Lesson 25).</p>
+  </div>
+</div>
+
+<div class="callout warn">
+  <span class="callout-title">Always write the WHERE first</span>
+  <code>UPDATE</code> and <code>DELETE</code> without <code>WHERE</code> touch every row in the table. Write
+  <code>WHERE …</code> before anything else, and run the same condition as a <code>SELECT</code> first to see which rows match.
+</div>
+
+<h3>Searching text</h3>
+<p><code>LIKE</code> matches a pattern: <code>%</code> means “any characters”, <code>_</code> means “one character”.
+PostgreSQL also has <code>ILIKE</code>, which ignores upper and lower case.</p>
+<pre><code class="language-sql">SELECT word FROM vocabularies WHERE word ILIKE '%app%';   -- apple, application, APP …</code></pre>
+<p>Because <code>%</code> and <code>_</code> are special, a user who searches for <code>50%</code> needs them escaped. Lesson 12 shows how.</p>
+
+<h2 id="null">4. NULL: “no value”</h2>
+<p><code>NULL</code> means “unknown” or “not set”. It is not zero and not an empty string. It also behaves strangely:
+any comparison with <code>NULL</code> gives <code>NULL</code>, never true.</p>
+
+<div class="compare">
+  <div class="bad"><div class="label">Never matches</div>
+<pre><code class="language-sql">SELECT * FROM vocabularies
+WHERE last_reviewed_at = NULL;</code></pre></div>
+  <div class="good"><div class="label">Correct</div>
+<pre><code class="language-sql">SELECT * FROM vocabularies
+WHERE last_reviewed_at IS NULL;</code></pre></div>
+</div>
+
+<p>In this project <code>last_reviewed_at IS NULL</code> means “never reviewed”. Sorting also has to decide where
+<code>NULL</code> goes: the word list sorts never-reviewed words last (<code>nulls: 'last'</code> in
+<a href="../../Backend/src/modules/vocabulary/vocabulary.repository.ts">vocabulary.repository.ts</a>, line 143).</p>
+
+<h2 id="constraints">5. Constraints: the database protects its own data</h2>
+<p>A <strong>constraint</strong> is a rule the database enforces on every write. If a statement breaks a rule, the
+database refuses it, whatever program sent it.</p>
+<table>
+  <tr><th>Constraint</th><th>Rule</th><th>Example in this project</th></tr>
+  <tr><td><code>NOT NULL</code></td><td>The column must have a value</td><td><code>word</code></td></tr>
+  <tr><td><code>PRIMARY KEY</code></td><td>Unique and not null; identifies the row</td><td><code>id</code></td></tr>
+  <tr><td><code>UNIQUE</code></td><td>No two rows share this value</td><td><code>users.email</code>, <code>sessions.token_hash</code></td></tr>
+  <tr><td><code>CHECK</code></td><td>Any true/false condition on the row</td><td>counters add up (below)</td></tr>
+  <tr><td><code>FOREIGN KEY</code></td><td>The value must exist in another table</td><td><code>vocabularies.user_id → users.id</code></td></tr>
+</table>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/prisma/migrations/20261201161501_init/migration.sql">Backend/prisma/migrations/20261201161501_init/migration.sql</a> · lines 47–61</figcaption>
+<pre><code class="language-sql">-- ---------------------------------------------------------------------------------------------
+-- Hand-written below: integrity rules Prisma's schema language cannot express.
+-- The application enforces the same rules; these constraints are the last line of defense
+-- against a bug or a bad import corrupting statistics. Ranges must match config/constants.ts.
+-- ---------------------------------------------------------------------------------------------
+
+-- Review statistics are non-negative and internally consistent (every answered question is
+-- either correct or incorrect; a word has a last-review time exactly when it was reviewed).
+ALTER TABLE "vocabularies"
+  ADD CONSTRAINT "vocabularies_counts_non_negative_check"
+    CHECK ("review_count" &gt;= 0 AND "correct_count" &gt;= 0 AND "incorrect_count" &gt;= 0),
+  ADD CONSTRAINT "vocabularies_counts_consistent_check"
+    CHECK ("correct_count" + "incorrect_count" = "review_count"),
+  ADD CONSTRAINT "vocabularies_last_reviewed_consistent_check"
+    CHECK (("review_count" = 0) = ("last_reviewed_at" IS NULL));</code></pre>
+  <div class="explain">
+    <p>Three rules about statistics. The second says every review is either correct or incorrect, so the two counts
+    must add up to the total. The third is clever: “never reviewed” and “no last-review date” must be true together or
+    false together. Even if a bug in the code tried to save <code>correct_count = 5</code> with <code>review_count = 0</code>,
+    PostgreSQL answers with an error and nothing is saved.</p>
+  </div>
+</figure>
+
+<h3>Foreign keys and ON DELETE CASCADE</h3>
+<figure class="code">
+  <figcaption><a href="../../Backend/prisma/migrations/20261207140000_add_users_and_ownership/migration.sql">Backend/prisma/migrations/20261207140000_add_users_and_ownership/migration.sql</a> · lines 55–57</figcaption>
+<pre><code class="language-sql">-- Foreign keys: deleting a user deletes everything they own.
+ALTER TABLE "sessions" ADD CONSTRAINT "sessions_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "vocabularies" ADD CONSTRAINT "vocabularies_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;</code></pre>
+  <div class="explain">
+    <p>A word’s <code>user_id</code> must point at a real user. <code>ON DELETE CASCADE</code> means “when the user row is
+    deleted, delete their words and sessions too”, so no word is left without an owner.</p>
+  </div>
+</figure>
+
+<h2 id="indexes">6. Indexes and transactions</h2>
+<h3>Indexes make lookups fast</h3>
+<p>Without an index, PostgreSQL reads every row to answer <code>WHERE user_id = …</code>. An <strong>index</strong> is a
+sorted copy of some columns, like the index at the back of a book, so the database jumps straight to the right rows.
+Indexes cost a little on every write, so you add them for the queries you actually run.</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/prisma/migrations/20261207140000_add_users_and_ownership/migration.sql">Backend/prisma/migrations/20261207140000_add_users_and_ownership/migration.sql</a> · lines 47–52</figcaption>
+<pre><code class="language-sql">-- Indexes: every list is per user.
+DROP INDEX "vocabularies_created_at_id_idx";
+DROP INDEX "vocabularies_incorrect_count_last_reviewed_at_idx";
+CREATE INDEX "vocabularies_user_id_created_at_id_idx" ON "vocabularies"("user_id", "created_at", "id");
+CREATE INDEX "vocabularies_user_id_incorrect_count_last_reviewed_at_idx" ON "vocabularies"("user_id", "incorrect_count", "last_reviewed_at");
+CREATE UNIQUE INDEX "app_settings_user_id_key" ON "app_settings"("user_id");</code></pre>
+  <div class="explain">
+    <p>When accounts were added, every list became “this user’s words, sorted by …”. So the indexes were rebuilt with
+    <code>user_id</code> first, followed by the sort columns. A <code>UNIQUE INDEX</code> is also how a <code>UNIQUE</code>
+    rule is enforced: one settings row per user.</p>
+  </div>
+</figure>
+
+<h3>Transactions: all or nothing</h3>
+<p>A <strong>transaction</strong> groups statements so they succeed together or fail together. If anything fails before
+<code>COMMIT</code>, <code>ROLLBACK</code> undoes all of it.</p>
+
+<div class="example">
+  <div class="example-title">Example — moving money between two accounts</div>
+<pre><code class="language-sql">BEGIN;
+UPDATE accounts SET balance = balance - 100 WHERE id = 1;
+UPDATE accounts SET balance = balance + 100 WHERE id = 2;
+COMMIT;   -- both changes become visible at once
+-- If the second UPDATE failed, ROLLBACK would undo the first one too.</code></pre>
+</div>
+
+<p>English Helper uses transactions for the backup import (all words or none, Lesson 29) and for review submissions
+(Lesson 25). You will write them through Prisma’s <code>$transaction</code> in Lesson 07.</p>
+
+<h2 id="docker">7. PostgreSQL in Docker, and looking inside</h2>
+<p>Instead of installing PostgreSQL on Windows, the project runs it in a <strong>Docker container</strong>: a small,
+isolated Linux machine started from a ready-made image. One file describes it.</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/docker-compose.yml">Backend/docker-compose.yml</a> · lines 6–30</figcaption>
+<pre><code class="language-text">services:
+  postgres:
+    image: postgres:18-alpine
+    container_name: englishhelper-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: englishhelper
+      POSTGRES_PASSWORD: englishhelper
+      POSTGRES_DB: englishhelper
+      TZ: UTC
+      PGTZ: UTC
+    ports:
+      # Loopback only: the database is never exposed to the network. Override the host port
+      # with POSTGRES_PORT in Backend/.env if 5432 is taken.
+      - '127.0.0.1:${POSTGRES_PORT:-5432}:5432'
+    volumes:
+      # PostgreSQL 18+ images keep data under /var/lib/postgresql/&lt;major&gt;/, so mount the parent.
+      - postgres-data:/var/lib/postgresql
+      # Runs once, on first start with an empty volume: creates the integration-test database.
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U englishhelper -d englishhelper']
+      interval: 5s
+      timeout: 3s
+      retries: 12</code></pre>
+  <div class="explain">
+    <ul>
+      <li><code>127.0.0.1:5432:5432</code> publishes the port <strong>only on your own PC</strong>. Other machines on your Wi-Fi cannot reach the database.</li>
+      <li>The <strong>volume</strong> <code>postgres-data</code> keeps the data when the container stops.</li>
+      <li>The init folder holds <a href="../../Backend/docker/postgres/init/01-create-test-database.sql">01-create-test-database.sql</a>,
+        which creates a second database, <code>englishhelper_test</code>. Tests wipe that one freely and never touch your words (Lesson 14).</li>
+      <li>The <strong>healthcheck</strong> lets <code>npm run db:up</code> (<code>docker compose up -d --wait</code>) wait until PostgreSQL accepts connections.</li>
+    </ul>
+  </div>
+</figure>
+
+<p>The backend finds the database through one connection string in <code>Backend/.env</code> (copied from
+<a href="../../Backend/.env.example">.env.example</a>):</p>
+<pre class="diagram">
+  postgresql://englishhelper:englishhelper@localhost:5432/englishhelper
+  └───┬────┘   └────┬─────┘ └────┬─────┘ └───┬───┘ └┬─┘ └─────┬─────┘
+   scheme          user      password      host  port   database
+</pre>
+
+<h3>Two ways to look inside</h3>
+<div class="example">
+  <div class="example-title">Example — open a SQL prompt inside the container</div>
+<pre><code class="language-bash">cd Backend
+npm run db:up                       # start PostgreSQL (Docker Desktop must be running)
+docker exec -it englishhelper-postgres psql -U englishhelper -d englishhelper</code></pre>
+  <div class="explain">
+    <p>Inside <code>psql</code>: <code>\dt</code> lists tables, <code>\d vocabularies</code> shows a table with its constraints
+    and indexes, <code>\q</code> quits. Every SQL statement ends with <code>;</code>.</p>
+  </div>
+</div>
+<p>Or run <code>npm run db:studio</code> in <code>Backend/</code>: Prisma Studio opens a web page where you can browse and edit
+rows like a spreadsheet.</p>
+
+<h2 id="mistakes">Common mistakes and real problems from this project</h2>
+<table>
+  <tr><th>Symptom / mistake</th><th>Cause</th><th>Fix</th></tr>
+  <tr><td>Every request failed with Prisma error <code>P1001</code> one morning</td><td>Docker Desktop was not running after a reboot</td><td>Start Docker Desktop, then <code>npm run db:up</code>. P1001 means “can’t reach database server”.</td></tr>
+  <tr><td><code>WHERE x = NULL</code> returns nothing</td><td>Comparisons with NULL are never true</td><td>Use <code>IS NULL</code> / <code>IS NOT NULL</code></td></tr>
+  <tr><td><code>UPDATE … SET</code> changed every row</td><td>Forgot the <code>WHERE</code></td><td>Write the <code>WHERE</code> first; test it as a <code>SELECT</code></td></tr>
+  <tr><td>A test run could wipe real data</td><td>One wrong connection string</td><td>Separate <code>englishhelper_test</code> database, plus name checks in the test setup (Lesson 14)</td></tr>
+  <tr><td>Adding a <code>NOT NULL</code> column to a table with rows fails</td><td>Old rows have no value for it</td><td>Add it nullable first (Lesson 30)</td></tr>
+  <tr><td>Database open to the whole network</td><td>Port published as <code>5432:5432</code></td><td>Bind to <code>127.0.0.1:5432:5432</code>, as this project does</td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> Start the database and open <code>psql</code> (section 7). Run <code>\dt</code>. Which tables exist? Then run <code>\d vocabularies</code> and find the three <code>CHECK</code> constraints.</li>
+    <li><span class="task-level">Easy</span> Write a <code>SELECT</code> that lists the 5 words with the most incorrect answers, highest first. Show only <code>word</code> and <code>incorrect_count</code>.</li>
+    <li><span class="task-level">Medium</span> Find all words that were never reviewed. Then count them with <code>COUNT(*)</code>.</li>
+    <li><span class="task-level">Medium</span> Pick a word with <code>review_count = 0</code> and try:
+<pre><code class="language-sql">UPDATE vocabularies SET correct_count = 5 WHERE id = '&lt;the id&gt;';</code></pre>
+      Read the error. Which constraint stopped it?</li>
+    <li><span class="task-level">Challenge</span> Inside <code>BEGIN; … ROLLBACK;</code>, delete one of your words, run a <code>SELECT</code> to see it is gone, then <code>ROLLBACK</code> and check that it is back.</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>Why does the project use UUIDv7 ids instead of 1, 2, 3…?</summary>
+    <p>A UUID can be created by the application before saving, does not reveal how many rows exist and cannot be guessed.
+    Version 7 starts with a timestamp, so new ids sort after old ones and indexes stay efficient.</p></details>
+  <details><summary>What is the difference between <code>NULL</code> and <code>''</code> (empty text)?</summary>
+    <p><code>NULL</code> means “no value”; <code>''</code> is a value that happens to be empty. In this project an empty IPA is
+    turned into <code>NULL</code> by the API so there is only one way to say “none” (Lesson 10).</p></details>
+  <details><summary>The application already checks the review counters. Why also add a <code>CHECK</code> constraint?</summary>
+    <p>Defense in depth. A bug, a bad import or a manual SQL edit could bypass the application. The constraint is enforced
+    on every write, by the database itself.</p></details>
+  <details><summary>Why is the port published as <code>127.0.0.1:5432</code>?</summary>
+    <p>So only programs on your own PC can connect. Publishing on all interfaces would expose the database (with a simple
+    development password) to your whole network.</p></details>
+  <details><summary>What would <code>ON DELETE CASCADE</code> do when an account is deleted?</summary>
+    <p>PostgreSQL deletes every row that points to that user through the foreign key: sessions, words, settings and review
+    submissions.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>Data lives in tables of typed columns. Each row has a primary key; here it is a UUIDv7.</li>
+    <li><code>SELECT</code>, <code>INSERT</code>, <code>UPDATE</code>, <code>DELETE</code> + <code>WHERE</code>/<code>ORDER BY</code>/<code>LIMIT</code> cover daily work. Test <code>NULL</code> with <code>IS NULL</code>.</li>
+    <li>Constraints let the database refuse bad data; this project hand-writes <code>CHECK</code> rules for its statistics.</li>
+    <li>Indexes speed up the queries you run; transactions make several changes all-or-nothing.</li>
+    <li>PostgreSQL runs in Docker, bound to <code>127.0.0.1</code>, with a separate test database. Look inside with <code>psql</code> or <code>npm run db:studio</code>.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

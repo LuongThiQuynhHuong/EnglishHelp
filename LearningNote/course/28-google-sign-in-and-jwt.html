@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>28 · Sign in with Google: verifying a JWT — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="28-google-sign-in-and-jwt">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part D · Advanced full-stack · Lesson 28</p>
+  <h1>Sign in with Google: verifying a JWT</h1>
+  <p class="meta"><span class="badge advanced">Advanced</span><span>⏱ about 60 minutes</span><span>Needs Lessons 17, 26 and 27</span></p>
+  <p class="lead">“Continue with Google” looks like one button. Behind it, Google hands the browser a signed
+  <strong>ID token</strong>, the browser passes it to our backend, and the backend must decide on its own whether that
+  token is real. This lesson shows how to make that decision correctly, with Node’s standard library only.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>What OAuth and OpenID Connect do, in plain words, and where the ID token comes from.</li>
+    <li>How a JWT is built (<code>header.payload.signature</code>) and how to read one.</li>
+    <li>How to verify an RS256 signature against Google’s published keys (JWKS), and why the algorithm is pinned.</li>
+    <li>Which claims to check (<code>iss</code>, <code>aud</code>, <code>exp</code>, <code>iat</code>, <code>sub</code>, <code>email_verified</code>) and why.</li>
+    <li>How the backend signs in, links or creates an account without allowing a takeover.</li>
+    <li>How the WebApp loads a third-party script safely inside React effects.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="oauth">1. OAuth and OpenID Connect in plain words</h2>
+<p><strong>OAuth</strong> is a way for one service to let another act for a user without sharing the password.
+<strong>OpenID Connect</strong> (OIDC) is a layer on top that answers one question: <em>who is this user?</em> Its answer is an
+<strong>ID token</strong>: a small signed document that says “Google confirms this is account <code>109876…</code>, with email
+<code>ann@example.test</code>, and this token is meant for app <em>X</em>”.</p>
+
+<div class="analogy">
+  A passport. The government (Google) issues it and stamps it with a seal nobody else can copy (the signature). A
+  border officer (our backend) does not phone the government for every traveller: they check the seal, the expiry
+  date, and that the passport is meant for this country (the audience). A photocopy or a passport for another country is
+  refused, even if the name is right.
+</div>
+
+<p>English Helper uses the simplest OIDC flow: Google’s own button runs in the browser and returns the ID token
+(called a <em>credential</em>). There is no redirect and no client secret.</p>
+
+<pre class="diagram">
+Browser                         Google                         Backend
+ render Google's button  ─────►  user picks an account
+ ◄───── ID token (credential) ───┘
+ POST /api/v1/auth/google { credential } ─────────────────────► verify signature + claims
+                                                                  find by google_sub
+                                                                  else link by verified email
+                                                                  else create user (no password)
+ ◄──────────────────────────────────────── Set-Cookie eh_session
+</pre>
+
+<p>After the backend accepts the token, it starts the <strong>same cookie session</strong> as a password login
+(Lesson 26). Everything after sign-in is unchanged.</p>
+
+<div class="callout warn">
+  <span class="callout-title">The one rule of this lesson</span>
+  Never trust a token because the browser sent it. Anyone can type any text into a request body. The backend checks the
+  signature and every claim itself, every time.
+</div>
+
+<h2 id="jwt">2. What a JWT looks like</h2>
+<p>A <strong>JWT</strong> (JSON Web Token) is three base64url-encoded parts separated by dots:</p>
+<pre class="diagram">
+ eyJhbGciOi...  .  eyJpc3MiOi...  .  ZmFrZS1zaWdu...
+ └── header ──┘    └── payload ──┘    └── signature ──┘
+ which algorithm   the claims          proof that Google signed
+ and which key     (who, for whom,     header + "." + payload
+ signed it         until when)
+</pre>
+<p><strong>base64url</strong> is just an encoding (like base64, with <code>-</code> and <code>_</code> instead of <code>+</code> and <code>/</code>). It is
+<em>not</em> encryption: anyone can read the header and payload. The signature is what makes the token trustworthy.</p>
+
+<div class="example">
+  <div class="example-title">Example — decode a (fake) token in the browser console</div>
+<pre><code class="language-js">const token =
+  'eyJhbGciOiJSUzI1NiIsImtpZCI6ImFiYzEyMyIsInR5cCI6IkpXVCJ9' +
+  '.eyJpc3MiOiJodHRwczovL2FjY291bnRzLmdvb2dsZS5jb20iLCJhdWQiOiJ5b3VyLXdlYi1jbGllbnQtaWQiLCJzdWIiOiIxMDk4NzY1NDMyMTAiLCJlbWFpbCI6ImFubkBleGFtcGxlLnRlc3QiLCJlbWFpbF92ZXJpZmllZCI6dHJ1ZSwiaWF0IjoxNzY1MDAwMDAwLCJleHAiOjE3NjUwMDM2MDB9' +
+  '.ZmFrZS1zaWduYXR1cmU';
+
+// base64url → base64 → text → object
+const decode = (part) =&gt; JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/')));
+
+const [header, payload, signature] = token.split('.');
+console.log(decode(header));   // { alg: 'RS256', kid: 'abc123', typ: 'JWT' }
+console.log(decode(payload));  // { iss, aud, sub, email, email_verified, iat, exp }
+console.log(atob(signature));  // "fake-signature" — a real one is 256 random-looking bytes</code></pre>
+  <div class="explain">
+    <p>This token is invented for the lesson: its signature is the text <code>fake-signature</code>, so our backend would
+    reject it at the signature step. Notice how easy it is to <em>read</em> the claims. It is just as easy to
+    <em>change</em> them — and that is exactly what the signature check catches.</p>
+  </div>
+</div>
+
+<table>
+  <tr><th>Claim</th><th>Meaning</th><th>Why the backend checks it</th></tr>
+  <tr><td><code>iss</code></td><td>Issuer: who made the token</td><td>Only Google’s two documented spellings are accepted</td></tr>
+  <tr><td><code>aud</code></td><td>Audience: which app the token is for</td><td>A token Google issued to <em>another</em> website must not sign in here</td></tr>
+  <tr><td><code>exp</code> / <code>iat</code></td><td>Expires at / issued at (Unix seconds)</td><td>Old or “future” tokens are refused (with 60 s of clock tolerance)</td></tr>
+  <tr><td><code>sub</code></td><td>Subject: Google’s stable account id</td><td>The identity we store; it never changes</td></tr>
+  <tr><td><code>email</code>, <code>email_verified</code></td><td>The address and whether Google verified it</td><td>Only a verified email may link or create an account</td></tr>
+</table>
+
+<h2 id="signature">3. Checking the signature: RS256 and JWKS</h2>
+<p><strong>RS256</strong> means “RSA signature over a SHA-256 hash”. Google signs with a <strong>private key</strong> only it
+has. Anyone can check the signature with the matching <strong>public key</strong>. Google publishes its public keys as a
+<strong>JWKS</strong> (JSON Web Key Set) at <code>https://www.googleapis.com/oauth2/v3/certs</code>. Each key has an id
+(<code>kid</code>); the token header says which <code>kid</code> signed it.</p>
+
+<div class="example">
+  <div class="example-title">Example — sign and verify with Node’s crypto (save as <code>rsa.mjs</code>, run <code>node rsa.mjs</code>)</div>
+<pre><code class="language-js">import { generateKeyPairSync, sign, verify } from 'node:crypto';
+
+const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const data = Buffer.from('header.payload');
+
+const signature = sign('RSA-SHA256', data, privateKey);          // only the key owner can do this
+console.log(verify('RSA-SHA256', data, publicKey, signature));   // true
+
+const tampered = Buffer.from('header.payloaX');
+console.log(verify('RSA-SHA256', tampered, publicKey, signature)); // false: one changed byte breaks it</code></pre>
+</div>
+
+<h3>In this project</h3>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/auth/googleVerifier.ts">Backend/src/modules/auth/googleVerifier.ts</a> · lines 115–138</figcaption>
+<pre><code class="language-ts">    async verify(credential) {
+      const parts = credential.split('.');
+      const [encodedHeader, encodedPayload, encodedSignature] = parts;
+      if (
+        parts.length !== 3 ||
+        encodedHeader === undefined ||
+        encodedPayload === undefined ||
+        encodedSignature === undefined
+      ) {
+        return reject('not a three-part token');
+      }
+
+      const header = decodeJsonObject(encodedHeader);
+      if (header === null) return reject('unreadable header');
+      // Pin the algorithm: accepting "none" or a symmetric alg would let anyone forge a token.
+      if (header.alg !== SIGNING_ALGORITHM) return reject('unexpected algorithm');
+      if (typeof header.kid !== 'string') return reject('missing key id');
+
+      const key = await findKey(header.kid);
+      if (key === undefined) return reject('unknown signing key');
+
+      const signedData = Buffer.from(`${encodedHeader}.${encodedPayload}`, 'utf8');
+      const signature = Buffer.from(encodedSignature, 'base64url');
+      if (!verify('RSA-SHA256', signedData, key, signature)) return reject('bad signature');</code></pre>
+  <div class="explain">
+    <p>The order matters: shape → header → algorithm → key → signature. Only <em>after</em> the signature is valid does the
+    code look at the claims. <code>SIGNING_ALGORITHM</code> is the constant <code>'RS256'</code> (line 43).</p>
+    <p><strong>Why pin the algorithm?</strong> The header is written by whoever made the token. If the verifier obeyed
+    <code>alg: "none"</code>, a forger could send a token with no signature at all. If it obeyed a symmetric algorithm such as
+    HS256, a forger could “sign” with the <em>public</em> key, which everyone has. The server decides the algorithm, never the
+    token.</p>
+  </div>
+</figure>
+
+<h3>Caching Google’s keys politely</h3>
+<p>Fetching the JWKS for every sign-in would be slow and rude. The verifier keeps the keys in memory for as long as
+Google’s <code>Cache-Control: max-age</code> says, shares one request between simultaneous sign-ins, and refuses to refetch
+more than once a minute for an unknown <code>kid</code>.</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/auth/googleVerifier.ts">Backend/src/modules/auth/googleVerifier.ts</a> · lines 94–112</figcaption>
+<pre><code class="language-ts">  /** Concurrent sign-ins share one key request. */
+  function refreshKeys(): Promise&lt;void&gt; {
+    inFlight ??= loadKeys().finally(() =&gt; {
+      inFlight = undefined;
+    });
+    return inFlight;
+  }
+
+  async function findKey(kid: string): Promise&lt;KeyObject | undefined&gt; {
+    const current = now().getTime();
+    if (cache !== undefined &amp;&amp; current &lt; cache.expiresAt) {
+      const hit = cache.keys.get(kid);
+      if (hit !== undefined) return hit;
+      // Unknown kid: Google may have rotated keys, but forged tokens must not cause a fetch each.
+      if (current - cache.fetchedAt &lt; GOOGLE_JWKS_MIN_REFETCH_MS) return undefined;
+    }
+    await refreshKeys();
+    return cache?.keys.get(kid);
+  }</code></pre>
+  <div class="explain">
+    <p><code>inFlight ??= …</code> means “start a request only if none is running”. Ten sign-ins at once wait for the same
+    promise. An unknown <code>kid</code> can be a real key rotation, so one refetch is allowed — but an attacker sending
+    tokens with random <code>kid</code> values cannot make the server hammer Google (<code>GOOGLE_JWKS_MIN_REFETCH_MS</code> is 60
+    seconds in <a href="../../Backend/src/config/constants.ts">constants.ts</a>).</p>
+  </div>
+</figure>
+
+<div class="callout note">
+  <span class="callout-title">A failure to fetch keys is not a pass</span>
+  If Google’s key server is down, <code>loadKeys</code> throws a plain <code>Error</code> (lines 74–76). That becomes a
+  <code>500</code>, never “accept the token”. A security check that fails must fail <em>closed</em>.
+</div>
+
+<h2 id="claims">4. Checking the claims</h2>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/auth/googleVerifier.ts">Backend/src/modules/auth/googleVerifier.ts</a> · lines 140–172</figcaption>
+<pre><code class="language-ts">      const claims = decodeJsonObject(encodedPayload);
+      if (claims === null) return reject('unreadable payload');
+
+      if (typeof claims.iss !== 'string' || !GOOGLE_ID_TOKEN_ISSUERS.includes(claims.iss)) {
+        return reject('wrong issuer');
+      }
+      if (claims.aud !== clientId) return reject('wrong audience');
+
+      const nowSeconds = Math.floor(now().getTime() / MS_PER_SECOND);
+      if (typeof claims.exp !== 'number' || claims.exp + GOOGLE_CLOCK_SKEW_SECONDS &lt; nowSeconds) {
+        return reject('expired');
+      }
+      if (typeof claims.iat !== 'number' || claims.iat - GOOGLE_CLOCK_SKEW_SECONDS &gt; nowSeconds) {
+        return reject('issued in the future');
+      }
+
+      if (
+        typeof claims.sub !== 'string' ||
+        claims.sub === '' ||
+        claims.sub.length &gt; GOOGLE_SUB_MAX_LENGTH
+      ) {
+        return reject('missing subject');
+      }
+      if (typeof claims.email !== 'string' || claims.email.trim() === '') {
+        return reject('missing email');
+      }
+
+      return {
+        sub: claims.sub,
+        email: claims.email,
+        // Google documents a boolean, but string "true" has been seen: accept both, nothing else.
+        emailVerified: claims.email_verified === true || claims.email_verified === 'true',
+      };</code></pre>
+  <div class="explain">
+    <p>Every claim is treated as <code>unknown</code> and narrowed with <code>typeof</code> (Lesson 04). The audience check is the
+    one beginners forget: a perfectly signed Google token issued to <em>some other website</em> would otherwise sign in
+    here. <code>now</code> is injected, so tests can freeze time and test expiry exactly.</p>
+  </div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/auth/googleVerifier.ts">Backend/src/modules/auth/googleVerifier.ts</a> · lines 64–68</figcaption>
+<pre><code class="language-ts">  function reject(reason: string): never {
+    // The token and its claims are deliberately not logged: they identify a person.
+    logger.warn({ reason }, 'Google ID token rejected');
+    throw new AppError('GOOGLE_TOKEN_INVALID', 'The Google sign-in token is not valid');
+  }</code></pre>
+  <div class="explain">
+    <p>Every failure gives the client the same code, <code>GOOGLE_TOKEN_INVALID</code> (401). The <em>reason</em> goes only to
+    the server log, so an attacker cannot probe which check failed, and a developer can still find it. The return type
+    <code>never</code> tells TypeScript this function always throws.</p>
+  </div>
+</figure>
+
+<h2 id="accounts">5. From identity to account: sign in, link or create</h2>
+<p>A valid token gives us <code>{ sub, email, emailVerified }</code>. Now the service decides which user this is.</p>
+
+<div class="flow vertical">
+  <div class="step">Find a user by <code>google_sub</code> <small>found → sign in (the email may have changed; the sub never does)</small></div>
+  <div class="arrow">▼ not found</div>
+  <div class="step">Is the email verified? <small>no → <code>403 GOOGLE_EMAIL_UNVERIFIED</code></small></div>
+  <div class="arrow">▼ yes</div>
+  <div class="step">Find a user by email <small>found, no Google id yet → link it · found with another Google id → <code>409 EMAIL_TAKEN</code></small></div>
+  <div class="arrow">▼ not found</div>
+  <div class="step">Create a user with <code>passwordHash: null</code> <small>a Google-only account</small></div>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/auth/auth.service.ts">Backend/src/modules/auth/auth.service.ts</a> · lines 83–123</figcaption>
+<pre><code class="language-ts">  async function resolveGoogleUser(identity: GoogleIdentity, retry = true): Promise&lt;UserRecord&gt; {
+    const known = await repository.findUserByGoogleSub(identity.sub);
+    if (known !== null) return known;
+
+    // A Google email can only be trusted (to link or to create an account) once Google has
+    // verified it; otherwise anyone could claim someone else's address.
+    if (!identity.emailVerified) {
+      throw new AppError('GOOGLE_EMAIL_UNVERIFIED', 'Google has not verified this email address');
+    }
+    const email = emailSchema.safeParse(identity.email);
+    ...
+    const existing = await repository.findUserByEmail(email.data);
+    if (existing !== null) {
+      // Already this person's account: a simultaneous sign-in created it after our lookup by
+      // Google id above found nothing.
+      if (existing.googleSub === identity.sub) return existing;
+      // The account already belongs to a different Google identity: never take it over.
+      if (existing.googleSub !== null) {
+        throw new AppError('EMAIL_TAKEN', 'An account with this email already exists');
+      }
+      const linked = await repository.linkGoogleSub(existing.id, identity.sub);
+      ...
+      return linked;
+    }
+
+    const created = await repository.createUser({
+      email: email.data,
+      passwordHash: null,
+      googleSub: identity.sub,
+    });
+    if (created === null) {
+      // Lost a race with a simultaneous sign-in for the same person: look again once.
+      if (retry) return resolveGoogleUser(identity, false);
+      throw new AppError('EMAIL_TAKEN', 'An account with this email already exists');
+    }</code></pre>
+  <div class="explain">
+    <p><strong>Linking only on a verified email</strong> prevents an account takeover: otherwise someone could create a Google
+    account with your address (unverified) and walk into your English Helper account.</p>
+    <p><strong>The race fix</strong> (line 101): two simultaneous first sign-ins of the same person both find no <code>sub</code>.
+    One creates the account; the other then finds it by email. Before the fix, it saw “an account with a Google id” and
+    answered <code>409</code>. The first question must be “is it the <em>same</em> person?”.</p>
+  </div>
+</figure>
+
+<div class="callout note">
+  <span class="callout-title">A nullable password is a state, not a bug</span>
+  In <a href="../../Backend/prisma/schema.prisma">schema.prisma</a> (line 27) <code>passwordHash</code> is <code>String?</code>.
+  Google-only users have <code>NULL</code>. The password login still runs the decoy hash for them
+  (<code>user?.passwordHash ?? (await getDecoyHash())</code>, auth.service.ts line 147), so a Google-only account can never pass a password login.
+</div>
+
+<h3>Testing without Google</h3>
+<p>The verifier receives <code>fetchImpl</code> and <code>now</code> instead of using globals, and the app receives the verifier as a
+dependency (<a href="../../Backend/src/server.ts">server.ts</a> lines 46–54). Integration tests pass a fake that treats the
+credential as plain JSON, so no test touches the network:</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/tests/integration/support/testContext.ts">Backend/tests/integration/support/testContext.ts</a> · lines 44–64</figcaption>
+<pre><code class="language-ts">export function googleCredential(identity: Partial&lt;GoogleIdentity&gt; = {}): string {
+  const full: GoogleIdentity = {
+    sub: 'google-sub-ann',
+    email: 'ann@example.test',
+    emailVerified: true,
+    ...identity,
+  };
+  return JSON.stringify(full);
+}
+
+export const TEST_GOOGLE_FORGED_CREDENTIAL = 'forged-token';
+
+const fakeGoogleVerifier: GoogleVerifier = {
+  verify(credential) {
+    try {
+      return Promise.resolve(JSON.parse(credential) as GoogleIdentity);
+    } catch {
+      return Promise.reject(new AppError('GOOGLE_TOKEN_INVALID'));
+    }
+  },
+};</code></pre>
+  <div class="explain">
+    <p>The real cryptography is tested separately in
+    <a href="../../Backend/src/modules/auth/googleVerifier.test.ts">googleVerifier.test.ts</a>, with an RSA key generated in
+    the test: “a token whose payload was changed after signing”, “wrong audience”, “an expired token, but tolerates the
+    allowed clock skew”, “refetched once when Google rotates to a new key id, but not on every forged id”.</p>
+  </div>
+</figure>
+
+<h2 id="client">6. The client: a third-party script inside React</h2>
+<p>Google’s button comes from a script (<code>accounts.google.com/gsi/client</code>), not an npm package. Loading it from a
+React effect raises three problems: the script loads asynchronously, React may run an effect twice, and Google keeps
+<strong>one</strong> global callback per page.</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/auth/components/GoogleSignIn.tsx">WebApp/src/features/auth/components/GoogleSignIn.tsx</a> · lines 37–71</figcaption>
+<pre><code class="language-tsx">  useEffect(() =&gt; {
+    const container = containerRef.current;
+    if (container === null) return undefined;
+
+    // Aborted on cleanup. React (StrictMode in development) can clean up and run this effect
+    // again before Google's script has loaded; the cancelled run must not draw a button.
+    const cancelled = new AbortController();
+    let teardown: (() =&gt; void) | undefined;
+    renderGoogleButton({
+      clientId,
+      container,
+      language,
+      onCredential: (credential) =&gt; {
+        loginRef.current({ credential });
+      },
+      signal: cancelled.signal,
+    }).then(
+      (remove) =&gt; {
+        if (cancelled.signal.aborted) {
+          remove();
+          return;
+        }
+        teardown = remove;
+        setLoadFailed(false);
+      },
+      () =&gt; {
+        if (!cancelled.signal.aborted) setLoadFailed(true);
+      },
+    );
+
+    return () =&gt; {
+      cancelled.abort();
+      teardown?.();
+    };
+  }, [clientId, language]);</code></pre>
+  <div class="explain">
+    <p>Each effect run gets its own <code>AbortController</code>. The cleanup aborts it, so a run that React cancelled cannot
+    draw a button when the script finally arrives. <code>loginRef</code> holds the latest <code>login</code> function, so the button
+    is drawn once per language, not once per render (Lesson 17). If the script fails to load, a translated warning is
+    shown and the email form still works.</p>
+  </div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/auth/googleIdentity.ts">WebApp/src/features/auth/googleIdentity.ts</a> · lines 118–152</figcaption>
+<pre><code class="language-ts">  const api = await loadGoogleIdentity(language);
+  if (signal?.aborted === true) return () =&gt; undefined;
+
+  if (initializedFor?.api !== api || initializedFor.clientId !== clientId) {
+    api.accounts.id.initialize({
+      client_id: clientId,
+      callback: ({ credential }) =&gt; {
+        if (credential !== undefined &amp;&amp; credential !== '') activeHandler?.(credential);
+      },
+    });
+    initializedFor = { api, clientId };
+  }
+
+  activeHandler = onCredential;
+  // Each button gets its own element, so a teardown removes only what its own call drew: a late
+  // teardown of an earlier call must never wipe the button a newer call has drawn.
+  const holder = document.createElement('div');
+  container.append(holder);
+  api.accounts.id.renderButton(holder, {
+    ...
+    locale: language,
+  });
+
+  return () =&gt; {
+    if (activeHandler === onCredential) activeHandler = null;
+    holder.remove();
+  };</code></pre>
+  <div class="explain">
+    <p><strong>Initialize once</strong>, then route the credential to whichever button is on screen (<code>activeHandler</code>).
+    <strong>Own holder</strong>: each call draws into its own <code>div</code>, so a late teardown removes only its own button.
+    <strong>Language</strong>: Google picks the button text from the script URL (<code>?hl=</code>, line 66) and the
+    <code>locale</code> option; when the page language changes, <code>loadGoogleIdentity</code> removes the script and loads a fresh
+    copy.</p>
+  </div>
+</figure>
+
+<div class="callout tip">
+  <span class="callout-title">Console says <code>origin_not_allowed</code>?</span>
+  That is configuration, not code. The Google Cloud OAuth client needs <code>http://localhost:5173</code> in its
+  <em>Authorized JavaScript origins</em>. Read the exact message and check the provider’s dashboard before changing code.
+</div>
+
+<h2 id="mistakes">Common mistakes</h2>
+<table>
+  <tr><th>Mistake or symptom</th><th>Cause</th><th>Fix used in this project</th></tr>
+  <tr><td>Login page showed “or” but no Google button</td><td>Under React 19 <code>StrictMode</code> the effect ran twice; the cancelled first run wiped the second run’s button</td><td><code>AbortSignal</code> per effect and an own <code>holder</code> per call; a StrictMode test reproduced it first</td></tr>
+  <tr><td>Console warning: <code>initialize</code> called more than once</td><td>Google keeps one global callback, but two pages mount buttons</td><td>Initialize once per client ID; <code>activeHandler</code> routes the credential</td></tr>
+  <tr><td>Integration test got <code>409</code> instead of <code>200</code></td><td>Two simultaneous first sign-ins; the second found the account by email and called it a conflict</td><td><code>if (existing.googleSub === identity.sub) return existing;</code> plus a unit test seen to fail without it</td></tr>
+  <tr><td>Trusting <code>alg</code> from the token header</td><td>A forger chooses <code>none</code> or HS256</td><td>The server pins <code>RS256</code></td></tr>
+  <tr><td>Skipping the audience check</td><td>A Google token for another website signs in here</td><td><code>claims.aud !== clientId</code> → reject</td></tr>
+  <tr><td>Linking accounts on any email</td><td>Account takeover through an unverified address</td><td>Only <code>emailVerified</code> emails link or create</td></tr>
+  <tr><td>Loader test passed alone, failed after others</td><td>The loader remembers the script in module variables</td><td><code>vi.resetModules()</code> and a fresh <code>import()</code> in <code>beforeEach</code></td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> Paste the sample token from section 2 into your browser console and decode it.
+      Change <code>aud</code> in the decoded payload, re-encode it with <code>btoa</code>, and explain which check in
+      <code>googleVerifier.ts</code> would stop it first. (Hint: follow the order of the checks. Is <code>kid: "abc123"</code> one of
+      Google’s keys? And if it were, what would the signature check say about a changed payload?)</li>
+    <li><span class="task-level">Easy</span> In <code>Backend/.env</code>, remove <code>GOOGLE_CLIENT_ID</code> and restart the API.
+      What does <code>POST /api/v1/auth/google</code> return? Which line of <code>auth.service.ts</code> produces it? Restore the value.</li>
+    <li><span class="task-level">Medium</span> In <code>googleVerifier.ts</code>, change the audience check so it always passes. Run
+      <code>npm test</code> in <code>Backend</code> (from PowerShell). Which test name tells you what you broke? Restore the line.</li>
+    <li><span class="task-level">Medium</span> Delete line 101 of <code>auth.service.ts</code> (the “same person” check) and run
+      <code>npm run test:integration</code>. Which test fails, and with which status code? Restore it.</li>
+    <li><span class="task-level">Challenge</span> Sign in with Google using an address that already has a password account. In
+      <code>npm run db:studio</code>, which column of that user changed? Is <code>password_hash</code> still set? Can you still sign in
+      with the password?</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>Anyone can read a JWT’s payload. Why can’t anyone change it?</summary>
+    <p>The signature covers <code>header.payload</code>. Changing one byte makes <code>verify('RSA-SHA256', …)</code> return
+    false, and only Google has the private key to make a new valid signature.</p></details>
+  <details><summary>Why does the backend look users up by <code>sub</code> first, not by email?</summary>
+    <p>The <code>sub</code> is Google’s stable account id and never changes. A user can change their Gmail address; the
+    lookup by <code>sub</code> still finds them.</p></details>
+  <details><summary>Google’s key server is down. Does sign-in with a valid token succeed?</summary>
+    <p>No. <code>loadKeys</code> throws a plain error, which becomes a 500. A failed check fails closed — it never accepts the token.</p></details>
+  <details><summary>Why are all token failures reported as the same <code>GOOGLE_TOKEN_INVALID</code> code?</summary>
+    <p>So a caller cannot learn which check failed and tune a forgery. The reason is logged on the server, without the token.</p></details>
+  <details><summary>What does the <code>AbortController</code> in <code>GoogleSignIn.tsx</code> protect against?</summary>
+    <p>An effect run that React already cleaned up (StrictMode runs effects twice in development, and language changes
+    re-run it) must not draw a button when the asynchronous script load finishes later.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>OpenID Connect gives you a signed ID token. The backend verifies it itself: signature first, then claims.</li>
+    <li>Pin the algorithm (<code>RS256</code>), check <code>iss</code>, <code>aud</code>, <code>exp</code>, <code>iat</code>, <code>sub</code>; cache
+      the JWKS politely; fail closed when the keys cannot be fetched.</li>
+    <li>Identify by <code>sub</code>; link or create only on a verified email; ask “same person?” before “conflict?”.</li>
+    <li>Inject <code>fetch</code> and <code>now</code> so the verifier is testable, and use a fake verifier in integration tests.</li>
+    <li>Third-party scripts in React need cancellable effects, an own DOM holder per call, and one global initialization.</li>
+    <li>More detail and the full problem list: <a href="../phase-10b-google-sign-in.md">phase-10b-google-sign-in.md</a>.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

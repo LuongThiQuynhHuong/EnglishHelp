@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>36 · The debugging playbook — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="36-debugging-playbook">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part F · Mastery · Lesson 36</p>
+  <h1>The debugging playbook</h1>
+  <p class="meta"><span class="badge advanced">Advanced</span><span>⏱ about 40 minutes</span><span>Use it as a reference for the rest of your career</span></p>
+  <p class="lead">Beginners debug by guessing and changing code until the error goes away. Professionals follow a method:
+  reproduce, isolate, read the real error, form one hypothesis, prove it, fix it, and keep a test. Every technique in
+  this lesson was used to fix a real problem while building English Helper.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>A repeatable seven-step method for any bug.</li>
+    <li>The tools: DevTools (Network, Console, Application), request ids in logs, Prisma Studio, curl, one-test runs.</li>
+    <li>How to read an error’s real shape, read a library’s source, and prove a test with a mutation check.</li>
+    <li>The Windows traps that cost this project the most time.</li>
+    <li>Where to look up a symptom quickly.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="method">1. The method</h2>
+<div class="flow">
+  <div class="step">1. Reproduce<small>reliably, smallest case</small></div><div class="arrow">→</div>
+  <div class="step">2. Isolate<small>which layer?</small></div><div class="arrow">→</div>
+  <div class="step">3. Read<small>the real error</small></div><div class="arrow">→</div>
+  <div class="step">4. Hypothesis<small>one, testable</small></div><div class="arrow">→</div>
+  <div class="step">5. Prove<small>a failing test or log</small></div><div class="arrow">→</div>
+  <div class="step">6. Fix<small>the cause</small></div><div class="arrow">→</div>
+  <div class="step">7. Keep<small>the test</small></div>
+</div>
+
+<div class="analogy">
+  A doctor. They do not prescribe medicine because you “feel bad”. They reproduce the symptom (where does it hurt?),
+  isolate (which organ?), run a test that confirms one diagnosis, treat the cause, and schedule a check-up so it does
+  not come back unnoticed.
+</div>
+
+<table>
+  <tr><th>Step</th><th>Question to ask</th><th>Typical action</th></tr>
+  <tr><td>Reproduce</td><td>Can I make it happen on purpose?</td><td>Write the exact steps; run one test file</td></tr>
+  <tr><td>Isolate</td><td>Browser, network, API, database, or environment?</td><td>Network tab; call the API directly with curl</td></tr>
+  <tr><td>Read</td><td>What does the error <em>actually</em> say?</td><td>Full message, code, stack, the log line with the request id</td></tr>
+  <tr><td>Hypothesis</td><td>What single cause would explain everything I see?</td><td>Write it down in one sentence</td></tr>
+  <tr><td>Prove</td><td>What would be different if I am right?</td><td>A test that fails for that reason; a log line</td></tr>
+  <tr><td>Fix</td><td>Am I fixing the cause or hiding the symptom?</td><td>Smallest correct change</td></tr>
+  <tr><td>Keep</td><td>How will I know if it comes back?</td><td>Keep the failing test; add a note to the learning notes</td></tr>
+</table>
+
+<div class="callout warn">
+  <span class="callout-title">When <em>everything</em> fails at once</span>
+  Suspect the environment before the code. In Phase 6, every Vitest file failed — even files nobody had touched. The
+  code was fine; the terminal was the problem (section 5).
+</div>
+
+<h2 id="tools">2. Tools for each layer</h2>
+<h3>Browser: DevTools (F12)</h3>
+<table>
+  <tr><th>Tab</th><th>Use it for</th><th>Story from this project</th></tr>
+  <tr><td>Network</td><td>Every request: method, status, headers, body, timing. Right-click → <em>Block request URL</em> simulates a failure.</td><td>Blocking <code>/vocabularies</code> shows whether the page has a real error state with Retry.</td></tr>
+  <tr><td>Console</td><td>JavaScript errors, warnings from libraries, quick experiments</td><td>Google’s <code>origin_not_allowed</code> pointed to a missing origin in the Google console, not to a code bug.</td></tr>
+  <tr><td>Application</td><td>Cookies, localStorage</td><td>The <code>eh_session</code> cookie is <code>HttpOnly</code>: visible here, invisible to <code>document.cookie</code>.</td></tr>
+  <tr><td>Device mode</td><td>Phone sizes, touch</td><td>Showed Refine’s menu button covering the first card on phones.</td></tr>
+</table>
+
+<h3>Server: follow the request id</h3>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/app.ts">Backend/src/app.ts</a> · lines 107–129</figcaption>
+<pre><code class="language-ts">  app.use(
+    pinoHttp({
+      logger,
+      genReqId: (_req, res) =&gt; {
+        const id = randomUUID();
+        res.setHeader('X-Request-Id', id);
+        return id;
+      },
+      customLogLevel: (_req, res, error) =&gt; {
+        if (error !== undefined || res.statusCode &gt;= 500) return 'error';
+        if (res.statusCode &gt;= 400) return 'warn';
+        return 'info';
+      },
+      ...
+    }),
+  );</code></pre>
+  <div class="explain"><p>Every response carries <code>X-Request-Id</code>, and the same id is in the backend log line. Copy the
+  id from the Network tab, search the terminal for it, and you have the server’s side of that exact request — including
+  the reason for a rejected Google token, which is logged but never sent to the client.</p></div>
+</figure>
+
+<h3>Database, API and tests</h3>
+<pre><code class="language-bash"># Look at the data
+npm run db:studio                                   # in Backend/: browse and edit tables
+
+# Call the API directly (skips the WebApp entirely)
+curl -i http://127.0.0.1:3000/api/v1/health
+Invoke-RestMethod http://127.0.0.1:3000/api/v1/health   # PowerShell
+
+# Run one test file, or one test by name
+npx vitest run src/modules/review/selection.test.ts
+npx vitest run -t "rejects a token for another client"
+
+# Smoke-test the built backend on a spare port, so it does not fight your dev server
+$env:PORT=3100; npm start                           # PowerShell, after npm run build</code></pre>
+<p>Set <code>DEBUG_PRINT_LIMIT=0</code> when running WebApp page tests so Testing Library does not print the whole DOM on a
+failure. In the MobileApp, run one Jest file with <code>npx jest src/test/journeys/auth</code>.</p>
+
+<h2 id="techniques">3. Techniques, each with a real story</h2>
+
+<h3>Read the error’s real shape</h3>
+<p>With the database stopped, the API answered 500 instead of 503. The old detection guessed the shape of Prisma’s
+error. The fix: stop the database on purpose, log the error object, and match the fields it really has.</p>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/shared/errors/databaseErrors.ts">Backend/src/shared/errors/databaseErrors.ts</a> · lines 5–9 and 24–33</figcaption>
+<pre><code class="language-ts"> * Prisma 7 with the pg driver adapter reports these as PrismaClientKnownRequestError with a
+ * structured `meta.driverAdapterError.cause.kind`, for raw and model queries alike, and model
+ * queries additionally use P1xxx codes. We match on those structured fields, never on message
+ * text. (Verified against Prisma 7.10.1: unreachable host → kind DatabaseNotReachable /
+ * P1001; missing database → DatabaseDoesNotExist / P1003.)
+...
+export function isDatabaseUnavailableError(error: unknown): boolean {
+  if (!isRecord(error)) return false;
+  if (error.name === 'PrismaClientInitializationError') return true;
+  if (typeof error.code === 'string' &amp;&amp; UNAVAILABLE_PRISMA_CODES.has(error.code)) return true;
+
+  const meta = isRecord(error.meta) ? error.meta : undefined;
+  const adapterError = isRecord(meta?.driverAdapterError) ? meta.driverAdapterError : undefined;
+  const cause = isRecord(adapterError?.cause) ? adapterError.cause : undefined;
+  return typeof cause?.kind === 'string' &amp;&amp; UNAVAILABLE_ADAPTER_KINDS.has(cause.kind);
+}</code></pre>
+  <div class="explain"><p>Note the comment “Verified against Prisma 7.10.1”: the shape was observed, not assumed. Matching
+  structured fields instead of message text means a reworded message cannot break the detection.</p></div>
+</figure>
+
+<h3>Read the library’s source</h3>
+<p><code>node_modules/&lt;package&gt;/dist/*.mjs</code> is plain JavaScript. On phones, a menu button covered the first card of
+every page. Reading Refine’s source showed it pins the drawer button 64px from the top, where its header <em>would</em> be —
+but that header only renders in a mode this app does not use. Fix: a phone-only header that fills the space
+(<a href="../../WebApp/src/app/AppLayout.tsx">AppLayout.tsx</a> lines 17–40). In the MobileApp, whether Android sends the
+session cookie with <code>fetch</code> was answered by reading React Native’s own networking source for the installed version.</p>
+
+<h3>Reproduce a UI bug as a test first</h3>
+<p>The Google button was missing only under React <code>StrictMode</code> (Lesson 28). A test rendering with
+<code>{ strict: true }</code> failed first; then the fix made it pass. Without the test, a later refactor could bring it back silently.</p>
+
+<h3>Mutation check: see the test fail for the right reason</h3>
+<p>A green test proves nothing until you have seen it fail. In Phase 6, a concurrency test passed — but the pre-check
+alone could have caught every duplicate, so the fallback code might never run. The team held a row lock in the test
+so both requests passed the pre-check, then <em>temporarily disabled the fallback</em> and watched the test fail. Restore,
+and now the test is trustworthy.</p>
+
+<h3>A throwaway debug test</h3>
+<p>When a test “cannot find” an element, write a tiny test that prints what the DOM actually contains, then delete it.
+That showed antd rendering confirm-dialog titles twice in jsdom, and closed modals staying in the DOM
+(<a href="../phase-08-settings-and-backup.md">Phase 8</a>).</p>
+
+<h3>Passes alone, fails together</h3>
+<p>Look for <strong>timing</strong> (lazy loading, parallel load, default timeouts) or <strong>shared state</strong> (localStorage,
+database rows, module-level variables). Examples: the language test that failed after others (localStorage kept a
+hint), the Google loader test (module variables — fixed with <code>vi.resetModules()</code>), and the MobileApp tests where the
+second test rendered an empty screen (un-awaited async calls in RNTL 14).</p>
+
+<h3>Effects that loop</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/search/pages/SearchPage.tsx">WebApp/src/features/search/pages/SearchPage.tsx</a> · lines 38–47</figcaption>
+<pre><code class="language-tsx">  // Write the settled term to the URL (replace: typing must not flood the history). The ref
+  // guard matters: React Router gives `setSearchParams` a new identity after every URL change,
+  // so without it this effect would re-run and rewrite the URL in a loop. Returning to this page
+  // (e.g. Back from a word) remounts it and re-reads ?q=… above.
+  const lastWrittenTerm = useRef(term);
+  useEffect(() =&gt; {
+    if (term === lastWrittenTerm.current) return;
+    lastWrittenTerm.current = term;
+    setSearchParams(term === '' ? {} : { [QUERY_PARAM]: term }, { replace: true });
+  }, [term, setSearchParams]);</code></pre>
+  <div class="explain"><p>Symptom: the URL rewrote itself in a loop. Cause: an effect writes something it depends on, and a
+  dependency gets a new identity each time. Fix: a ref guard. The same pattern fixed the “Leave this review?” dialog that
+  opened twice (Lesson 21).</p></div>
+</figure>
+
+<h3>Configuration, not code</h3>
+<p>Before editing code for a provider error, read the exact message and check the provider’s dashboard:
+<code>origin_not_allowed</code> (Google web), code <code>10</code> / <code>DEVELOPER_ERROR</code> (Google on Android: package name or SHA-1),
+<code>P1001</code> one morning (Docker Desktop was not running after a reboot).</p>
+
+<h2 id="windows">4. Windows traps</h2>
+<table>
+  <tr><th>Trap</th><th>Symptom</th><th>Fix</th></tr>
+  <tr><td>Drive-letter case (<code>e:</code> vs <code>E:</code>)</td><td>Every Vitest file fails with “reading 'config'” from Git Bash; in the MobileApp, “Invalid hook call” (a second React)</td><td>Run Vitest from PowerShell or the VS Code terminal; MobileApp builds the route path from the test file’s own path (below)</td></tr>
+  <tr><td>Encoding and BOM</td><td><code>Â·</code> instead of <code>·</code>; a BOM at the start of JSON or a smoke-test body</td><td>UTF-8 without BOM; avoid PowerShell <code>Set-Content</code> without <code>-Encoding utf8</code></td></tr>
+  <tr><td>Line endings</td><td>“LF will be replaced by CRLF” on every commit</td><td><code>* text=auto eol=lf</code> in <a href="../../.gitattributes">.gitattributes</a></td></tr>
+  <tr><td>Case-insensitive file names</td><td>TypeScript confused <code>DictionaryLinks.tsx</code> and <code>dictionaryLinks.ts</code></td><td>Never have two names that differ only by case</td></tr>
+  <tr><td>Spaces in paths (8.3 short names)</td><td>Android build: <code>undefined symbol: std::__ndk1::mutex::lock()</code></td><td>Junction <code>C:\Android\Sdk</code> → SDK</td></tr>
+  <tr><td>260-character paths</td><td><code>ninja: error: mkdir(…): No such file or directory</code></td><td>Long paths on, plus newer CMake/ninja (<a href="../../MobileApp/AI/Rules/testing.md">MobileApp testing.md</a>)</td></tr>
+</table>
+
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/test/renderApp.tsx">MobileApp/src/test/renderApp.tsx</a> · lines 6–19</figcaption>
+<pre><code class="language-ts">/**
+ * The real route tree, found from the running test file's path as Jest reports it. The working
+ * directory is not used: on Windows it can differ from Jest's paths in drive-letter case
+ * ("e:" vs "E:"), and Jest would then load the routes with a second copy of React
+ * ("Invalid hook call").
+ */
+function appDir(): string {
+  const testPath = expect.getState().testPath ?? '';
+  const match = SRC_SEGMENT.exec(testPath);
+  if (match === null) {
+    throw new Error(`renderApp must be called from a test under src/: ${testPath}`);
+  }
+  return `${testPath.slice(0, match.index)}/src/app`;
+}</code></pre>
+  <div class="explain"><p>Same root cause as the Vitest failure, found a second time in another tool. When a weird error
+  appears only on one machine or one terminal, compare paths character by character.</p></div>
+</figure>
+
+<h2 id="lookup">5. Symptom → cause: quick lookup</h2>
+<p>The full, always-updated list is the <a href="../troubleshooting.md">troubleshooting index</a>. The most common ones:</p>
+<table>
+  <tr><th>You see…</th><th>Most likely</th><th>Look at</th></tr>
+  <tr><td>WebApp: “English Helper is not available”</td><td>Backend not running, or wrong <code>VITE_API_BASE_URL</code></td><td><a href="../../WebApp/src/app/BackendStatusGate.tsx">BackendStatusGate.tsx</a></td></tr>
+  <tr><td>API <code>503</code> / Prisma <code>P1001</code></td><td>PostgreSQL or Docker Desktop stopped</td><td><code>npm run db:up</code></td></tr>
+  <tr><td><code>EADDRINUSE</code></td><td>Port already used (often your own dev server)</td><td>Stop it or use another <code>PORT</code></td></tr>
+  <tr><td>Browser console: CORS error</td><td>Origin not in <code>CORS_ORIGINS</code> (exact match, no trailing slash)</td><td><a href="../../Backend/AI/Rules/local-setup.md">local-setup.md</a></td></tr>
+  <tr><td><code>400 VALIDATION_FAILED</code></td><td>Body or query does not match the Zod schema</td><td><code>details.issues[]</code> lists every field</td></tr>
+  <tr><td><code>401</code> on every request</td><td>Session expired, or cookie not sent (<code>credentials: 'include'</code>, CORS, <code>Secure</code> on HTTP)</td><td><a href="../../WebApp/src/shared/api/httpClient.ts">httpClient.ts</a></td></tr>
+  <tr><td><code>403 ORIGIN_NOT_ALLOWED</code></td><td>The page origin is not in <code>CORS_ORIGINS</code></td><td><a href="../../Backend/src/middleware/originCheck.ts">originCheck.ts</a></td></tr>
+  <tr><td>Images do not show; a header cannot be read</td><td><code>Cross-Origin-Resource-Policy</code> or missing <code>exposedHeaders</code></td><td><a href="../../Backend/src/modules/images/images.routes.ts">images.routes.ts</a></td></tr>
+  <tr><td>“useLocation() may be used only in the context of a &lt;Router&gt;” in tests</td><td>Two copies of <code>react-router</code></td><td><code>server.deps.inline</code> in <a href="../../WebApp/vite.config.ts">vite.config.ts</a></td></tr>
+  <tr><td>Test passes alone, fails in the full run</td><td>Timing or shared state</td><td><code>asyncUtilTimeout</code>, <code>resetDatabase</code>, storage cleanup</td></tr>
+  <tr><td>Migration fails after adding a required column</td><td><code>NOT NULL</code> without a value for old rows</td><td>Nullable first (Lesson 30)</td></tr>
+  <tr><td>MobileApp: “cannot reach the server” on the emulator</td><td>No <code>adb reverse</code>, or Metro started before <code>.env</code> changed</td><td><code>adb reverse tcp:3000 tcp:3000</code>; restart Metro</td></tr>
+  <tr><td>MobileApp: sign-in succeeds but stays on Sign in</td><td>The <code>/auth/me</code> query was removed while observed</td><td><a href="../../MobileApp/src/providers/AuthProvider.tsx">AuthProvider.tsx</a></td></tr>
+</table>
+
+<h2 id="mistakes">Common debugging mistakes</h2>
+<table>
+  <tr><th>Mistake</th><th>Why it hurts</th><th>Do this instead</th></tr>
+  <tr><td>Changing several things at once</td><td>You cannot tell which change fixed it (or broke something else)</td><td>One change, one run</td></tr>
+  <tr><td>Raising a timeout until the test passes</td><td>Hides a real slowness or a race</td><td>Measure first (the Phase 5 test took 3.5 s alone), then document why</td></tr>
+  <tr><td>Weakening an assertion to make it green</td><td>The test no longer protects anything</td><td>Assert what matters (<code>toMatchObject</code>), never what the code happens to return</td></tr>
+  <tr><td>Making a fake behave differently from the real thing</td><td>Tests lie: a fake backend compared answers case-sensitively, the real one does not</td><td>Make the fake follow the real rules</td></tr>
+  <tr><td>Trusting a tool’s output blindly</td><td>Headless Chrome at 375px looked clipped because <code>--window-size</code> has a minimum</td><td>Verify the tool before trusting what it shows</td></tr>
+  <tr><td>Claiming “fixed” without re-running the repro</td><td>The bug is still there</td><td>Re-run the exact steps and keep the failing-then-passing test</td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> Add a word in the WebApp. Copy the <code>X-Request-Id</code> from the Network tab and
+      find the same id in the backend terminal. What status and URL does the log line show?</li>
+    <li><span class="task-level">Easy</span> Run one backend test file with <code>npx vitest run</code> and then one single test with
+      <code>-t</code>. How much faster is it than <code>npm test</code>?</li>
+    <li><span class="task-level">Medium</span> Mutation check: in <code>Backend/src/shared/db/escapeLikePattern.ts</code>, stop escaping
+      <code>_</code>. Run its test file. Read the failing test’s name and message, then restore the file and confirm it is
+      unchanged with <code>git diff</code>.</li>
+    <li><span class="task-level">Medium</span> In DevTools, block the request to <code>/api/v1/statistics/overview</code> and reload
+      Home. What does the user see? Which component shows it?</li>
+    <li><span class="task-level">Challenge</span> Open <code>WebApp/node_modules/@refinedev/antd/dist</code> and search for the drawer
+      button’s fixed position. Can you find the 64px offset the comment in <code>AppLayout.tsx</code> talks about?</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>Every test file fails at once, including ones you did not change. What do you suspect first?</summary>
+    <p>The environment: terminal, Node version, paths, installed packages, database. In this project it was Git Bash
+    passing a different drive-letter case to Vitest.</p></details>
+  <details><summary>Why match a Prisma error by structured fields instead of its message?</summary>
+    <p>Messages are for humans and change between versions; codes and structured fields are the contract. And the real
+    shape must be observed by triggering the error, not guessed.</p></details>
+  <details><summary>You wrote a test for a bug fix and it passes. Why break the code on purpose?</summary>
+    <p>To prove the test can fail for the right reason. A test that would pass with or without the fix protects nothing.</p></details>
+  <details><summary>A test passes alone but fails in the full suite. Name two families of causes.</summary>
+    <p>Timing (lazy loading, parallel load, default timeouts) and shared state (localStorage, database rows, module variables, globals).</p></details>
+  <details><summary>The browser shows a CORS error. Where is the fix — in the WebApp or the backend?</summary>
+    <p>The backend: the browser enforces CORS using the server’s response headers. Add the exact origin to
+    <code>CORS_ORIGINS</code> (no trailing slash).</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>Reproduce → isolate → read → one hypothesis → prove → fix → keep a test.</li>
+    <li>Use the right tool per layer: DevTools, the request id in logs, Prisma Studio, curl, one-test runs.</li>
+    <li>Observe real error shapes, read library source, reproduce UI bugs as tests, and mutation-check your tests.</li>
+    <li>On Windows, check paths, drive-letter case, encodings and line endings early.</li>
+    <li>Look up symptoms in the <a href="../troubleshooting.md">troubleshooting index</a>; the methods are listed in
+      <a href="../debugging-techniques.md">debugging-techniques.md</a>.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

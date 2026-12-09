@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>18 · Routing and lazy-loaded pages — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="18-routing-and-lazy-pages">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part C · Frontend: React WebApp · Lesson 18</p>
+  <h1>Routing and lazy-loaded pages</h1>
+  <p class="meta"><span class="badge intermediate">Intermediate</span><span>⏱ about 45 minutes</span><span>Needs: Lessons 15–17</span></p>
+  <p class="lead">The WebApp has one HTML file but many “pages”: Home, Vocabulary, Review, Search, Settings. A
+  <strong>router</strong> decides which component to show for the address in the browser bar, and keeps Back and
+  Forward working. This lesson shows how React Router does that, how the app splits its pages into small downloads,
+  and how to measure the result.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>What a single-page app (SPA) is and what client-side routing means.</li>
+    <li>How routes, nested routes and layouts are declared with React Router 7.</li>
+    <li>How to read URL parameters and search parameters, and how to navigate from code.</li>
+    <li>How to pass data in router state — and why it must be validated.</li>
+    <li>Why this app uses a <em>data router</em> (<code>createBrowserRouter</code>).</li>
+    <li>How <code>React.lazy</code>, <code>Suspense</code> and vendor chunks make the first load small.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="spa">1. Single-page apps and client-side routing</h2>
+<p>In a classic website, every link asks the server for a new HTML page. In a <strong>single-page app</strong>, the
+server sends one <code>index.html</code> and the JavaScript once. After that, clicking a link only changes the URL with
+the browser’s History API, and React swaps the component on screen. No page reload, so state such as the language or
+the cache survives.</p>
+
+<pre class="diagram">
+URL in the address bar          component React shows
+/                          ──►  HomePage
+/vocabulary                ──►  VocabularyListPage
+/vocabulary/0193abc        ──►  VocabularyShowPage   (id = "0193abc")
+/review/session            ──►  ReviewSessionPage    (inside ReviewLayout)
+/anything-else             ──►  NotFoundPage
+</pre>
+
+<div class="analogy">
+  A TV with channels. The TV (your app) is switched on once. Changing the channel (the URL) does not deliver a new TV —
+  it just shows a different programme. The router is the remote control, and Back/Forward are “previous channel”.
+</div>
+
+<div class="callout note">
+  <span class="callout-title">Why the dev server answers every path</span>
+  If you reload <code>/vocabulary/0193abc</code>, the browser asks the server for that path. Vite’s dev server answers with
+  <code>index.html</code> for any unknown path, then React Router reads the URL and shows the right page.
+</div>
+
+<h2 id="routes">2. Declaring routes</h2>
+<p>A route maps a <strong>path</strong> to an <strong>element</strong>. Routes can be nested: a parent route renders a
+layout, and an <code>&lt;Outlet /&gt;</code> inside it marks where the matching child appears.</p>
+
+<div class="example">
+  <div class="example-title">Example — a tiny router</div>
+<pre><code class="language-tsx">import { Link, Outlet, Route, Routes } from 'react-router';
+
+function Layout() {
+  return (
+    &lt;&gt;
+      &lt;nav&gt;&lt;Link to="/"&gt;Home&lt;/Link&gt; · &lt;Link to="/words"&gt;Words&lt;/Link&gt;&lt;/nav&gt;
+      &lt;Outlet /&gt;                       {/* the child route renders here */}
+    &lt;/&gt;
+  );
+}
+
+function AppRoutes() {
+  return (
+    &lt;Routes&gt;
+      &lt;Route element={&lt;Layout /&gt;}&gt;
+        &lt;Route index element={&lt;p&gt;Welcome&lt;/p&gt;} /&gt;          {/* "/" */}
+        &lt;Route path="/words" element={&lt;p&gt;All words&lt;/p&gt;} /&gt;
+        &lt;Route path="/words/:id" element={&lt;WordPage /&gt;} /&gt;
+        &lt;Route path="*" element={&lt;p&gt;Not found&lt;/p&gt;} /&gt;
+      &lt;/Route&gt;
+    &lt;/Routes&gt;
+  );
+}</code></pre>
+  <div class="explain"><p><code>index</code> is the default child (the parent’s own path). <code>:id</code> is a parameter.
+  <code>*</code> matches anything not matched before. A route without <code>path</code> (the first one) is a
+  <em>layout route</em>: it only wraps its children.</p></div>
+</div>
+
+<h3>In this project: <code>AppRoutes.tsx</code></h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/app/AppRoutes.tsx">WebApp/src/app/AppRoutes.tsx</a> · lines 87–112</figcaption>
+<pre><code class="language-tsx">export function AppRoutes() {
+  return (
+    &lt;Routes&gt;
+      &lt;Route element={&lt;SignedOutArea /&gt;}&gt;
+        &lt;Route path={AUTH_ROUTES.login} element={&lt;LoginPage /&gt;} /&gt;
+        &lt;Route path={AUTH_ROUTES.register} element={&lt;RegisterPage /&gt;} /&gt;
+      &lt;/Route&gt;
+      &lt;Route element={&lt;SignedInArea /&gt;}&gt;
+        &lt;Route index element={&lt;HomePage /&gt;} /&gt;
+        &lt;Route path={VOCABULARY_ROUTES.list} element={&lt;VocabularyListPage /&gt;} /&gt;
+        &lt;Route path={VOCABULARY_ROUTES.create} element={&lt;VocabularyCreatePage /&gt;} /&gt;
+        &lt;Route path={VOCABULARY_ROUTES.showPattern} element={&lt;VocabularyShowPage /&gt;} /&gt;
+        &lt;Route path={VOCABULARY_ROUTES.editPattern} element={&lt;VocabularyEditPage /&gt;} /&gt;
+        {/* One session provider for setup, session and results; leaving /review drops it. */}
+        &lt;Route path={ROUTES.review} element={&lt;ReviewLayout /&gt;}&gt;
+          &lt;Route index element={&lt;ReviewSetupPage /&gt;} /&gt;
+          &lt;Route path={REVIEW_ROUTES.session} element={&lt;ReviewSessionPage /&gt;} /&gt;
+          &lt;Route path={REVIEW_ROUTES.results} element={&lt;ReviewResultsPage /&gt;} /&gt;
+        &lt;/Route&gt;
+        &lt;Route path={ROUTES.search} element={&lt;SearchPage /&gt;} /&gt;
+        &lt;Route path={ROUTES.settings} element={&lt;SettingsPage /&gt;} /&gt;
+        &lt;Route path="*" element={&lt;NotFoundPage /&gt;} /&gt;
+      &lt;/Route&gt;
+    &lt;/Routes&gt;
+  );
+}</code></pre>
+  <div class="explain">
+    <p>Two layout routes split the app: signed-out pages (login, register) and signed-in pages. Inside, <code>/review</code>
+    is a layout route too: <code>ReviewLayout</code> holds the review session, so it survives Setup → Session → Results and
+    disappears when you leave <code>/review</code> (Lesson 21). Paths are never typed as strings here; they come from
+    constants.</p>
+  </div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/config/constants.ts">WebApp/src/config/constants.ts</a> · lines 18–24 and 42–50</figcaption>
+<pre><code class="language-ts">export const ROUTES = {
+  home: '/',
+  vocabulary: '/vocabulary',
+  review: '/review',
+  search: '/search',
+  settings: '/settings',
+} as const;
+...
+/** Vocabulary sub-routes (route patterns and link builders kept side by side). */
+export const VOCABULARY_ROUTES = {
+  list: ROUTES.vocabulary,
+  create: `${ROUTES.vocabulary}/create`,
+  showPattern: `${ROUTES.vocabulary}/:id`,
+  editPattern: `${ROUTES.vocabulary}/:id/edit`,
+  show: (id: string) =&gt; `${ROUTES.vocabulary}/${encodeURIComponent(id)}`,
+  edit: (id: string) =&gt; `${ROUTES.vocabulary}/${encodeURIComponent(id)}/edit`,
+} as const;</code></pre>
+  <div class="explain"><p>The <em>pattern</em> (<code>/vocabulary/:id</code>) is for the route; the <em>builder</em>
+  (<code>show(id)</code>) is for links. Keeping them side by side means a path changes in one place, and
+  <code>encodeURIComponent</code> is never forgotten.</p></div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/state/ReviewSessionProvider.tsx">WebApp/src/features/review/state/ReviewSessionProvider.tsx</a> · lines 18–25</figcaption>
+<pre><code class="language-tsx">/** Layout route element for /review/*. */
+export function ReviewLayout() {
+  return (
+    &lt;ReviewSessionProvider&gt;
+      &lt;Outlet /&gt;
+    &lt;/ReviewSessionProvider&gt;
+  );
+}</code></pre>
+</figure>
+
+<h3>Guarded areas</h3>
+<p>The two areas are wrapped in Refine’s <code>&lt;Authenticated&gt;</code>, which asks the auth provider “is there a
+session?” before showing its children. Signed-out visitors are sent to <code>/login</code>; signed-in visitors who open
+<code>/login</code> go to Home. Lesson 27 covers this in detail.</p>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/app/AppRoutes.tsx">WebApp/src/app/AppRoutes.tsx</a> · lines 61–77</figcaption>
+<pre><code class="language-tsx">function SignedInArea() {
+  return (
+    &lt;Authenticated key="signed-in" redirectOnFail={AUTH_ROUTES.login} loading={&lt;CheckingSession /&gt;}&gt;
+      &lt;SettingsLanguageSync /&gt;
+      &lt;AppLayout /&gt;
+    &lt;/Authenticated&gt;
+  );
+}
+
+/** Login and register: a visitor who already has a session goes straight to Home instead. */
+function SignedOutArea() {
+  return (
+    &lt;Authenticated key="signed-out" loading={&lt;CheckingSession /&gt;} fallback={&lt;Outlet /&gt;}&gt;
+      &lt;Navigate to={ROUTES.home} replace /&gt;
+    &lt;/Authenticated&gt;
+  );
+}</code></pre>
+</figure>
+
+<h2 id="data-router">3. Why a data router?</h2>
+<p>React Router can be started in two ways: the classic <code>&lt;BrowserRouter&gt;</code> component, or a
+<strong>data router</strong> created with <code>createBrowserRouter</code>. Most features work with both. One feature this
+app needs works only with a data router: <code>useBlocker</code>, which can stop a navigation — including the browser’s
+Back button — and ask “Leave this review?”.</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/App.tsx">WebApp/src/App.tsx</a> · lines 5–17</figcaption>
+<pre><code class="language-tsx">/**
+ * Root component: a data router whose single catch-all route renders the provider tree; the
+ * actual pages are declared in AppRoutes with &lt;Routes&gt;.
+ *
+ * Why a data router instead of &lt;BrowserRouter&gt;: `useBlocker` (asking before leaving an
+ * unsubmitted review, including via the browser Back button) only works in a data router.
+ * Everything else is unchanged, and Refine's router bindings work the same way.
+ */
+const router = createBrowserRouter([{ path: '*', element: &lt;AppShell /&gt; }]);
+
+export function App() {
+  return &lt;RouterProvider router={router} /&gt;;
+}</code></pre>
+  <div class="explain">
+    <p>A neat trick: the data router has one catch-all route that renders the whole app, and the real pages are still
+    declared with <code>&lt;Routes&gt;</code> in <code>AppRoutes</code>. The app got <code>useBlocker</code> without rewriting its
+    routes. The real problem behind this (Phase 7): with <code>&lt;BrowserRouter&gt;</code>, the Back button could not be
+    intercepted at all.</p>
+  </div>
+</figure>
+
+<h2 id="navigate">4. Links, navigation and URL data</h2>
+<table>
+  <tr><th>Tool</th><th>Use it for</th><th>Example in the project</th></tr>
+  <tr><td><code>&lt;Link to&gt;</code></td><td>Something the user clicks to go somewhere</td><td><code>&lt;Link to={VOCABULARY_ROUTES.show(item.id)}&gt;</code> in HomePage</td></tr>
+  <tr><td><code>useNavigate()</code></td><td>Navigating from code after an action</td><td>After saving a word, open its detail page</td></tr>
+  <tr><td><code>&lt;Navigate to replace /&gt;</code></td><td>Redirecting while rendering</td><td>Session page with nothing to show → back to setup</td></tr>
+  <tr><td><code>useParams()</code></td><td>Reading <code>:id</code> from the path</td><td>The word detail and edit pages</td></tr>
+  <tr><td><code>useSearchParams()</code></td><td>Reading/writing <code>?q=…</code></td><td>The search page (Lessons 16–17)</td></tr>
+  <tr><td><code>useLocation().state</code></td><td>Hidden data passed with a navigation</td><td>Quick Start (below)</td></tr>
+</table>
+
+<div class="callout tip">
+  <span class="callout-title"><code>replace</code> vs push</span>
+  A normal navigation <em>pushes</em> a new history entry. <code>{ replace: true }</code> overwrites the current one, so
+  Back skips it. The app replaces after a review is submitted (“Back from Results must not return to a finished
+  session”, <a href="../../WebApp/src/features/review/hooks/useSubmitReview.ts">useSubmitReview.ts</a> line 39) and while typing
+  a search (one entry, not one per letter).
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/vocabulary/pages/VocabularyShowPage.tsx">WebApp/src/features/vocabulary/pages/VocabularyShowPage.tsx</a> · lines 26–36</figcaption>
+<pre><code class="language-tsx">export function VocabularyShowPage() {
+  const { t, i18n } = useTranslation();
+  const navigate = useNavigate();
+  const { id = '' } = useParams&lt;{ id: string }&gt;();
+  const notifications = useVocabularyNotifications();
+  const { query, result: vocabulary } = useShow&lt;Vocabulary&gt;({
+    resource: VOCABULARY_RESOURCE,
+    id,
+    // The page shows its own ErrorState; a toast on top would be noise.
+    errorNotification: false,
+  });</code></pre>
+  <div class="explain"><p><code>useParams</code> returns the values of the <code>:id</code> placeholders. They can be missing
+  in TypeScript’s eyes, hence the default <code>''</code>. The id then goes to Refine’s <code>useShow</code> to load the word
+  (Lesson 20).</p></div>
+</figure>
+
+<h3>Router state is untrusted input</h3>
+<p>The Home page’s <em>Quick Start</em> button opens the review session directly. It cannot reach into the review
+session (that lives only under <code>/review</code>), so it navigates to the session page and puts the request in
+<strong>router state</strong>. History entries survive reloads and can be stale, so the session page validates that
+state with Zod before using it.</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/home/pages/HomePage.tsx">WebApp/src/features/home/pages/HomePage.tsx</a> · lines 145–155</figcaption>
+<pre><code class="language-tsx">        &lt;Button
+          type="primary"
+          size="large"
+          icon={&lt;PlayCircleOutlined /&gt;}
+          disabled={disabled}
+          onClick={() =&gt; {
+            void navigate(REVIEW_ROUTES.session, {
+              state: toStartState({ mode: 'random', quantity }),
+            });
+          }}
+        &gt;</code></pre>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/startRequest.ts">WebApp/src/features/review/startRequest.ts</a> · lines 7–30</figcaption>
+<pre><code class="language-ts">/**
+ * Starting a session from OUTSIDE /review (the Home Quick Start): the caller navigates to the
+ * session route with the selection request in router state, and the session page starts it.
+ * That keeps the session provider scoped to /review/* and Home decoupled from it.
+ * Router state is untrusted (history entries survive reloads), so it is validated.
+ */
+const selectionRequestSchema = z.discriminatedUnion('mode', [
+  z.object({ mode: z.literal('group'), groupIndex: z.int().min(1) }),
+  z.object({
+    mode: z.enum(['random', 'mostMistaken', 'newest']),
+    quantity: z.int().min(1).max(REVIEW_MAX_QUESTIONS),
+  }),
+]);
+
+const startStateSchema = z.object({ startReview: selectionRequestSchema });
+
+export function toStartState(request: SelectionRequest): { startReview: SelectionRequest } {
+  return { startReview: request };
+}
+
+export function readStartRequest(locationState: unknown): SelectionRequest | undefined {
+  const parsed = startStateSchema.safeParse(locationState);
+  return parsed.success ? parsed.data.startReview : undefined;
+}</code></pre>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/pages/ReviewSessionPage.tsx">WebApp/src/features/review/pages/ReviewSessionPage.tsx</a> · lines 33–43</figcaption>
+<pre><code class="language-tsx">export function ReviewSessionPage() {
+  const { state } = useReviewSession();
+  const location = useLocation();
+
+  if (state.status === 'active') return &lt;ActiveSessionView session={state} /&gt;;
+  if (state.status === 'completed') return &lt;Navigate to={REVIEW_ROUTES.results} replace /&gt;;
+
+  const startRequest = readStartRequest(location.state);
+  if (startRequest !== undefined) return &lt;QuickStart request={startRequest} /&gt;;
+  return &lt;Navigate to={REVIEW_ROUTES.setup} replace /&gt;;
+}</code></pre>
+  <div class="explain"><p>Four outcomes, decided while rendering: show the session, go to the results, start a Quick Start
+  session, or go back to setup. <code>location.state</code> is typed <code>unknown</code>, and <code>readStartRequest</code>
+  turns it into a typed request or <code>undefined</code>.</p></div>
+</figure>
+
+<h2 id="lazy">5. Lazy pages: download only what you open</h2>
+<p>Without splitting, the build put the whole app — every page and every library — into one 1.94 MB JavaScript file
+(Phase 9). The browser had to download all of it before showing the login page. <strong>Code splitting</strong> cuts
+the app into chunks that load when needed.</p>
+
+<div class="example">
+  <div class="example-title">Example — <code>React.lazy</code> and <code>Suspense</code></div>
+<pre><code class="language-tsx">import { lazy, Suspense } from 'react';
+
+// import(...) as a function = "load this file later". The bundler makes it a separate chunk.
+const SettingsPage = lazy(() =&gt; import('./SettingsPage.tsx'));   // needs a default export
+
+function App() {
+  return (
+    &lt;Suspense fallback={&lt;p&gt;Loading…&lt;/p&gt;}&gt;
+      &lt;SettingsPage /&gt;
+    &lt;/Suspense&gt;
+  );
+}</code></pre>
+  <div class="explain"><p>The first time <code>SettingsPage</code> renders, React starts the download and shows the nearest
+  <code>Suspense</code> fallback until it arrives. Next time it is already loaded.</p></div>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/app/lazyPage.ts">WebApp/src/app/lazyPage.ts</a> · lines 1–15</figcaption>
+<pre><code class="language-ts">import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
+
+/**
+ * `React.lazy` for our named page exports (`export function HomePage`), so every route is its
+ * own chunk and the first load only downloads the page that is opened.
+ *
+ * `load` must be an inline `() =&gt; import('…')`: that literal import is what tells the bundler
+ * where to split.
+ */
+export function lazyPage&lt;Name extends string&gt;(
+  load: () =&gt; Promise&lt;Record&lt;Name, ComponentType&gt;&gt;,
+  name: Name,
+): LazyExoticComponent&lt;ComponentType&gt; {
+  return lazy(async () =&gt; ({ default: (await load())[name] }));
+}</code></pre>
+  <div class="explain">
+    <p><code>React.lazy</code> expects a <code>default</code> export, but this project uses named exports. The helper adapts
+    one to the other, and the generic <code>Name</code> makes TypeScript check that the module really exports that name.
+    It is used in <a href="../../WebApp/src/app/AppRoutes.tsx">AppRoutes.tsx</a> (lines 16–49), for example
+    <code>lazyPage(() =&gt; import('@/features/home/pages/HomePage.tsx'), 'HomePage')</code>.</p>
+  </div>
+</figure>
+
+<h3>Where to put <code>Suspense</code></h3>
+<p>The fallback replaces everything inside its boundary. Put the boundary too high and the whole screen — menu included —
+flashes into a spinner on every page change. This app puts it <em>inside</em> the layout, around the page only:</p>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/app/AppLayout.tsx">WebApp/src/app/AppLayout.tsx</a> · lines 56–68</figcaption>
+<pre><code class="language-tsx">export function AppLayout() {
+  const isPhone = useIsPhoneLayout();
+
+  return (
+    &lt;ThemedLayout Header={MobileHeader}&gt;
+      {/* On phones the drawer button floats at the top-left of the content: start below it. */}
+      &lt;div style={{ paddingTop: isPhone ? dimensions.controlHeight + spacing.xs : 0 }}&gt;
+        &lt;Suspense fallback={&lt;PageLoading /&gt;}&gt;
+          &lt;Outlet /&gt;
+        &lt;/Suspense&gt;
+      &lt;/div&gt;
+    &lt;/ThemedLayout&gt;
+  );
+}</code></pre>
+</figure>
+
+<h2 id="chunks">6. Vendor chunks and measuring the build</h2>
+<p>Libraries (React, Ant Design, Refine) change far less often than your own code. If they live in their own files,
+the browser keeps them cached across releases and only downloads the small app chunks that changed.</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/vite.config.ts">WebApp/vite.config.ts</a> · lines 9–25 and 41–51</figcaption>
+<pre><code class="language-ts">/** Matches modules of the given packages (a regex alternation) inside node_modules. */
+const packagesPattern = (packages: string) =&gt; new RegExp(`/node_modules/(${packages})/`);
+
+/**
+ * Vendor chunks; when a module matches several groups, the highest priority wins. Rolldown
+ * passes module ids with forward slashes on every OS (verified on Windows), so `/` suffices.
+ */
+const VENDOR_CHUNK_GROUPS = [
+  { name: 'react', test: packagesPattern('react|react-dom|react-router|scheduler'), priority: 40 },
+  {
+    name: 'antd',
+    test: packagesPattern('antd|@ant-design|@rc-component|rc-[^/]+|dayjs'),
+    priority: 30,
+  },
+  { name: 'refine', test: packagesPattern('@refinedev|@tanstack'), priority: 20 },
+  { name: 'vendor', test: /\/node_modules\//, priority: 10 },
+];
+...
+    build: {
+      rolldownOptions: {
+        output: {
+          // Libraries change far less often than app code, so they get their own long-cached
+          // chunks; pages are split per route by React.lazy (src/app/lazyPage.ts).
+          codeSplitting: { groups: VENDOR_CHUNK_GROUPS },
+        },
+      },
+      // Ant Design alone is ~1 MB minified (~300 KB gzipped) and is needed by every page; the
+      // default 500 KB warning would fire on every build without pointing at anything fixable.
+      chunkSizeWarningLimit: ANTD_CHUNK_WARNING_KB,
+    },</code></pre>
+  <div class="explain">
+    <p>After these two changes the entry file was about 17 KB and each page 1–7 KB (Phase 9). Note
+    <code>packagesPattern</code>: building regexes from a string avoided backslash escapes that kept getting lost when the
+    file was edited through the shell.</p>
+  </div>
+</figure>
+
+<div class="callout tip">
+  <span class="callout-title">Measure, don’t guess</span>
+  <code>npm run build</code> in <code>WebApp/</code> prints every output file with its size. File names contain a content hash
+  (<code>antd-AbC123.js</code>): when the content does not change, the name does not change, and the browser keeps using its
+  cached copy.
+</div>
+
+<h2 id="mistakes">Common mistakes</h2>
+<table>
+  <tr><th>Mistake / symptom</th><th>Cause</th><th>Fix</th></tr>
+  <tr><td>The browser Back button could not be intercepted</td><td><code>useBlocker</code> only works in a data router; the app used <code>&lt;BrowserRouter&gt;</code></td><td><code>createBrowserRouter</code> wrapping the same routes (App.tsx)</td></tr>
+  <tr><td>Using <code>&lt;a href&gt;</code> for internal links</td><td>A full page reload: state and cache are lost</td><td><code>&lt;Link to&gt;</code></td></tr>
+  <tr><td>Trusting <code>location.state</code></td><td>Old history entries survive reloads; the shape may be stale</td><td>Validate it, as <code>readStartRequest</code> does</td></tr>
+  <tr><td>Building paths by hand: <code>`/vocabulary/${id}`</code></td><td>Paths drift; special characters are not encoded</td><td>Route constants with builders (<code>VOCABULARY_ROUTES.show(id)</code>)</td></tr>
+  <tr><td><code>lazy(() =&gt; somePromiseCreatedEarlier)</code></td><td>The bundler cannot see where to split</td><td>An inline <code>() =&gt; import('…')</code> literal</td></tr>
+  <tr><td>After splitting, one page test failed only in the full run</td><td><code>findBy*</code> waits 1 s by default; the first test now also loads the page module</td><td><code>asyncUtilTimeout: 5_000</code> in the test setup (Lesson 23)</td></tr>
+  <tr><td>URL assertions failed randomly in tests</td><td>Navigation is asynchronous (a React transition)</td><td>Assert inside <code>waitFor</code></td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> Open a word, then press Back. Now open <code>/does-not-exist</code>. Which route in
+      <code>AppRoutes.tsx</code> matched each URL?</li>
+    <li><span class="task-level">Easy</span> In DevTools → Network (filter <em>JS</em>), load Home, then click Settings. Which new
+      <code>.js</code> file is downloaded on that click?</li>
+    <li><span class="task-level">Medium</span> Run <code>npm run build</code> in <code>WebApp/</code> and note the size of <code>antd-*.js</code>. Change one
+      English translation text and build again. Which file names change, and which stay the same (and stay cached)?</li>
+    <li><span class="task-level">Medium</span> Start a review, then press the browser Back button. Then start one again and press F5.
+      Why do you get two different prompts? (Hint: <code>useBlocker</code> vs <code>beforeunload</code>, Lesson 17.)</li>
+    <li><span class="task-level">Challenge</span> Move the <code>&lt;Suspense&gt;</code> in <code>AppLayout.tsx</code> so it wraps
+      <code>&lt;ThemedLayout&gt;</code> instead. Throttle the network to “Slow 4G” and switch pages. What changes for the user? Undo it.</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>What does <code>&lt;Outlet /&gt;</code> do?</summary>
+    <p>It marks where a layout route renders its matching child route. <code>ReviewLayout</code> puts the session
+    provider around it, so all three review pages share one session.</p></details>
+  <details><summary>Why does this app use <code>createBrowserRouter</code> instead of <code>&lt;BrowserRouter&gt;</code>?</summary>
+    <p><code>useBlocker</code>, needed to ask before leaving an unsubmitted review (including via Back), only works in a data
+    router.</p></details>
+  <details><summary>Quick Start passes its request in router state. Why validate it?</summary>
+    <p>Router state is stored in browser history and survives reloads, so it can be old or malformed. It is untrusted input
+    like any other.</p></details>
+  <details><summary>Why is the <code>Suspense</code> boundary inside <code>AppLayout</code> and not around the whole app?</summary>
+    <p>The fallback replaces everything inside the boundary. Inside the layout, only the page area shows a skeleton while
+    the menu stays visible.</p></details>
+  <details><summary>Why do vendor libraries get their own chunks?</summary>
+    <p>They change rarely. As separate files with content-hash names, they stay in the browser cache when only app code
+    changes.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>An SPA loads once; the router maps URLs to components and keeps history working.</li>
+    <li>Routes nest; layout routes wrap children through <code>&lt;Outlet /&gt;</code>. Paths come from constants.</li>
+    <li><code>Link</code> for clicks, <code>useNavigate</code> after actions, <code>useParams</code>/<code>useSearchParams</code> for URL data; router state must be validated.</li>
+    <li>A data router (<code>createBrowserRouter</code>) enables <code>useBlocker</code>.</li>
+    <li><code>React.lazy</code> + <code>Suspense</code> split pages; vendor chunks keep libraries cached. Measure with <code>npm run build</code>.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

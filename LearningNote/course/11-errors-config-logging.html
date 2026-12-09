@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>11 · Errors, configuration and logging — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="11-errors-config-logging">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part B · Backend · Lesson 11</p>
+  <h1>Errors, configuration and logging</h1>
+  <p class="meta"><span class="badge intermediate">Intermediate</span><span>⏱ about 50 minutes</span><span>Needs: Lessons 03, 04, 08, 10</span></p>
+  <p class="lead">A real server spends a lot of its code on the unhappy path: bad input, a missing word, a stopped
+  database, a wrong setting in <code>.env</code>. This lesson shows how English Helper turns <em>every</em> failure into
+  one predictable answer, refuses to start with a bad configuration, and writes logs you can actually search.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>The difference between <strong>throwing</strong> an error and <strong>returning</strong> one, and when to use each.</li>
+    <li>How to write a custom <code>Error</code> class with a stable <strong>error code</strong>.</li>
+    <li>How one <strong>central error handler</strong> in Express turns any error into the same JSON envelope.</li>
+    <li>Why you must <em>trigger</em> a real error before writing code that recognises it.</li>
+    <li>How to validate configuration once at start-up and <strong>fail fast</strong>.</li>
+    <li>What <strong>structured logs</strong> and <strong>request ids</strong> are, and what must never be logged.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="throw-return">1. Throw or return?</h2>
+<p>JavaScript has two ways to report “this did not work”:</p>
+<ul>
+  <li><strong>Return</strong> a value that says so (<code>null</code>, or an object like <code>{ ok: false }</code>). The caller
+  <em>must</em> look at it.</li>
+  <li><strong>Throw</strong> an <code>Error</code>. Normal execution stops, and the error travels up the call stack until a
+  <code>try … catch</code> catches it. If nothing catches it, the program (or the request) fails.</li>
+</ul>
+
+<div class="example">
+  <div class="example-title">Example — run with <code>node example.mjs</code></div>
+<pre><code class="language-js">// Returning: the caller decides what "not found" means.
+function findWord(words, id) {
+  return words.find((w) =&gt; w.id === id) ?? null;
+}
+
+// Throwing: "this must not happen here", stop now.
+function getWord(words, id) {
+  const word = findWord(words, id);
+  if (word === null) throw new Error(`Word ${id} not found`);
+  return word;
+}
+
+const words = [{ id: 1, word: 'apple' }];
+console.log(findWord(words, 2));        // null
+
+try {
+  getWord(words, 2);
+} catch (error) {
+  console.log('Caught:', error.message); // Caught: Word 2 not found
+}</code></pre>
+  <div class="explain"><p>Rule of thumb in this project: the <strong>repository</strong> (database layer) <em>returns</em>
+  <code>null</code> when a row is missing, because “missing” is a normal answer to a query. The <strong>service</strong> knows
+  that a missing word is an error for this request, so it <em>throws</em>.</p></div>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/vocabulary/vocabulary.service.ts">Backend/src/modules/vocabulary/vocabulary.service.ts</a> · lines 75–77 and 127–134</figcaption>
+<pre><code class="language-ts">    async get(userId, id) {
+      return orNotFound(await repository.findById(userId, id), id);
+    },
+...
+function notFound(id: string): AppError {
+  return new AppError('VOCABULARY_NOT_FOUND', `Vocabulary ${id} not found`, { id });
+}
+
+function orNotFound(record: VocabularyRecord | null, id: string): VocabularyRecord {
+  if (record === null) throw notFound(id);
+  return record;
+}</code></pre>
+  <div class="explain"><p><code>findById</code> returns <code>VocabularyRecord | null</code>. <code>orNotFound</code> turns
+  <code>null</code> into a thrown <code>AppError</code>. Every method that needs a word (get, update, delete) reuses it, so “not
+  found” is reported the same way everywhere.</p></div>
+</figure>
+
+<h2 id="custom-error">2. A custom error class with a stable code</h2>
+<p>A plain <code>new Error('Vocabulary not found')</code> only has a message. Messages change, and they are English.
+Clients need something stable to react to. So the project defines its own class, <code>AppError</code>, which carries a
+<strong>code</strong> such as <code>VOCABULARY_NOT_FOUND</code>.</p>
+
+<div class="example">
+  <div class="example-title">Example — the idea in plain JavaScript</div>
+<pre><code class="language-js">class HttpError extends Error {
+  constructor(code, status, message) {
+    super(message);          // sets this.message and the stack trace
+    this.name = 'HttpError';
+    this.code = code;
+    this.status = status;
+  }
+}
+
+const error = new HttpError('NOT_FOUND', 404, 'No such word');
+console.log(error instanceof Error);     // true: it is still a normal Error
+console.log(error.code, error.status);   // NOT_FOUND 404</code></pre>
+</div>
+
+<p>In this project the status is <em>not</em> passed in. It is looked up from one table, so a code can never be sent with
+two different statuses.</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/shared/errors/errorCodes.ts">Backend/src/shared/errors/errorCodes.ts</a> · lines 1–32 (shortened)</figcaption>
+<pre><code class="language-ts">/**
+ * Every error code the API can return, with its HTTP status. This is the code-side copy of the
+ * table in Backend/AI/Rules/api.md; add new codes to BOTH. Clients translate codes, so a code
+ * must never change meaning once released.
+ */
+export const ERROR_STATUS = {
+  VALIDATION_FAILED: 400,
+  MALFORMED_JSON: 400,
+  UNAUTHENTICATED: 401,
+  ...
+  VOCABULARY_NOT_FOUND: 404,
+  ...
+  INTERNAL_ERROR: 500,
+  DATABASE_UNAVAILABLE: 503,
+  GOOGLE_NOT_CONFIGURED: 503,
+} as const satisfies Record&lt;string, number&gt;;
+
+export type ErrorCode = keyof typeof ERROR_STATUS;</code></pre>
+  <div class="explain"><p><code>as const</code> keeps the exact keys and numbers. <code>keyof typeof ERROR_STATUS</code> builds a
+  type that is the union of all codes (<code>'VALIDATION_FAILED' | 'MALFORMED_JSON' | …</code>). A typo such as
+  <code>'VOCABULRY_NOT_FOUND'</code> is now a compile error (Lesson 04 explains these TypeScript tools).</p></div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/shared/errors/AppError.ts">Backend/src/shared/errors/AppError.ts</a> · lines 6–24</figcaption>
+<pre><code class="language-ts">/**
+ * The only error type that services and middleware throw on purpose. The HTTP status is
+ * derived from the code, so a code always maps to the same status. `message` is for developers
+ * and logs; clients translate `code`.
+ */
+export class AppError extends Error {
+  readonly status: number;
+
+  constructor(
+    readonly code: ErrorCode,
+    message: string = code,
+    readonly details?: ErrorDetails,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+    this.name = 'AppError';
+    this.status = ERROR_STATUS[code];
+  }
+}</code></pre>
+  <div class="explain">
+    <p>Four parts: the <strong>code</strong> (for clients), the <strong>message</strong> (for developers and logs), optional
+    <strong>details</strong> (machine-readable extras, such as <code>{ id }</code> or <code>{ maxBytes }</code>), and
+    <code>options.cause</code> — the original error that led to this one, kept for logging.</p>
+  </div>
+</figure>
+
+<div class="analogy">
+  A hospital form. The doctor writes a long free-text note (the <em>message</em>), but also ticks a numbered box
+  (the <em>code</em>). Reception, the pharmacy and the insurance company all act on the box number. Nobody has to read and
+  interpret the doctor’s handwriting.
+</div>
+
+<h2 id="central-handler">3. One place turns errors into HTTP responses</h2>
+<p>In Express, an <strong>error-handling middleware</strong> is a function with <em>four</em> parameters
+<code>(error, req, res, next)</code>. When a handler throws (or calls <code>next(error)</code>), Express skips the normal
+middleware and jumps to it. Express 5, which this project uses, also forwards errors from <code>async</code> handlers
+whose promise rejects, so a handler can simply <code>throw</code>.</p>
+
+<div class="flow">
+  <div class="step">anything throws <small>AppError, a Prisma error, a bug</small></div>
+  <div class="arrow">→</div>
+  <div class="step">toAppError <small>normalise to one type</small></div>
+  <div class="arrow">→</div>
+  <div class="step">errorHandler <small>log 5xx, send envelope</small></div>
+  <div class="arrow">→</div>
+  <div class="step"><code>{ error: { code, message, details } }</code></div>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/shared/errors/toAppError.ts">Backend/src/shared/errors/toAppError.ts</a> · lines 4–32</figcaption>
+<pre><code class="language-ts">/**
+ * Normalizes anything thrown during a request into an AppError, so the error handler has a
+ * single shape to send. Unknown errors become a generic 500 whose message reveals nothing
+ * about internals; the original error is kept as `cause` for logging.
+ */
+export function toAppError(error: unknown): AppError {
+  if (error instanceof AppError) return error;
+
+  // express.json() (body-parser) marks its errors with a `type`.
+  const bodyParserType = getBodyParserType(error);
+  if (bodyParserType === 'entity.too.large') {
+    return new AppError('PAYLOAD_TOO_LARGE', 'Request body is too large', undefined, {
+      cause: error,
+    });
+  }
+  if (bodyParserType === 'entity.parse.failed') {
+    return new AppError('MALFORMED_JSON', 'Request body is not valid JSON', undefined, {
+      cause: error,
+    });
+  }
+
+  if (isDatabaseUnavailableError(error)) {
+    return new AppError('DATABASE_UNAVAILABLE', 'Database is unavailable', undefined, {
+      cause: error,
+    });
+  }
+
+  return new AppError('INTERNAL_ERROR', 'Internal server error', undefined, { cause: error });
+}</code></pre>
+  <div class="explain"><p>The parameter type is <code>unknown</code>, because JavaScript lets you throw <em>anything</em>
+  (even a string). The function checks what it got, step by step, and the last line catches everything else as a
+  generic 500. The original error is never sent to the client — it may contain SQL or file paths.</p></div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/middleware/errorHandler.ts">Backend/src/middleware/errorHandler.ts</a> · lines 6–32</figcaption>
+<pre><code class="language-ts">/**
+ * Central error handler: the ONLY place that turns errors into HTTP responses.
+ *
+ * Server-side failures (5xx) are logged with the original error and request id; 4xx are
+ * client mistakes and already appear in the request log line (pino-http logs them as warn).
+ * Response bodies never contain stack traces, SQL or file paths.
+ */
+export function errorHandler(
+  error: unknown,
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): void {
+  const appError = toAppError(error);
+
+  if (appError.status &gt;= 500) {
+    req.log.error({ err: appError.cause ?? appError, code: appError.code }, appError.message);
+  }
+
+  // If streaming already started, Express must close the connection itself.
+  if (res.headersSent) {
+    next(error);
+    return;
+  }
+
+  sendError(res, appError);
+}</code></pre>
+  <div class="explain"><p><code>sendError</code> (from <a href="../../Backend/src/shared/http/response.ts">response.ts</a>,
+  Lesson 01) writes <code>{ error: { code, message, details? } }</code> with the status from the code. The handler
+  and the 404 handler are registered <em>last</em> in <a href="../../Backend/src/app.ts">app.ts</a> (lines 135–136), after
+  every route:</p>
+<pre><code class="language-ts">  app.use(notFoundHandler);
+  app.use(errorHandler);</code></pre>
+  <p><a href="../../Backend/src/middleware/notFound.ts">notFound.ts</a> is tiny: any request that reached it matched no
+  route, so it calls <code>next(new AppError('ROUTE_NOT_FOUND', …))</code> and lets the error handler answer.</p></div>
+</figure>
+
+<h2 id="real-shape">4. Recognise errors by their real shape</h2>
+<p>When PostgreSQL is stopped, the user should see “the database is not available, try again” (503), not “something
+went wrong” (500). To tell those apart, the code must recognise a “database unreachable” error. The tempting way is to
+search the message text for words like “connect”. Messages change between library versions and languages. Structured
+fields such as an error <code>code</code> are much more stable.</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/shared/errors/databaseErrors.ts">Backend/src/shared/errors/databaseErrors.ts</a> · lines 1–33</figcaption>
+<pre><code class="language-ts">/**
+ * Detects "the database cannot be used at all" errors (server down, database missing, bad
+ * credentials), which map to `503 DATABASE_UNAVAILABLE` instead of a generic 500.
+ *
+ * Prisma 7 with the pg driver adapter reports these as PrismaClientKnownRequestError with a
+ * structured `meta.driverAdapterError.cause.kind`, for raw and model queries alike, and model
+ * queries additionally use P1xxx codes. We match on those structured fields, never on message
+ * text. (Verified against Prisma 7.10.1: unreachable host → kind DatabaseNotReachable /
+ * P1001; missing database → DatabaseDoesNotExist / P1003.)
+ */
+const UNAVAILABLE_ADAPTER_KINDS = new Set([
+  'DatabaseNotReachable',
+  'DatabaseDoesNotExist',
+  ...
+]);
+
+/** P1000 auth failed · P1001 unreachable · P1002 timed out · P1003 DB missing · P1017 closed. */
+const UNAVAILABLE_PRISMA_CODES = new Set(['P1000', 'P1001', 'P1002', 'P1003', 'P1017']);
+
+export function isDatabaseUnavailableError(error: unknown): boolean {
+  if (!isRecord(error)) return false;
+  if (error.name === 'PrismaClientInitializationError') return true;
+  if (typeof error.code === 'string' &amp;&amp; UNAVAILABLE_PRISMA_CODES.has(error.code)) return true;
+
+  const meta = isRecord(error.meta) ? error.meta : undefined;
+  const adapterError = isRecord(meta?.driverAdapterError) ? meta.driverAdapterError : undefined;
+  const cause = isRecord(adapterError?.cause) ? adapterError.cause : undefined;
+  return typeof cause?.kind === 'string' &amp;&amp; UNAVAILABLE_ADAPTER_KINDS.has(cause.kind);
+}</code></pre>
+  <div class="explain">
+    <p>Each step narrows <code>unknown</code> safely with <code>isRecord</code>, so a strange value can never crash the check.
+    Note the comment: <em>“Verified against Prisma 7.10.1”</em>. The shapes were found by actually stopping the
+    database and inspecting the error object.</p>
+  </div>
+</figure>
+
+<div class="callout warn">
+  <span class="callout-title">A real problem from this project</span>
+  <p>With the database stopped, the API first answered <strong>500 instead of 503</strong>. The detection code expected
+  the error shape of older Prisma versions, but Prisma 7 with the pg driver adapter reports “unreachable” inside
+  <code>meta.driverAdapterError.cause.kind</code>. The fix came from triggering the failure, logging the error object,
+  and matching the fields that were really there.</p>
+  <p><strong>Lesson:</strong> never guess an error’s shape. Trigger it, inspect it, then write the code and the test.</p>
+</div>
+
+<h2 id="config">5. Configuration: validate once, fail fast</h2>
+<p>Settings such as the database address, the port or the allowed browser origins live in <strong>environment
+variables</strong>, usually written in <code>Backend/.env</code> (Lesson 05). Every value arrives as a <em>string</em> or
+<code>undefined</code>. If each file read <code>process.env.PORT</code> on its own, a typo would surface only when that code
+runs — maybe in the middle of a request, hours later.</p>
+<p>English Helper reads the environment <strong>once</strong> at start-up, checks it with a Zod schema (Lesson 10), and
+stops with a clear message if anything is wrong.</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/config/envSchema.ts">Backend/src/config/envSchema.ts</a> · lines 29–36 and 81–101 (shortened)</figcaption>
+<pre><code class="language-ts">export const envSchema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    // Loopback by default: the API is meant for local use, so it must not be reachable from
+    // other machines unless the developer opts in deliberately.
+    HOST: z.string().trim().min(1).default('127.0.0.1'),
+    PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
+    DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
+    ...
+  })
+  .superRefine((value, ctx) =&gt; {
+    // A certificate without its key (or vice versa) is always a mistake.
+    if ((value.HTTPS_CERT_PATH === undefined) !== (value.HTTPS_KEY_PATH === undefined)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['HTTPS_CERT_PATH'],
+        message: 'Set both HTTPS_CERT_PATH and HTTPS_KEY_PATH, or neither',
+      });
+    }
+  });
+
+export type Env = z.infer&lt;typeof envSchema&gt;;
+...
+export function parseEnv(source: Record&lt;string, string | undefined&gt;): EnvParseResult {
+  const result = envSchema.safeParse(source);
+  if (!result.success) {
+    return { ok: false, message: z.prettifyError(result.error) };
+  }
+  return { ok: true, env: Object.freeze(result.data) };
+}</code></pre>
+  <div class="explain">
+    <ul>
+      <li><code>z.coerce.number()</code> turns the text <code>"3000"</code> into the number <code>3000</code>.</li>
+      <li><code>.default(…)</code> gives safe defaults, so a fresh clone runs with only <code>DATABASE_URL</code> set.</li>
+      <li><code>superRefine</code> checks a rule across two fields (“both or neither”).</li>
+      <li><code>parseEnv</code> <em>returns</em> a result instead of exiting, so it can be unit-tested
+        (<a href="../../Backend/src/config/envSchema.test.ts">envSchema.test.ts</a>).</li>
+    </ul>
+  </div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/config/env.ts">Backend/src/config/env.ts</a> · lines 5–24</figcaption>
+<pre><code class="language-ts">/**
+ * Single source of truth for runtime configuration.
+ *
+ * Why: every setting is read from `process.env` once, validated (see `envSchema.ts`), and
+ * exported as a typed, frozen object. A bad `.env` makes the process fail fast at startup with
+ * a clear message, instead of failing later inside a request. Other modules import `env`; they
+ * never read `process.env` directly.
+ */
+function loadEnv() {
+  const result = parseEnv(process.env);
+  if (!result.ok) {
+    // The logger depends on env, so plain stderr is the only safe channel at this point.
+    // eslint-disable-next-line no-console
+    console.error(`Invalid environment configuration:\n${result.message}`);
+    process.exit(1);
+  }
+  return result.env;
+}
+
+export const env = loadEnv();</code></pre>
+  <div class="explain"><p>The pure part (<code>parseEnv</code>) and the part with side effects (<code>process.exit</code>) are in
+  different files. That split is a pattern you will see again: keep the logic testable, keep the dangerous action small.</p></div>
+</figure>
+
+<h3>Constants: no magic numbers</h3>
+<p>Values that are not settings but fixed rules of the app live in
+<a href="../../Backend/src/config/constants.ts">Backend/src/config/constants.ts</a>: the API prefix, page sizes, text
+limits, allowed image types. A reader sees <code>MAX_PAGE_SIZE</code> instead of a mysterious <code>100</code>, and changing it
+happens in one place.</p>
+<pre><code class="language-ts">/** List pagination (1-based pages). */
+export const DEFAULT_PAGE_SIZE = 20;
+export const MAX_PAGE_SIZE = 100;</code></pre>
+
+<h2 id="logging">6. Structured logs and request ids</h2>
+<p>A <strong>log</strong> is the server’s diary. A <strong>structured</strong> log writes each line as JSON with named fields
+instead of free text, so tools (and you) can filter by <code>statusCode</code> or <code>reqId</code>. The project uses
+<strong>pino</strong> for this, and <code>pino-http</code> writes one line per request.</p>
+
+<div class="compare">
+  <div class="bad"><div class="label">Free text</div>
+<pre><code class="language-text">Error! saving word failed for user ann</code></pre></div>
+  <div class="good"><div class="label">Structured (pino)</div>
+<pre><code class="language-json">{"level":50,"reqId":"6f1c…","code":"INTERNAL_ERROR",
+ "err":{"type":"Error","message":"…","stack":"…"},
+ "msg":"Internal server error"}</code></pre></div>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/app.ts">Backend/src/app.ts</a> · lines 107–130</figcaption>
+<pre><code class="language-ts">  app.use(
+    pinoHttp({
+      logger,
+      genReqId: (_req, res) =&gt; {
+        const id = randomUUID();
+        res.setHeader('X-Request-Id', id);
+        return id;
+      },
+      customLogLevel: (_req, res, error) =&gt; {
+        if (error !== undefined || res.statusCode &gt;= 500) return 'error';
+        if (res.statusCode &gt;= 400) return 'warn';
+        return 'info';
+      },
+      // Keep log lines short and free of headers/bodies.
+      serializers: {
+        req: (req: { id: unknown; method: unknown; url: unknown }) =&gt; ({
+          id: req.id,
+          method: req.method,
+          url: req.url,
+        }),
+        res: (res: { statusCode: unknown }) =&gt; ({ statusCode: res.statusCode }),
+      },
+    }),
+  );</code></pre>
+  <div class="explain">
+    <p>Every request gets a random id. It is sent back as the <code>X-Request-Id</code> response header <em>and</em> written
+    in the log line. When a user reports a problem, the id in the browser’s Network tab finds the exact log line.
+    The serializers log only id, method, URL and status — never headers or bodies.</p>
+  </div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/lib/logger.ts">Backend/src/lib/logger.ts</a> · lines 7–23</figcaption>
+<pre><code class="language-ts">/**
+ * Application logger (pino, structured JSON).
+ *
+ * Development output is piped through `pino-pretty` for readability; tests are silent so test
+ * output stays clean; production stays raw JSON for log tooling. Authorization/cookie headers
+ * are redacted: the session cookie is a credential (the request serializer in app.ts already
+ * logs no headers; this is the second line of defense).
+ */
+export function createLogger(nodeEnv: Env['NODE_ENV']): Logger {
+  return pino({
+    level: nodeEnv === 'test' ? 'silent' : 'info',
+    redact: ['req.headers.authorization', 'req.headers.cookie'],
+    ...(nodeEnv === 'development' &amp;&amp; {
+      transport: { target: 'pino-pretty', options: { translateTime: 'SYS:standard' } },
+    }),
+  });
+}</code></pre>
+</figure>
+
+<div class="callout warn">
+  <span class="callout-title">Never log secrets</span>
+  Passwords, session cookies, tokens and full request bodies must not reach a log file: logs are copied, shared and
+  kept for a long time. This project uses two layers of defence: serializers that log no headers, plus
+  <code>redact</code> for the cookie and authorization headers. The Google sign-in code logs <em>why</em> a token was
+  rejected, never the token (Lesson 28).
+</div>
+
+<h3>On the client: code → translated message</h3>
+<p>The backend sends codes; the WebApp turns them into English or Vietnamese text in one function. An unknown code
+falls back to a generic message, so a new backend code can never show raw text to a user.</p>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/shared/api/errorMessages.ts">WebApp/src/shared/api/errorMessages.ts</a> · lines 5–20</figcaption>
+<pre><code class="language-ts">/**
+ * Turns any error into a translated, user-facing message.
+ *
+ * Backend codes map to `errors.&lt;CODE&gt;` (WebApp/AI/Rules/i18n.md). Unknown codes fall back to
+ * `errors.UNKNOWN`, so a new backend code never shows raw text to the user.
+ */
+export function getErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.kind === 'network') return translateDynamic('errors.NETWORK_UNAVAILABLE');
+    if (error.kind === 'invalid-response') return translateDynamic('errors.INVALID_RESPONSE');
+    if (error.code !== undefined &amp;&amp; i18n.exists(`errors.${error.code}`)) {
+      return translateDynamic(`errors.${error.code}`, error.details);
+    }
+  }
+  return translateDynamic('errors.UNKNOWN');
+}</code></pre>
+  <div class="explain"><p>The texts live in <code>WebApp/src/i18n/locales/en/errors.json</code> and <code>vi/errors.json</code>.
+  For <code>VOCABULARY_NOT_FOUND</code> the English text is “This word no longer exists. It may have been deleted.”
+  Lesson 19 covers the HTTP client side and Lesson 22 the translations.</p></div>
+</figure>
+
+<h2 id="mistakes">Common mistakes</h2>
+<table>
+  <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+  <tr><td>Each route builds its own error JSON</td><td>Shapes drift; clients need special cases</td><td>Throw <code>AppError</code>; one <code>errorHandler</code> sends every error</td></tr>
+  <tr><td>Sending <code>error.message</code> or the stack to the client</td><td>Leaks SQL, file paths, library internals</td><td>Unknown errors become <code>INTERNAL_ERROR</code>; the original is only logged</td></tr>
+  <tr><td>Matching errors by message text</td><td>Breaks silently after a library upgrade (500 instead of 503 here)</td><td>Trigger the error, inspect it, match structured fields</td></tr>
+  <tr><td>Reading <code>process.env</code> all over the code</td><td>A typo in <code>.env</code> fails late, inside a request</td><td>Validate once in <code>env.ts</code>; import the typed <code>env</code></td></tr>
+  <tr><td>Registering the error handler before the routes</td><td>It never sees route errors</td><td>Error middleware goes last, after <code>notFoundHandler</code></td></tr>
+  <tr><td>Logging the request body or cookie “to debug”</td><td>Passwords and session tokens end up in log files</td><td>Log ids and codes; keep <code>redact</code> and the short serializers</td></tr>
+  <tr><td>Every request fails with Prisma <code>P1001</code> one morning</td><td>Docker Desktop was not running after a reboot</td><td>Start Docker Desktop; P1001 means “can’t reach database server”</td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> With the backend running, open
+      <code>http://127.0.0.1:3000/nothing-here</code>. Which status and <code>code</code> do you get, and which file
+      created that error? Now open <code>http://127.0.0.1:3000/api/v1/nothing-here</code> in a private window. Why is the
+      answer <code>401 UNAUTHENTICATED</code> this time? (Hint: <code>router.use(requireAuth)</code> in <code>app.ts</code> runs
+      before the request reaches the 404 handler.)</li>
+    <li><span class="task-level">Easy</span> Request a word that does not exist (use any valid UUID while signed in, for
+      example through the WebApp URL <code>/vocabulary/0193b1c2-0000-7000-8000-00000000abcd</code>). Find the request in the
+      Network tab. What is in <code>error.details</code>?</li>
+    <li><span class="task-level">Medium</span> In <code>Backend/.env</code>, set <code>PORT=abc</code> and run <code>npm run dev</code>.
+      Read the message. Then set <code>HTTPS_CERT_PATH</code> without <code>HTTPS_KEY_PATH</code>. Which rule stops it? Restore the
+      file afterwards.</li>
+    <li><span class="task-level">Medium</span> Copy the <code>X-Request-Id</code> of any failed request from the Network tab
+      and find the same id in the backend terminal. What log level does a 404 get, and why not <code>error</code>?</li>
+    <li><span class="task-level">Challenge</span> Stop the database (<code>npm run db:down</code>) and call
+      <code>GET /api/v1/vocabularies</code> from the WebApp. Then, in <code>toAppError.ts</code>, temporarily remove the
+      <code>isDatabaseUnavailableError</code> branch and repeat. What changes for the user? Run <code>npm test</code> to see
+      which tests notice. Restore the code and start the database again.</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>Why does the repository return <code>null</code> for a missing word while the service throws?</summary>
+    <p>For a database query, “no row” is a normal answer. Only the service knows that, for this request, a missing word
+    is an error (404). Keeping that decision in the service keeps the repository reusable.</p></details>
+  <details><summary>Why is the HTTP status not passed to the <code>AppError</code> constructor?</summary>
+    <p>It is looked up from <code>ERROR_STATUS[code]</code>. That guarantees one code always has one status, so clients can
+    rely on it.</p></details>
+  <details><summary>A library throws an error you have never seen. What does the client receive?</summary>
+    <p><code>500</code> with <code>{ "error": { "code": "INTERNAL_ERROR", "message": "Internal server error" } }</code>. The
+    original error is kept as <code>cause</code> and logged with the request id, but never sent.</p></details>
+  <details><summary>Why does <code>env.ts</code> use <code>console.error</code> instead of the pino logger?</summary>
+    <p>The logger is configured from <code>env</code> (for example <code>NODE_ENV</code>). If the environment is invalid, the
+    logger cannot be built yet, so plain stderr is the only safe channel.</p></details>
+  <details><summary>What is the request id for?</summary>
+    <p>It links one HTTP response (header <code>X-Request-Id</code>) to its log line on the server, so you can find exactly
+    what happened to that request.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>Repositories return <code>null</code>; services throw <code>AppError</code> with a stable <strong>code</strong>. The status
+      comes from one table, <code>ERROR_STATUS</code>.</li>
+    <li><code>toAppError</code> normalises anything thrown; <code>errorHandler</code>, registered last, is the only place that
+      sends error responses. Internals are logged, never returned.</li>
+    <li>Recognise errors by structured fields you have observed, not by message text.</li>
+    <li>Configuration is parsed once with Zod; a bad <code>.env</code> stops the server at start-up.</li>
+    <li>pino writes JSON log lines with a request id that also travels back as <code>X-Request-Id</code>. Secrets never go
+      into logs.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

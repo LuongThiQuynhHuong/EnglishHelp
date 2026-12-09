@@ -16,12 +16,12 @@
 |---|---|---|
 | Tokens: one place for visual values | [tokens.ts:21](../WebApp/src/theme/tokens.ts#L21) | `primaryText` and the comment on why it exists |
 | Tokens → Ant Design theme | [antdTheme.ts:62](../WebApp/src/theme/antdTheme.ts#L62) | `primaryColor`: black text on green buttons |
-| Accessibility enforced by a test | [contrast.test.ts:10](../WebApp/src/theme/contrast.test.ts#L10) | Each color pair and its minimum ratio |
-| Missing translation = compile error | [resources.ts:53](../WebApp/src/i18n/resources.ts#L53) | `export const vi: typeof en` |
+| Accessibility enforced by a test | [contrast.test.ts:31](../WebApp/src/theme/contrast.test.ts#L31) | Each color pair and its minimum ratio |
+| Missing translation = compile error | [resources.ts:56](../WebApp/src/i18n/resources.ts#L56) | `export const vi: typeof en` |
 | The one i18n escape hatch | [i18n/index.ts:49](../WebApp/src/i18n/index.ts#L49) | `translateDynamic` for Refine and backend codes |
 | Language side effects in one place | [i18n/index.ts:33](../WebApp/src/i18n/index.ts#L33) | `<html lang>`, dayjs locale, startup hint |
 | Menu from resources | [resources.tsx:23](../WebApp/src/app/resources.tsx#L23) | Order = menu order; labels rebuilt on language change |
-| Telemetry off | [AppShell.tsx:52](../WebApp/src/app/AppShell.tsx#L52) | `disableTelemetry: true` |
+| Telemetry off | [AppShell.tsx:61](../WebApp/src/app/AppShell.tsx#L61) | `disableTelemetry: true` |
 
 ## Problems we hit, and how we solved them
 | Symptom | Cause | Fix | Lesson |

@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>20 · Refine and Ant Design: CRUD screens fast — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="20-refine-and-ant-design">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part C · Frontend: React WebApp · Lesson 20</p>
+  <h1>Refine and Ant Design: CRUD screens fast</h1>
+  <p class="meta"><span class="badge intermediate">Intermediate</span><span>⏱ about 50 minutes</span><span>Needs Lessons 15–19</span></p>
+  <p class="lead">Most screens in a data app are the same four jobs: <strong>list</strong>, <strong>show</strong>,
+  <strong>create</strong> and <strong>edit</strong>. <strong>Ant Design</strong> gives you ready-made components (tables,
+  forms, cards, dialogs). <strong>Refine</strong> gives you the logic around them (loading data, saving it, menus,
+  notifications). Together they let you write a CRUD page in a few dozen lines.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>What a component library (Ant Design) and a CRUD framework (Refine) each add on top of React.</li>
+    <li>How the provider tree in <code>AppShell.tsx</code> wires theme, dialogs, data, auth and routes together.</li>
+    <li>How Refine <em>resources</em> become the menu, and how a <em>data provider</em> translates Refine calls into REST.</li>
+    <li>How <code>useTable</code>, <code>useShow</code> and <code>useForm</code> build the vocabulary pages.</li>
+    <li>How errors become notifications and field messages, and how the phone layout was fixed.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="why">1. What a framework on top of React gives you</h2>
+<p>React only draws components and keeps state. Everything else you build yourself: buttons that look good, a
+table with sorting and paging, loading spinners, “Saved!” messages, redirect after save, a side menu. That is a lot of
+repeated work. Two libraries take it away:</p>
+<table>
+  <tr><th>Library</th><th>What it gives you</th><th>Examples in this project</th></tr>
+  <tr><td><strong>Ant Design (antd)</strong></td><td>Styled, accessible UI components</td><td><code>Button</code>, <code>Table</code>, <code>Form</code>, <code>Card</code>, <code>Statistic</code>, <code>Modal</code>, <code>Popconfirm</code></td></tr>
+  <tr><td><strong>Refine</strong></td><td>Data logic for CRUD apps: hooks that load and save, plus menu, auth and notification plumbing</td><td><code>useTable</code>, <code>useShow</code>, <code>useForm</code>, <code>useDelete</code>, resources, <code>ThemedLayout</code></td></tr>
+</table>
+
+<div class="analogy">
+  Building a house. React is bricks and cement. Ant Design is ready-made doors and windows: you do not cut glass
+  yourself. Refine is the plumbing and wiring: water reaches every tap once you connect the main pipe (the data
+  provider) in one place.
+</div>
+
+<p>Refine itself does not know your API. It talks to a <strong>data provider</strong>, an object you write that turns
+“get a list of vocabularies, page 2” into a real HTTP request. Under the hood Refine uses TanStack Query (Lesson 19)
+for caching and refetching.</p>
+
+<div class="flow">
+  <div class="step">Page<small>useTable / useForm</small></div><div class="arrow">→</div>
+  <div class="step">Refine<small>TanStack Query cache</small></div><div class="arrow">→</div>
+  <div class="step">Data provider<small>our code</small></div><div class="arrow">→</div>
+  <div class="step">apiRequest<small>fetch</small></div><div class="arrow">→</div>
+  <div class="step">REST API<small>/api/v1/vocabularies</small></div>
+</div>
+
+<h2 id="provider-tree">2. The provider tree: wiring everything once</h2>
+<p>Libraries share settings through React Context (Lesson 21 explains Context in depth). You wrap the app in
+<em>providers</em>, and every component inside can use them. The order matters: an inner provider can use an outer one,
+never the other way round.</p>
+
+<div class="example">
+  <div class="example-title">Example — the shape of a provider tree</div>
+<pre><code class="language-tsx">function Root() {
+  return (
+    &lt;ThemeProvider theme={myTheme}&gt;        {/* outermost: everything can read the theme */}
+      &lt;DataProvider api={myApi}&gt;           {/* data hooks work below this line */}
+        &lt;Routes /&gt;                          {/* the pages */}
+      &lt;/DataProvider&gt;
+    &lt;/ThemeProvider&gt;
+  );
+}</code></pre>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/app/AppShell.tsx">WebApp/src/app/AppShell.tsx</a> · lines 30–77</figcaption>
+<pre><code class="language-tsx">/**
+ * Provider tree for the whole app, without the router (so tests can supply a MemoryRouter).
+ *
+ * ConfigProvider (theme tokens + Ant Design locale) → AntdApp (message/notification/modal
+ * context) → Refine (data, routing, i18n, auth, notifications, resources, TanStack Query) →
+ * BackendStatusGate (waits for GET /health) → routes (which guard the signed-in area).
+ ...
+ */
+export function AppShell() {
+  const { t, i18n } = useTranslation();
+  const i18nProvider = useRefineI18nProvider();
+  const resources = useAppResources();
+  const language = toSupportedLanguage(i18n.language);
+  const [queryClient] = useState(createQueryClient);
+  const authProvider = useMemo(() =&gt; createAuthProvider(queryClient), [queryClient]);
+
+  return (
+    &lt;ConfigProvider theme={antdTheme} locale={ANTD_LOCALES[language]}&gt;
+      &lt;AntdApp&gt;
+        &lt;Refine
+          dataProvider={dataProvider}
+          authProvider={authProvider}
+          routerProvider={routerProvider}
+          i18nProvider={i18nProvider}
+          notificationProvider={useNotificationProvider}
+          resources={resources}
+          options={{
+            // Refine telemetry would call an external service; the app must work offline and
+            // send no data anywhere.
+            disableTelemetry: true,
+            syncWithLocation: true,
+            warnWhenUnsavedChanges: true,
+            reactQuery: { clientConfig: queryClient },
+            title: { text: t('common.appName'), icon: &lt;ReadOutlined /&gt; },
+          }}
+        &gt;
+          &lt;BackendStatusGate&gt;
+            &lt;UnauthorizedRedirect /&gt;
+            &lt;AppRoutes /&gt;
+          &lt;/BackendStatusGate&gt;
+          &lt;UnsavedChangesNotifier /&gt;
+        &lt;/Refine&gt;
+      &lt;/AntdApp&gt;
+    &lt;/ConfigProvider&gt;
+  );
+}</code></pre>
+  <div class="explain">
+    <ul>
+      <li><code>ConfigProvider</code> gives every antd component the theme (Lesson 22) and the Ant Design texts in English or Vietnamese (date pickers, pagination).</li>
+      <li><code>AntdApp</code> lets code open dialogs and messages with <code>App.useApp()</code>, using the theme above it.</li>
+      <li><code>&lt;Refine&gt;</code> receives one provider per job: data, auth (Lesson 27), router, translations, notifications. It also gets the menu <code>resources</code>.</li>
+      <li><code>disableTelemetry: true</code>: some libraries report usage to their makers by default. This app must work offline and send nothing anywhere, so it is switched off. Always check a new library’s defaults.</li>
+      <li><code>syncWithLocation: true</code>: table page and sort live in the URL, so reload and Back keep them.</li>
+    </ul>
+  </div>
+</figure>
+
+<div class="callout note">
+  <span class="callout-title">Why the router is not in AppShell</span>
+  The router is created in <a href="../../WebApp/src/App.tsx">App.tsx</a>. Keeping it out of <code>AppShell</code> lets tests
+  render the same shell inside a <em>memory</em> router (Lesson 23).
+</div>
+
+<h2 id="resources">3. Resources become the menu</h2>
+<p>A Refine <strong>resource</strong> is a named thing in your app with its routes. Refine builds the side menu from the
+resource list, and uses the routes to redirect after create or edit. Array order is menu order.</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/app/resources.tsx">WebApp/src/app/resources.tsx</a> · lines 23–59</figcaption>
+<pre><code class="language-tsx">export function useAppResources(): ResourceProps[] {
+  const { t } = useTranslation();
+
+  return useMemo(
+    () =&gt; [
+      {
+        name: 'home',
+        list: ROUTES.home,
+        meta: { label: t('navigation.home'), icon: &lt;HomeOutlined /&gt; },
+      },
+      {
+        name: VOCABULARY_RESOURCE,
+        list: VOCABULARY_ROUTES.list,
+        create: VOCABULARY_ROUTES.create,
+        show: VOCABULARY_ROUTES.showPattern,
+        edit: VOCABULARY_ROUTES.editPattern,
+        meta: { label: t('navigation.vocabulary'), icon: &lt;BookOutlined /&gt; },
+      },
+      {
+        name: 'review',
+        list: ROUTES.review,
+        meta: { label: t('navigation.review'), icon: &lt;ReadOutlined /&gt; },
+      },
+      ...
+    ],
+    [t],
+  );
+}</code></pre>
+  <div class="explain">
+    <p>Only <code>vocabularies</code> is a real CRUD resource: it has <code>create</code>, <code>show</code> and <code>edit</code> routes,
+    and its name equals the API path segment. The others are menu entries only. The labels come from <code>t()</code>
+    and the array is rebuilt when <code>t</code> changes (<code>useMemo</code> with <code>[t]</code>), so the menu switches
+    language immediately.</p>
+  </div>
+</figure>
+
+<h2 id="data-provider">4. The data provider: Refine calls → REST calls</h2>
+<p>Refine calls five main methods on the data provider: <code>getList</code>, <code>getOne</code>, <code>create</code>,
+<code>update</code> and <code>deleteOne</code>. Refine ships a “simple-rest” provider, but it expects another API style
+(<code>_start</code>, <code>x-total-count</code>). This project writes its own, so the API stays clean for any client.</p>
+
+<div class="example">
+  <div class="example-title">Example — the idea in five lines</div>
+<pre><code class="language-ts">const dataProvider = {
+  getOne: async ({ resource, id }) =&gt; {
+    const res = await fetch(`/api/v1/${resource}/${id}`);
+    return { data: (await res.json()).data };   // Refine wants { data }
+  },
+  // getList, create, update, deleteOne look the same
+};</code></pre>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/app/dataProvider.ts">WebApp/src/app/dataProvider.ts</a> · lines 28–98</figcaption>
+<pre><code class="language-ts">export function createDataProvider(): DataProvider {
+  return {
+    getApiUrl: () =&gt; env.VITE_API_BASE_URL,
+
+    getList: async &lt;TData extends BaseRecord = BaseRecord&gt;({
+      resource,
+      pagination,
+      sorters,
+      filters,
+    }: Parameters&lt;DataProvider['getList']&gt;[0]) =&gt; {
+      // Resolve the path OUTSIDE toRefineErrors: an unknown resource is a programming error and
+      // must fail loudly, not be shown to the user as "Something went wrong".
+      const path = resourcePath(resource);
+      const response = await toRefineErrors(() =&gt;
+        apiRequest&lt;TData[]&gt;(path, {
+          query: {
+            page: pagination?.currentPage ?? 1,
+            pageSize: pagination?.pageSize ?? DEFAULT_PAGE_SIZE,
+            ...toSortQuery(sorters),
+            q: toSearchTerm(filters),
+          },
+        }),
+      );
+      const total = response.meta?.total;
+      return {
+        data: response.data,
+        total: typeof total === 'number' ? total : response.data.length,
+      };
+    },
+    ...
+    update: async &lt;TData extends BaseRecord = BaseRecord&gt;({
+      resource,
+      id,
+      variables,
+    }: Parameters&lt;DataProvider['update']&gt;[0]) =&gt; {
+      const path = itemPath(resource, id);
+      const response = await toRefineErrors(() =&gt;
+        apiRequest&lt;TData&gt;(path, { method: 'PATCH', body: variables }),
+      );
+      return { data: response.data };
+    },
+
+    deleteOne: async &lt;TData extends BaseRecord = BaseRecord&gt;({
+      resource,
+      id,
+    }: Parameters&lt;DataProvider['deleteOne']&gt;[0]) =&gt; {
+      const path = itemPath(resource, id);
+      await toRefineErrors(() =&gt; apiRequest(path, { method: 'DELETE' }));
+      // The API answers 204 No Content; Refine only needs the id back.
+      return { data: { id } as TData };
+    },
+  };
+}</code></pre>
+  <div class="explain">
+    <ul>
+      <li>Refine’s <code>pagination</code>, <code>sorters</code> and <code>filters</code> become our query string
+        (<code>page</code>, <code>pageSize</code>, <code>sortBy</code>, <code>sortOrder</code>, <code>q</code>, Lesson 12).</li>
+      <li>Every request goes through <code>apiRequest</code> (Lesson 19), the one place that calls <code>fetch</code>.</li>
+      <li><code>update</code> sends <code>PATCH</code>, so only changed fields travel (Lesson 30 explains why “absent” matters).</li>
+      <li>Every failure goes through <code>toRefineErrors</code>, which turns it into a <code>DataProviderError</code>.</li>
+    </ul>
+  </div>
+</figure>
+
+<h3>Errors Refine understands</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/app/dataProvider.ts">WebApp/src/app/dataProvider.ts</a> · lines 139–157</figcaption>
+<pre><code class="language-ts">/**
+ * A Refine `HttpError` that is also a real `Error` (stack trace, `instanceof`, safe to throw).
+ * `statusCode` is 0 when the backend could not be reached at all.
+ */
+export class DataProviderError extends Error implements HttpError {
+  readonly statusCode: number;
+  readonly errors: Record&lt;string, string[]&gt; | undefined;
+  /** The original failure (usually an ApiError), for code that needs the backend error code. */
+  readonly apiError: unknown;
+
+  constructor(error: unknown) {
+    super(getErrorMessage(error), { cause: error });
+    this.name = 'DataProviderError';
+    const fieldErrors = getFieldErrors(error);
+    this.statusCode = error instanceof ApiError ? (error.status ?? 0) : 0;
+    this.errors = Object.keys(fieldErrors).length &gt; 0 ? fieldErrors : undefined;
+    this.apiError = error;
+  }
+}</code></pre>
+  <div class="explain">
+    <p>Refine shows <code>message</code> in a notification, so the message is <strong>already translated</strong>
+    (<code>getErrorMessage</code>, Lesson 22). <code>errors</code> maps backend field issues (for example
+    <code>word: ["Too long"]</code>) to form fields; Refine’s antd <code>useForm</code> shows them under the right input
+    automatically. It is a <code>class … extends Error</code> because the lint rule <code>only-throw-error</code> requires
+    thrown values to be real errors.</p>
+  </div>
+</figure>
+
+<h2 id="hooks">5. The page hooks: useTable, useShow, useForm</h2>
+<p>Each CRUD page asks Refine for exactly one thing. The hook returns props you spread onto an antd component.</p>
+
+<h3>The list page: <code>useTable</code> + antd <code>Table</code></h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/vocabulary/pages/VocabularyListPage.tsx">WebApp/src/features/vocabulary/pages/VocabularyListPage.tsx</a> · lines 24–31, 41–84</figcaption>
+<pre><code class="language-tsx">export function VocabularyListPage() {
+  const { t, i18n } = useTranslation();
+  const { tableProps, tableQuery, sorters } = useTable&lt;Vocabulary&gt;({
+    resource: VOCABULARY_RESOURCE,
+    sorters: { initial: [{ field: 'createdAt', order: 'desc' }] },
+    pagination: { pageSize: DEFAULT_PAGE_SIZE },
+    errorNotification: false,
+  });
+  ...
+  const content = (() =&gt; {
+    if (tableQuery.isError) {
+      return (
+        &lt;ErrorState
+          error={tableQuery.error}
+          onRetry={() =&gt; void tableQuery.refetch()}
+          retrying={tableQuery.isFetching}
+        /&gt;
+      );
+    }
+    if (tableQuery.isSuccess &amp;&amp; tableQuery.data.total === 0) {
+      return (
+        &lt;EmptyState ... /&gt;
+      );
+    }
+    return (
+      &lt;Table&lt;Vocabulary&gt; {...tableProps} rowKey="id" scroll={{ x: true }}&gt;
+        &lt;Table.Column&lt;Vocabulary&gt;
+          dataIndex="word"
+          title={t('vocabulary.fields.word')}
+          sorter
+          defaultSortOrder={getDefaultSortOrder('word', sorters)}
+          render={(_, record) =&gt; (
+            ...
+          )}
+        /&gt;</code></pre>
+  <div class="explain">
+    <p><code>{...tableProps}</code> gives the table its rows, the paging control and the sort handlers. Clicking a
+    sortable column header makes Refine call <code>getList</code> again with new <code>sorters</code>: the sorting happens on the
+    server. <code>errorNotification: false</code> because the page shows its own <code>ErrorState</code> with Retry; a toast
+    on top would be noise. Notice the three states every view handles: error, empty, data (Lesson 19).</p>
+  </div>
+</figure>
+
+<h3>The detail page: <code>useShow</code> and <code>useDelete</code></h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/vocabulary/pages/VocabularyShowPage.tsx">WebApp/src/features/vocabulary/pages/VocabularyShowPage.tsx</a> · lines 29–37, 65–75</figcaption>
+<pre><code class="language-tsx">  const { id = '' } = useParams&lt;{ id: string }&gt;();
+  const notifications = useVocabularyNotifications();
+  const { query, result: vocabulary } = useShow&lt;Vocabulary&gt;({
+    resource: VOCABULARY_RESOURCE,
+    id,
+    // The page shows its own ErrorState; a toast on top would be noise.
+    errorNotification: false,
+  });
+  const { mutate: deleteVocabulary, mutation: deletion } = useDelete&lt;Vocabulary&gt;();
+  ...
+  const handleDelete = () =&gt; {
+    deleteVocabulary(
+      {
+        resource: VOCABULARY_RESOURCE,
+        id: vocabulary.id,
+        successNotification: () =&gt; notifications.success('deleted')({ data: vocabulary }),
+        errorNotification: notifications.error,
+      },
+      { onSuccess: () =&gt; void navigate(VOCABULARY_ROUTES.list) },
+    );
+  };</code></pre>
+  <div class="explain">
+    <p><code>useShow</code> calls <code>getOne</code>. <code>useDelete</code> returns a <code>mutate</code> function that calls
+    <code>deleteOne</code> and, on success, Refine invalidates the cached list so it refreshes. The delete button is wrapped
+    in <a href="../../WebApp/src/shared/components/ConfirmDelete.tsx">ConfirmDelete</a>, an antd <code>Popconfirm</code>: the
+    rule “confirm before deleting” lives in one shared component.</p>
+  </div>
+</figure>
+
+<h3>Create and edit: <code>useForm</code> + antd <code>Form</code></h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/vocabulary/pages/VocabularyCreatePage.tsx">WebApp/src/features/vocabulary/pages/VocabularyCreatePage.tsx</a> · lines 26–45</figcaption>
+<pre><code class="language-tsx">  const { formProps, saveButtonProps } = useForm&lt;Vocabulary, HttpError, VocabularyFormValues&gt;({
+    resource: VOCABULARY_RESOURCE,
+    action: 'create',
+    // Navigation happens in finishSave, after the image step.
+    redirect: false,
+    successNotification: notifications.success('created'),
+    errorNotification: notifications.error,
+    onMutationSuccess: ({ data }) =&gt; void finishSave(data, imageChange),
+  });
+
+  return (
+    &lt;Page title={t('vocabulary.createTitle')}&gt;
+      &lt;VocabularyForm
+        formProps={formProps}
+        saveButtonProps={saveButtonProps}
+        onCancel={() =&gt; void navigate(VOCABULARY_ROUTES.list)}
+        image={{ currentUrl: null, change: imageChange, onChange: setImageChange }}
+      /&gt;
+    &lt;/Page&gt;
+  );</code></pre>
+  <div class="explain">
+    <p>The edit page (<a href="../../WebApp/src/features/vocabulary/pages/VocabularyEditPage.tsx">VocabularyEditPage.tsx</a>,
+    line 29) uses the same hook with <code>action: 'edit'</code> and an <code>id</code>: Refine then loads the word with
+    <code>getOne</code>, fills the form, and saves with <code>update</code>. Both pages render the same presentational
+    <code>VocabularyForm</code>. <code>redirect: false</code> because the image is uploaded <em>after</em> the text is saved
+    (Lesson 13), and only then does <code>finishSave</code> navigate.</p>
+  </div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/vocabulary/components/VocabularyForm.tsx">WebApp/src/features/vocabulary/components/VocabularyForm.tsx</a> · lines 46–61, 116–122</figcaption>
+<pre><code class="language-tsx">    &lt;Card&gt;
+      &lt;Form&lt;VocabularyFormValues&gt; {...formProps} layout="vertical"&gt;
+        &lt;Form.Item
+          name="word"
+          label={t('vocabulary.fields.word')}
+          rules={[zodRule(shape.word)]}
+          required
+        &gt;
+          &lt;Input
+            autoFocus
+            maxLength={VOCABULARY_LIMITS.wordMax}
+            showCount
+            placeholder={t('vocabulary.placeholders.word')}
+          /&gt;
+        &lt;/Form.Item&gt;
+        ...
+        &lt;Flex gap={spacing.xs} wrap&gt;
+          &lt;Button {...saveButtonProps} type="primary" htmlType="submit"&gt;
+            {t('common.save')}
+          &lt;/Button&gt;
+          &lt;Button onClick={onCancel}&gt;{t('common.cancel')}&lt;/Button&gt;
+        &lt;/Flex&gt;
+      &lt;/Form&gt;</code></pre>
+  <div class="explain">
+    <p>An antd <code>Form.Item</code> binds one field by <code>name</code>. You do not write <code>useState</code> for each input:
+    the form keeps the values. <code>rules={[zodRule(...)]}</code> validates with the same Zod schema shape used
+    everywhere (Lesson 10). <a href="../../WebApp/src/shared/forms/zodRule.ts">zodRule.ts</a> adapts a Zod schema to an antd
+    rule and translates the message, so browser errors and server errors read the same.</p>
+  </div>
+</figure>
+
+<h2 id="antd">6. Ant Design components you will meet</h2>
+<table>
+  <tr><th>Component</th><th>Used for</th><th>Where to look</th></tr>
+  <tr><td><code>Card</code></td><td>A white box with an optional title</td><td>Detail page, settings cards</td></tr>
+  <tr><td><code>Statistic</code></td><td>A big number with a label</td><td><a href="../../WebApp/src/features/home/pages/HomePage.tsx">HomePage.tsx</a> line 82</td></tr>
+  <tr><td><code>Row</code> / <code>Col</code></td><td>A responsive grid (24 columns)</td><td><code>&lt;Col xs={24} sm={8}&gt;</code>: full width on phones, a third on wider screens</td></tr>
+  <tr><td><code>Descriptions</code></td><td>Label + value pairs</td><td>Detail page, review question</td></tr>
+  <tr><td><code>Popconfirm</code></td><td>A small “Are you sure?” bubble</td><td><a href="../../WebApp/src/shared/components/ConfirmDelete.tsx">ConfirmDelete.tsx</a></td></tr>
+  <tr><td><code>Modal</code> / <code>modal.confirm</code></td><td>A dialog</td><td><a href="../../WebApp/src/features/settings/components/BackupCard.tsx">BackupCard.tsx</a> line 83</td></tr>
+</table>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/home/pages/HomePage.tsx">WebApp/src/features/home/pages/HomePage.tsx</a> · lines 79–95</figcaption>
+<pre><code class="language-tsx">      &lt;Row gutter={[spacing.md, spacing.md]}&gt;
+        &lt;Col xs={24} sm={8}&gt;
+          &lt;Card&gt;
+            &lt;Statistic title={t('home.totals.total')} value={overview.totalWords} /&gt;
+          &lt;/Card&gt;
+        &lt;/Col&gt;
+        &lt;Col xs={24} sm={8}&gt;
+          &lt;Card&gt;
+            &lt;Statistic title={t('home.totals.reviewed')} value={overview.reviewedWords} /&gt;
+          &lt;/Card&gt;
+        &lt;/Col&gt;
+        ...
+      &lt;/Row&gt;</code></pre>
+</figure>
+
+<h3>Dialogs and notifications from code</h3>
+<p>Sometimes you open a dialog from an event handler, not by rendering it. <code>App.useApp()</code> gives you
+<code>modal</code>, which works because <code>&lt;AntdApp&gt;</code> is in the provider tree.</p>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/settings/components/BackupCard.tsx">WebApp/src/features/settings/components/BackupCard.tsx</a> · lines 83–91</figcaption>
+<pre><code class="language-tsx">    modal.confirm({
+      title: t('backup.import.confirmTitle', { fileName: file.name }),
+      content: t('backup.import.confirmDescription'),
+      okText: t('backup.import.confirmOk'),
+      cancelText: t('common.cancel'),
+      onOk: () =&gt; {
+        importer.mutate(file);
+      },
+    });</code></pre>
+</figure>
+
+<p>Success and error <strong>notifications</strong> come from Refine’s <code>notificationProvider</code>. Refine’s default
+text would say “Successfully created vocabularies”, so the vocabulary pages pass their own builders:</p>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/vocabulary/hooks/useVocabularyNotifications.ts">WebApp/src/features/vocabulary/hooks/useVocabularyNotifications.ts</a> · lines 11–26</figcaption>
+<pre><code class="language-ts">export function useVocabularyNotifications() {
+  const { t } = useTranslation();
+
+  return {
+    success:
+      (key: NotificationKey) =&gt;
+      (data?: { data?: { word?: string } }): OpenNotificationParams =&gt; ({
+        type: 'success',
+        message: t(`vocabulary.notifications.${key}`, { word: data?.data?.word ?? '' }),
+      }),
+    error: (error?: HttpError): OpenNotificationParams =&gt; ({
+      type: 'error',
+      message: error?.message ?? t('errors.UNKNOWN'),
+    }),
+  };
+}</code></pre>
+  <div class="explain"><p>The error builder only reads <code>error.message</code>: the data provider already translated it.</p></div>
+</figure>
+
+<h2 id="layout">7. The layout and the phone header fix</h2>
+<p>Refine’s <code>ThemedLayout</code> draws the side menu from the resources. On phones it turns the menu into a drawer
+with a floating button. That button is pinned <strong>64px</strong> from the top, where Refine expects a header. Without
+a header the button covered the first card on every page.</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/app/AppLayout.tsx">WebApp/src/app/AppLayout.tsx</a> · lines 17–40, 56–69</figcaption>
+<pre><code class="language-tsx">/**
+ * Header for phones only. Refine pins the drawer (menu) button 64px from the top, expecting a
+ * header there; this bar fills that space (otherwise the button would cover page content) and
+ * shows the app name, which is otherwise hidden inside the closed drawer. ...
+ */
+function MobileHeader() {
+  const isPhone = useIsPhoneLayout();
+  if (!isPhone) return null;
+  return (
+    &lt;header
+      style={{
+        height: dimensions.mobileHeaderHeight,
+        ...
+      }}
+    &gt;
+      &lt;ThemedTitle collapsed={false} /&gt;
+    &lt;/header&gt;
+  );
+}
+...
+export function AppLayout() {
+  const isPhone = useIsPhoneLayout();
+
+  return (
+    &lt;ThemedLayout Header={MobileHeader}&gt;
+      {/* On phones the drawer button floats at the top-left of the content: start below it. */}
+      &lt;div style={{ paddingTop: isPhone ? dimensions.controlHeight + spacing.xs : 0 }}&gt;
+        &lt;Suspense fallback={&lt;PageLoading /&gt;}&gt;
+          &lt;Outlet /&gt;
+        &lt;/Suspense&gt;
+      &lt;/div&gt;
+    &lt;/ThemedLayout&gt;
+  );
+}</code></pre>
+  <div class="explain">
+    <p>The cause was found by reading Refine’s own source in <code>node_modules</code> (Lesson 36). The fix is a header of
+    exactly <code>mobileHeaderHeight</code> (64, a design token). <code>Suspense</code> sits <em>inside</em> the layout, so the menu
+    stays visible while a lazy page downloads (Lesson 18).</p>
+  </div>
+</figure>
+
+<h2 id="mistakes">Common mistakes and real problems</h2>
+<table>
+  <tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr>
+  <tr><td>A configuration mistake showed “Something went wrong”</td><td>The resource-path lookup ran inside the error wrapper, so a programming error looked like an API error</td><td>Resolve the path <em>outside</em> <code>toRefineErrors</code>; programming errors must fail loudly</td></tr>
+  <tr><td>Lint error <code>only-throw-error</code></td><td>Throwing a plain object instead of an <code>Error</code></td><td>The <code>DataProviderError</code> class that extends <code>Error</code></td></tr>
+  <tr><td>On phones the menu button covered the first card</td><td>Refine pins the drawer button 64px down, where its header would be</td><td>A phone-only <code>MobileHeader</code> of that height</td></tr>
+  <tr><td>Notifications said “Successfully created vocabularies”</td><td>Refine’s default notification text uses the resource name</td><td>Custom <code>successNotification</code> that names the word</td></tr>
+  <tr><td>An error toast <em>and</em> an error screen at once</td><td>Refine shows a notification by default</td><td><code>errorNotification: false</code> where the page shows <code>ErrorState</code></td></tr>
+  <tr><td>A new library sends data to its maker</td><td>Telemetry on by default</td><td><code>disableTelemetry: true</code>; read a library’s options when you add it</td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> In <code>resources.tsx</code>, move the <code>search</code> entry above <code>review</code>. Run
+      <code>npm run dev</code> in <code>WebApp/</code>. What changed in the menu? Put it back.</li>
+    <li><span class="task-level">Easy</span> On the Vocabulary page, click the “Word” column header twice. Watch the URL and
+      the Network tab: which query parameters does the data provider send?</li>
+    <li><span class="task-level">Medium</span> Open <a href="../../WebApp/src/shared/api/errorMessages.ts">errorMessages.ts</a>
+      and find <code>getFieldErrors</code>. Follow it to <code>DataProviderError.errors</code>. Then add a word whose word is
+      only spaces: which check shows the message first, the browser (<code>zodRule</code>) or the server? How would a
+      server-side field error reach the same place under the input?</li>
+    <li><span class="task-level">Medium</span> In <code>VocabularyListPage.tsx</code>, set <code>errorNotification: true</code>, stop the
+      backend and reload the page. What does the user see now? Why is <code>false</code> better here?</li>
+    <li><span class="task-level">Challenge</span> Remove <code>Header={MobileHeader}</code> from <code>AppLayout.tsx</code>, open DevTools
+      device mode at phone width and look at the Vocabulary page. Then restore it.</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>What is the difference between what Ant Design and Refine give you?</summary>
+    <p>Ant Design gives styled UI components (Table, Form, Card…). Refine gives data logic: hooks that load and save
+    through a data provider, plus menu, auth, routing and notification plumbing.</p></details>
+  <details><summary>Why does this project write its own data provider?</summary>
+    <p>Refine’s simple-rest provider expects json-server conventions (<code>_start</code>, <code>x-total-count</code>). Our API uses
+    <code>page</code>/<code>pageSize</code>/<code>sortBy</code>/<code>q</code> and a <code>{ data, meta }</code> envelope. A custom provider keeps
+    the API clean for any client.</p></details>
+  <details><summary>Which data provider method does each hook call: <code>useTable</code>, <code>useShow</code>, <code>useForm</code> (create), <code>useForm</code> (edit)?</summary>
+    <p><code>getList</code>; <code>getOne</code>; <code>create</code>; <code>getOne</code> to load, then <code>update</code> to save.</p></details>
+  <details><summary>Why is <code>AntdApp</code> needed for <code>modal.confirm</code>?</summary>
+    <p><code>App.useApp()</code> reads the <code>modal</code> API from the context that <code>&lt;AntdApp&gt;</code> provides. That way the dialog
+    uses the theme and locale from <code>ConfigProvider</code> above it.</p></details>
+  <details><summary>Why is the menu rebuilt when the language changes?</summary>
+    <p>The labels are computed with <code>t()</code> inside <code>useMemo</code> that depends on <code>t</code>. A new <code>t</code> (new
+    language) builds a new array, and Refine re-renders the menu.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>Ant Design = components; Refine = CRUD data logic. Both are wired once in the provider tree in <code>AppShell.tsx</code>.</li>
+    <li>Resources define the menu and the CRUD routes; labels are translated.</li>
+    <li>The data provider is the bridge from Refine to our REST API, and turns every failure into a translated
+      <code>DataProviderError</code> with optional field errors.</li>
+    <li><code>useTable</code>, <code>useShow</code>, <code>useForm</code> and <code>useDelete</code> return props for antd components, so a page
+      is mostly layout.</li>
+    <li>Read a library’s defaults (telemetry, notifications) and, when layout looks wrong, its source.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>21 · Complex state: useReducer and Context — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="21-usereducer-and-context">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part C · Frontend: React WebApp · Lesson 21</p>
+  <h1>Complex state: useReducer and Context</h1>
+  <p class="meta"><span class="badge intermediate">Intermediate</span><span>⏱ about 60 minutes</span><span>Needs Lessons 16–19</span></p>
+  <p class="lead">A review session has questions, a current position, typed answers, skipped questions and a submit
+  that can be running, failed or done. Ten <code>useState</code> calls would drift apart. This lesson shows how
+  <strong>useReducer</strong> turns that into one well-defined state machine, and how <strong>Context</strong> shares it
+  between three pages.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>When <code>useState</code> stops being enough, and what a reducer is.</li>
+    <li>How to model a state machine (<code>idle → active → completed</code>) with named actions.</li>
+    <li>Why a reducer must never change its input, and how <code>withoutKey</code> helps.</li>
+    <li>What selectors are: values computed from state instead of stored.</li>
+    <li>How Context shares state, and why this provider lives only under <code>/review/*</code>.</li>
+    <li>How to stop double submits and how to ask “Leave this review?” before navigation.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="why-reducer">1. When useState is not enough</h2>
+<p>With <code>useState</code> each piece of state changes on its own. When pieces must change <em>together</em> and
+follow rules, mistakes appear: you move to the next question but forget to clear the “skipped” mark, or the user edits
+an answer while it is being sent.</p>
+<p>A <strong>reducer</strong> is a plain function: <code>(currentState, action) =&gt; newState</code>. Every change is an
+<strong>action</strong> object with a <code>type</code>, and every rule lives in one place.</p>
+
+<div class="example">
+  <div class="example-title">Example — a counter with useReducer</div>
+<pre><code class="language-tsx">type Action = { type: 'increment' } | { type: 'reset' };
+
+function counterReducer(state: number, action: Action): number {
+  switch (action.type) {
+    case 'increment': return state + 1;
+    case 'reset': return 0;
+  }
+}
+
+function Counter() {
+  const [count, dispatch] = useReducer(counterReducer, 0);
+  return &lt;button onClick={() =&gt; dispatch({ type: 'increment' })}&gt;{count}&lt;/button&gt;;
+}</code></pre>
+  <div class="explain">
+    <p><code>dispatch(action)</code> asks React to run the reducer and re-render with the result. The component says
+    <em>what happened</em> (“increment”); the reducer decides <em>what that means</em>.</p>
+  </div>
+</div>
+
+<div class="analogy">
+  A vending machine. You press buttons (actions). The machine has a few states: waiting, has money, dispensing. Pressing
+  “give drink” while waiting does nothing. The rules are inside the machine, not in your hand.
+</div>
+
+<table>
+  <tr><th>Use <code>useState</code> when…</th><th>Use <code>useReducer</code> when…</th></tr>
+  <tr><td>Values are independent (a search box, a toggle)</td><td>Several values must change together</td></tr>
+  <tr><td>The next value is simple</td><td>Some changes are only allowed in some states</td></tr>
+  <tr><td>There is little logic</td><td>You want to unit-test the rules without rendering anything</td></tr>
+</table>
+
+<h2 id="state-machine">2. The review session as a state machine</h2>
+<div class="flow">
+  <div class="step">idle<small>no session</small></div><div class="arrow">— start →</div>
+  <div class="step">active<small>answering · submit: idle / submitting / failed</small></div><div class="arrow">— submitSucceeded →</div>
+  <div class="step">completed<small>result</small></div>
+</div>
+<p>TypeScript can describe exactly these states with a <strong>discriminated union</strong> (Lesson 04): the
+<code>status</code> field tells which shape you have.</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/state/reviewSessionReducer.ts">WebApp/src/features/review/state/reviewSessionReducer.ts</a> · lines 10–48</figcaption>
+<pre><code class="language-ts">export type SubmitState =
+  { state: 'idle' } | { state: 'submitting' } | { state: 'failed'; error: unknown };
+
+export interface ActiveSession {
+  status: 'active';
+  /** What was requested, so "Review again" can start an equivalent new session. */
+  request: SelectionRequest;
+  /** Created once at start; reused for every retry so the backend never counts twice. */
+  submissionId: string;
+  items: readonly ReviewQuestion[];
+  currentIndex: number;
+  /** Typed answers by vocabulary id (raw text; blank means not answered). */
+  answers: Readonly&lt;Record&lt;string, string&gt;&gt;;
+  /** Questions the user explicitly skipped (and has not answered since). */
+  skipped: Readonly&lt;Record&lt;string, true&gt;&gt;;
+  submit: SubmitState;
+}
+
+export type ReviewSessionState =
+  | { status: 'idle' }
+  | ActiveSession
+  | { status: 'completed'; request: SelectionRequest; result: ReviewResult };
+
+export type ReviewSessionAction =
+  | {
+      type: 'start';
+      request: SelectionRequest;
+      items: readonly ReviewQuestion[];
+      submissionId: string;
+    }
+  | { type: 'answer'; vocabularyId: string; value: string }
+  | { type: 'goTo'; index: number }
+  | { type: 'next' }
+  | { type: 'previous' }
+  | { type: 'skip' }
+  | { type: 'submitStarted' }
+  | { type: 'submitFailed'; error: unknown }
+  | { type: 'submitSucceeded'; result: ReviewResult }
+  | { type: 'reset' };</code></pre>
+  <div class="explain">
+    <p>An <code>idle</code> state has no <code>answers</code> at all, so code cannot read answers that do not exist. The action
+    names read like a story of what the user did. <code>readonly</code> and <code>Readonly</code> make TypeScript refuse
+    accidental changes.</p>
+  </div>
+</figure>
+
+<h3>The reducer: illegal changes are ignored</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/state/reviewSessionReducer.ts">WebApp/src/features/review/state/reviewSessionReducer.ts</a> · lines 52–91</figcaption>
+<pre><code class="language-ts">export function reviewSessionReducer(
+  state: ReviewSessionState,
+  action: ReviewSessionAction,
+): ReviewSessionState {
+  switch (action.type) {
+    case 'start':
+      if (action.items.length === 0) return state;
+      return {
+        status: 'active',
+        request: action.request,
+        submissionId: action.submissionId,
+        items: action.items,
+        currentIndex: 0,
+        answers: {},
+        skipped: {},
+        submit: { state: 'idle' },
+      };
+
+    case 'reset':
+      return initialReviewSessionState;
+
+    case 'submitSucceeded':
+      if (state.status !== 'active') return state;
+      return { status: 'completed', request: state.request, result: action.result };
+
+    case 'submitFailed':
+      if (state.status !== 'active') return state;
+      return { ...state, submit: { state: 'failed', error: action.error } };
+
+    case 'submitStarted':
+      if (state.status !== 'active' || state.submit.state === 'submitting') return state;
+      return { ...state, submit: { state: 'submitting' } };
+
+    default:
+      // Every remaining action edits the session; all are frozen while a submit is in flight,
+      // so the answers sent are exactly the answers shown.
+      if (state.status !== 'active' || state.submit.state === 'submitting') return state;
+      return editSession(state, action);
+  }
+}</code></pre>
+  <div class="explain">
+    <p>Read the guards: <code>return state</code> means “this action makes no sense now, change nothing”. The
+    <code>default</code> branch is the important rule: while a submit is running, typing, skipping and moving are all
+    frozen. The answers the server receives are exactly the answers on screen.</p>
+  </div>
+</figure>
+
+<div class="callout tip">
+  <span class="callout-title">A reducer is easy to test</span>
+  It is a pure function (Lesson 24): no React, no network. The test file
+  <a href="../../WebApp/src/features/review/state/reviewSessionReducer.test.ts">reviewSessionReducer.test.ts</a>
+  runs a list of actions with <code>actions.reduce(reviewSessionReducer, initialReviewSessionState)</code> and checks the result.
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/state/reviewSessionReducer.test.ts">WebApp/src/features/review/state/reviewSessionReducer.test.ts</a> · lines 162–180</figcaption>
+<pre><code class="language-ts">  describe('submit lifecycle', () =&gt; {
+    it('freezes answers and navigation while submitting', () =&gt; {
+      const submitting = active(
+        { type: 'answer', vocabularyId: 'a', value: 'x' },
+        {
+          type: 'submitStarted',
+        },
+      );
+
+      for (const action of [
+        { type: 'answer', vocabularyId: 'a', value: 'changed' },
+        { type: 'next' },
+        { type: 'skip' },
+        { type: 'goTo', index: 2 },
+        { type: 'submitStarted' },
+      ] satisfies ReviewSessionAction[]) {
+        expect(reviewSessionReducer(submitting, action)).toBe(submitting);
+      }
+    });</code></pre>
+  <div class="explain"><p><code>toBe</code> checks it is the <em>same object</em>: the reducer returned the state untouched.</p></div>
+</figure>
+
+<h2 id="immutable">3. Never change the old state</h2>
+<p>React decides to re-render by comparing the old and new state objects. If you change the old object in place,
+the new state <em>is</em> the old state, and React may not update the screen. Always build a new object.</p>
+
+<div class="compare">
+  <div class="bad"><div class="label">Mutates</div>
+<pre><code class="language-ts">state.answers[id] = value;
+delete state.skipped[id];
+return state;</code></pre></div>
+  <div class="good"><div class="label">Creates new objects</div>
+<pre><code class="language-ts">return {
+  ...state,
+  answers: { ...state.answers, [id]: value },
+  skipped: withoutKey(state.skipped, id),
+};</code></pre></div>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/state/reviewSessionReducer.ts">WebApp/src/features/review/state/reviewSessionReducer.ts</a> · lines 98–137</figcaption>
+<pre><code class="language-ts">function editSession(session: ActiveSession, action: EditAction): ActiveSession {
+  switch (action.type) {
+    case 'answer': {
+      // Typing something turns a skipped question into an answered one.
+      const skipped =
+        action.value.trim() === ''
+          ? session.skipped
+          : withoutKey(session.skipped, action.vocabularyId);
+      return {
+        ...session,
+        answers: { ...session.answers, [action.vocabularyId]: action.value },
+        skipped,
+      };
+    }
+    ...
+    case 'skip': {
+      const current = session.items[session.currentIndex];
+      if (current === undefined) return session;
+      return {
+        ...session,
+        answers: withoutKey(session.answers, current.id),
+        skipped: { ...session.skipped, [current.id]: true },
+        currentIndex: clampIndex(session, session.currentIndex + 1),
+      };
+    }
+  }
+}
+
+function withoutKey&lt;T&gt;(record: Readonly&lt;Record&lt;string, T&gt;&gt;, key: string): Record&lt;string, T&gt; {
+  return Object.fromEntries(Object.entries(record).filter(([entryKey]) =&gt; entryKey !== key));
+}
+
+function clampIndex(session: ActiveSession, index: number): number {
+  return Math.min(Math.max(index, 0), session.items.length - 1);
+}</code></pre>
+  <div class="explain">
+    <p><code>withoutKey</code> returns a <em>copy</em> without one key; the lint rule <code>no-dynamic-delete</code> forbids
+    <code>delete obj[key]</code>. <code>clampIndex</code> keeps the position between the first and last question, so “next” on
+    the last question stays there.</p>
+  </div>
+</figure>
+
+<h2 id="selectors">4. Selectors: compute, don’t store</h2>
+<p>How many questions are answered? You <em>could</em> store a counter and update it in every action, but one forgotten
+update makes it wrong. A <strong>selector</strong> computes the value from the state when needed, so it can never
+disagree.</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/state/reviewSessionReducer.ts">WebApp/src/features/review/state/reviewSessionReducer.ts</a> · lines 143–162</figcaption>
+<pre><code class="language-ts">export type QuestionStatus = 'answered' | 'skipped' | 'unanswered';
+
+export function getQuestionStatus(session: ActiveSession, vocabularyId: string): QuestionStatus {
+  if ((session.answers[vocabularyId] ?? '').trim() !== '') return 'answered';
+  return session.skipped[vocabularyId] ? 'skipped' : 'unanswered';
+}
+
+export function countQuestionStatuses(session: ActiveSession): Record&lt;QuestionStatus, number&gt; {
+  const counts: Record&lt;QuestionStatus, number&gt; = { answered: 0, skipped: 0, unanswered: 0 };
+  for (const item of session.items) counts[getQuestionStatus(session, item.id)] += 1;
+  return counts;
+}
+
+/** The submit payload in session order. Blank and skipped answers are sent as null. */
+export function toSubmittedAnswers(session: ActiveSession): SubmittedAnswer[] {
+  return session.items.map((item) =&gt; {
+    const answer = session.answers[item.id] ?? '';
+    return { vocabularyId: item.id, answer: answer.trim() === '' ? null : answer };
+  });
+}</code></pre>
+  <div class="explain"><p>The session page calls <code>countQuestionStatuses(session)</code> on every render
+  (<a href="../../WebApp/src/features/review/pages/ReviewSessionPage.tsx">ReviewSessionPage.tsx</a>, line 95). Even the
+  submit body is a selector.</p></div>
+</figure>
+
+<h2 id="context">5. Context: share the session with three pages</h2>
+<p>Setup, Session and Results are three separate pages, but they need the same session. Passing it through props
+from page to page is impossible (they are siblings in the router). <strong>Context</strong> lets a provider high in the
+tree hand a value to any component below it.</p>
+
+<div class="example">
+  <div class="example-title">Example — the three steps of Context</div>
+<pre><code class="language-tsx">const ThemeContext = createContext&lt;'light' | 'dark'&gt;('light');   // 1. create
+
+function App() {
+  return (
+    &lt;ThemeContext value="dark"&gt;                                 {/* 2. provide (React 19 syntax) */}
+      &lt;Toolbar /&gt;
+    &lt;/ThemeContext&gt;
+  );
+}
+
+function Toolbar() {
+  const theme = useContext(ThemeContext);                       // 3. read, anywhere below
+  return &lt;p&gt;Theme: {theme}&lt;/p&gt;;
+}</code></pre>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/state/ReviewSessionContext.ts">WebApp/src/features/review/state/ReviewSessionContext.ts</a> · lines 5–19</figcaption>
+<pre><code class="language-ts">export interface ReviewSessionContextValue {
+  state: ReviewSessionState;
+  dispatch: Dispatch&lt;ReviewSessionAction&gt;;
+}
+
+export const ReviewSessionContext = createContext&lt;ReviewSessionContextValue | null&gt;(null);
+
+/** The current review session. Only usable inside the /review/* routes. */
+export function useReviewSession(): ReviewSessionContextValue {
+  const value = useContext(ReviewSessionContext);
+  if (value === null) {
+    throw new Error('useReviewSession must be used inside &lt;ReviewSessionProvider&gt; (/review/*)');
+  }
+  return value;
+}</code></pre>
+  <div class="explain"><p>The default value is <code>null</code>, and the custom hook throws a clear message if someone uses it
+  outside the provider. Callers get a non-null type, so they never need <code>?.</code>.</p></div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/state/ReviewSessionProvider.tsx">WebApp/src/features/review/state/ReviewSessionProvider.tsx</a> · lines 7–25</figcaption>
+<pre><code class="language-tsx">/**
+ * Holds the review session for the /review/* routes only (architecture decision W3). It is
+ * mounted by the /review layout route, so the session survives Setup → Session → Results and
+ * is dropped as soon as the user leaves /review. A page reload loses it by design (transient).
+ */
+export function ReviewSessionProvider({ children }: { children: ReactNode }) {
+  const [state, dispatch] = useReducer(reviewSessionReducer, initialReviewSessionState);
+  const value = useMemo(() =&gt; ({ state, dispatch }), [state]);
+  return &lt;ReviewSessionContext value={value}&gt;{children}&lt;/ReviewSessionContext&gt;;
+}
+
+/** Layout route element for /review/*. */
+export function ReviewLayout() {
+  return (
+    &lt;ReviewSessionProvider&gt;
+      &lt;Outlet /&gt;
+    &lt;/ReviewSessionProvider&gt;
+  );
+}</code></pre>
+  <div class="explain">
+    <p><code>useMemo</code> keeps the same <code>value</code> object until <code>state</code> changes, so consumers do not re-render for
+    nothing. <code>ReviewLayout</code> is a <em>layout route</em>: it wraps the three review pages.</p>
+  </div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/app/AppRoutes.tsx">WebApp/src/app/AppRoutes.tsx</a> · lines 100–105</figcaption>
+<pre><code class="language-tsx">        {/* One session provider for setup, session and results; leaving /review drops it. */}
+        &lt;Route path={ROUTES.review} element={&lt;ReviewLayout /&gt;}&gt;
+          &lt;Route index element={&lt;ReviewSetupPage /&gt;} /&gt;
+          &lt;Route path={REVIEW_ROUTES.session} element={&lt;ReviewSessionPage /&gt;} /&gt;
+          &lt;Route path={REVIEW_ROUTES.results} element={&lt;ReviewResultsPage /&gt;} /&gt;
+        &lt;/Route&gt;</code></pre>
+</figure>
+
+<div class="callout note">
+  <span class="callout-title">Scope is a design decision</span>
+  Because the provider lives under <code>/review</code>, leaving review unmounts it and the session is gone. No
+  “clean up the old session” code is needed. Server data (options, statistics) stays in TanStack Query (Lesson 19);
+  only the answers in progress live here, until the one final submit.
+</div>
+
+<h2 id="hooks">6. Hooks that use the session</h2>
+<h3>Starting a session</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/hooks/useStartReview.ts">WebApp/src/features/review/hooks/useStartReview.ts</a> · lines 36–46</figcaption>
+<pre><code class="language-ts">    onSuccess: (selection, request) =&gt; {
+      dispatch({
+        type: 'start',
+        request,
+        items: selection.items,
+        submissionId: createSubmissionId(),
+      });
+      // Already on the session page (Quick Start): replace, which also drops the start request
+      // from history so a reload does not silently start another session.
+      void navigate(REVIEW_ROUTES.session, { replace: pathname === REVIEW_ROUTES.session });
+    },</code></pre>
+  <div class="explain"><p>Each new session gets a fresh <code>submissionId</code>. The backend uses it as an
+  <em>idempotency key</em>: sending the same id twice counts once (Lesson 25).
+  <a href="../../WebApp/src/features/review/state/submissionId.ts">submissionId.ts</a> uses <code>crypto.randomUUID</code>, with a
+  <code>getRandomValues</code> fallback because <code>randomUUID</code> exists only in secure contexts (https or localhost).</p></div>
+</figure>
+
+<h3>Submitting exactly once</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/hooks/useSubmitReview.ts">WebApp/src/features/review/hooks/useSubmitReview.ts</a> · lines 13–47</figcaption>
+<pre><code class="language-ts">/**
+ * Submits the active session once. A ref guards against a double click that lands before React
+ * re-renders the disabled button; the backend's submissionId idempotency is the second line of
+ * defense. A failed submit keeps the session (and its submissionId), so Retry is safe.
+ */
+export function useSubmitReview(): () =&gt; Promise&lt;void&gt; {
+  const { state, dispatch } = useReviewSession();
+  ...
+  const inFlight = useRef(false);
+
+  return useCallback(async () =&gt; {
+    if (state.status !== 'active' || inFlight.current) return;
+    inFlight.current = true;
+    dispatch({ type: 'submitStarted' });
+    try {
+      const result = await submitReview({
+        submissionId: state.submissionId,
+        answers: toSubmittedAnswers(state),
+      });
+      dispatch({ type: 'submitSucceeded', result });
+      // Statistics changed: refresh everything that shows them.
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.statisticsOverview });
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.reviewOptions });
+      void invalidate({ resource: VOCABULARY_RESOURCE, invalidates: ['list', 'detail'] });
+      // Replace: Back from Results must not return to a finished session.
+      void navigate(REVIEW_ROUTES.results, { replace: true });
+    } catch (error) {
+      dispatch({ type: 'submitFailed', error });
+    } finally {
+      inFlight.current = false;
+    }
+  }, [state, dispatch, navigate, queryClient, invalidate]);
+}</code></pre>
+  <div class="explain">
+    <p>Why a <code>useRef</code> and not just the state? A state update is not visible until the next render. Two clicks
+    in the same moment both see <code>submit.state === 'idle'</code>. A ref changes <strong>immediately</strong>, so the second
+    click sees <code>inFlight.current === true</code> and stops. Three layers protect the server: disabled button, ref,
+    idempotency key.</p>
+  </div>
+</figure>
+
+<h3>Asking before leaving</h3>
+<p>React Router’s <code>useBlocker</code> can stop a navigation (a menu click or the browser Back button) and let you ask
+first. It only works in a <strong>data router</strong> (<code>createBrowserRouter</code> in
+<a href="../../WebApp/src/App.tsx">App.tsx</a>). Reload and closing the tab are handled by the browser’s
+<code>beforeunload</code> event instead.</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/hooks/useLeaveReviewGuard.ts">WebApp/src/features/review/hooks/useLeaveReviewGuard.ts</a> · lines 18–61</figcaption>
+<pre><code class="language-ts">export function useLeaveReviewGuard(active: boolean): void {
+  const { t } = useTranslation();
+  const { modal } = App.useApp();
+  // `blocker` is a new object on every render; without this the dialog would open repeatedly.
+  const confirming = useRef(false);
+
+  const blocker = useBlocker(
+    ({ nextLocation }) =&gt;
+      active &amp;&amp;
+      nextLocation.pathname !== REVIEW_ROUTES.session &amp;&amp;
+      nextLocation.pathname !== REVIEW_ROUTES.results,
+  );
+
+  useEffect(() =&gt; {
+    if (blocker.state !== 'blocked' || confirming.current) return;
+    confirming.current = true;
+    modal.confirm({
+      title: t('review.session.leave.title'),
+      ...
+      onOk: () =&gt; {
+        confirming.current = false;
+        blocker.proceed();
+      },
+      onCancel: () =&gt; {
+        confirming.current = false;
+        blocker.reset();
+      },
+    });
+  }, [blocker, modal, t]);
+
+  useEffect(() =&gt; {
+    if (!active) return;
+    const warn = (event: BeforeUnloadEvent) =&gt; {
+      event.preventDefault();
+    };
+    window.addEventListener('beforeunload', warn);
+    return () =&gt; {
+      window.removeEventListener('beforeunload', warn);
+    };
+  }, [active]);
+}</code></pre>
+  <div class="explain">
+    <p><code>blocker.proceed()</code> lets the blocked navigation continue; <code>blocker.reset()</code> cancels it. The second
+    effect adds a listener and <strong>removes it in the cleanup</strong> (Lesson 17), so the warning disappears when the
+    session ends.</p>
+  </div>
+</figure>
+
+<h2 id="mistakes">Real problems we hit</h2>
+<table>
+  <tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr>
+  <tr><td>The browser Back button could not be intercepted</td><td><code>useBlocker</code> needs a data router; the app used <code>&lt;BrowserRouter&gt;</code></td><td><code>createBrowserRouter</code> in <code>App.tsx</code></td></tr>
+  <tr><td>“Leave this review?” opened twice</td><td><code>blocker</code> is a new object every render, so the effect ran again while still blocked</td><td>The <code>confirming</code> ref</td></tr>
+  <tr><td>Clicking “Leave” landed on <code>/review</code> instead of Home</td><td>Resetting the session while the blocked navigation was pending made the session page redirect first: two navigations raced</td><td>The setup page resets a left-over session once, when it mounts (<a href="../../WebApp/src/features/review/pages/ReviewSetupPage.tsx">ReviewSetupPage.tsx</a> line 38)</td></tr>
+  <tr><td>That reset also fired right after pressing “Start”</td><td>The effect reacted to the session <em>becoming</em> active</td><td>Check only the state at mount, stored in a ref: “on mount” and “on change” are different effects</td></tr>
+  <tr><td>Two clicks sent two submissions</td><td>State updates are not instant</td><td><code>inFlight</code> ref + disabled button + backend idempotency</td></tr>
+  <tr><td>Lint <code>no-dynamic-delete</code></td><td><code>delete obj[key]</code> mutates</td><td><code>withoutKey</code> returns a copy</td></tr>
+</table>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/pages/ReviewSetupPage.tsx">WebApp/src/features/review/pages/ReviewSetupPage.tsx</a> · lines 35–41</figcaption>
+<pre><code class="language-tsx">  // Checked once, at mount: arriving here means any previous session was left (confirmed in the
+  // leave dialog) or finished, so drop it and /review/session cannot show it again. Later
+  // changes must not reset: "Start" makes the session active while this page is still shown.
+  const hadSessionOnArrival = useRef(state.status !== 'idle');
+  useEffect(() =&gt; {
+    if (hadSessionOnArrival.current) dispatch({ type: 'reset' });
+  }, [dispatch]);</code></pre>
+</figure>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> Draw the state machine on paper: for each action, which states does it change
+      and which does it ignore? Check your drawing against the reducer.</li>
+    <li><span class="task-level">Easy</span> Start a review, answer one question, skip one. Which selector produces the
+      “1 answered · 1 skipped” text?</li>
+    <li><span class="task-level">Medium</span> In the reducer, remove the <code>state.submit.state === 'submitting'</code> check from the
+      <code>default:</code> branch. Run <code>npm test</code> in <code>WebApp/</code>. Which test fails, and what bug would a user see? Restore it.</li>
+    <li><span class="task-level">Medium</span> Start a review, press the browser Back button, then try F5 on the session page.
+      Why do you get two different prompts? (Hint: <code>useBlocker</code> vs <code>beforeunload</code>.)</li>
+    <li><span class="task-level">Challenge</span> Add an action <code>{ type: 'clearAnswer' }</code> that empties the current answer
+      without marking it skipped. Write the reducer case and a unit test first, watch it fail, then make it pass.</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>What does a reducer return when an action is not allowed in the current state?</summary>
+    <p>The same <code>state</code> object, unchanged. React sees nothing changed and does not re-render.</p></details>
+  <details><summary>Why is <code>countQuestionStatuses</code> a function and not a stored number?</summary>
+    <p>A stored count must be updated by every action and can drift. A selector computes it from the answers, so it is
+    always correct.</p></details>
+  <details><summary>Why does <code>useSubmitReview</code> need a ref when the reducer already ignores a second <code>submitStarted</code>?</summary>
+    <p>The guard on <code>state</code> only works after React re-renders. A second click in the same moment still sees the
+    old state and would call the API again. The ref changes immediately.</p></details>
+  <details><summary>What happens to the session when the user opens Settings from the menu (after confirming)?</summary>
+    <p>The <code>/review</code> layout route unmounts, so <code>ReviewSessionProvider</code> and its reducer state are dropped.</p></details>
+  <details><summary>Why does a failed submit keep the same <code>submissionId</code>?</summary>
+    <p>If the first request did reach the server, a retry with the same id is recognised as a replay and is not counted
+    twice. A new id would count the answers again.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li><code>useReducer</code> puts every state rule in one pure function: <code>(state, action) =&gt; newState</code>.</li>
+    <li>Model states with a discriminated union and ignore actions that are illegal in the current state.</li>
+    <li>Never mutate; return new objects. Compute derived values with selectors.</li>
+    <li>Context shares state across pages; scoping the provider to a route makes its lifetime automatic.</li>
+    <li>Refs give instant guards (double click, double dialog); <code>useBlocker</code> and <code>beforeunload</code> protect unsaved work.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

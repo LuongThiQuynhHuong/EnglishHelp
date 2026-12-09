@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>27 · Accounts in the client: guards, 401s and caches — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="27-auth-in-the-client">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part D · Advanced full-stack · Lesson 27</p>
+  <h1>Accounts in the client: guards, 401s and caches</h1>
+  <p class="meta"><span class="badge advanced">Advanced</span><span>⏱ about 45 minutes</span><span>Needs Lessons 18, 19, 20, 26</span></p>
+  <p class="lead">The server decides who you are (Lesson 26). The WebApp has a different job: show the right screens,
+  send the cookie, react when a session ends, and never show one person’s data to the next. This lesson shows how
+  that is done with a few small, central pieces instead of <code>if (loggedIn)</code> checks scattered over every page.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>What a Refine <code>authProvider</code> is and what each of its methods does.</li>
+    <li>How <code>&lt;Authenticated&gt;</code> splits the routes into a signed-in and a signed-out area.</li>
+    <li>Why a cross-origin cookie needs <code>credentials: 'include'</code> on the client and CORS credentials on the server.</li>
+    <li>How one place handles a <code>401</code> from any request.</li>
+    <li>Why the query cache is cleared on every login and logout.</li>
+    <li>How the login form validates with the same Zod rules as the backend.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="principle">1. The client never “knows” you are signed in</h2>
+<p>The session token is an <code>HttpOnly</code> cookie. JavaScript cannot read it — that is the point (Lesson 26). So the
+WebApp cannot look at a cookie or at <code>localStorage</code> to decide whether you are signed in. It has to
+<strong>ask the server</strong>: <code>GET /api/v1/auth/me</code> answers <code>200</code> with your user, or <code>401</code>.</p>
+
+<div class="compare">
+  <div class="bad">
+    <div class="label">Client-side flag</div>
+<pre><code class="language-ts">// after login
+localStorage.setItem('loggedIn', 'true');
+// later
+if (localStorage.getItem('loggedIn')) showApp();
+// Wrong after the session expires,
+// after logout in another tab, ...</code></pre>
+  </div>
+  <div class="good">
+    <div class="label">Ask the source of truth</div>
+<pre><code class="language-ts">async function check() {
+  try {
+    await getCurrentUser();          // GET /auth/me
+    return { authenticated: true };
+  } catch {
+    return { authenticated: false };
+  }
+}</code></pre>
+  </div>
+</div>
+
+<div class="analogy">
+  The cookie is a wristband at a festival that you cannot read yourself. To know whether you may enter the VIP area,
+  you show it at the gate and the guard tells you. Writing “I am VIP” on your own hand changes nothing.
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/auth/api/authApi.ts">WebApp/src/features/auth/api/authApi.ts</a> · lines 14–17 and 23–25</figcaption>
+<pre><code class="language-ts">/** The current session's user, or an ApiError with status 401 when signed out. */
+export async function getCurrentUser(signal?: AbortSignal): Promise&lt;AuthUser&gt; {
+  return (await apiRequest&lt;AuthUser&gt;('/auth/me', { signal })).data;
+}
+...
+export async function login(credentials: Credentials): Promise&lt;AuthUser&gt; {
+  return (await apiRequest&lt;AuthUser&gt;('/auth/login', { method: 'POST', body: credentials })).data;
+}</code></pre>
+  <div class="explain"><p>Every auth call goes through the same <code>apiRequest</code> from Lesson 19. The login response sets
+  the cookie with <code>Set-Cookie</code>; the code never touches it.</p></div>
+</figure>
+
+<h2 id="cookies-cors">2. Sending the cookie to another origin</h2>
+<p>The WebApp runs on <code>http://localhost:5173</code> and calls the API at <code>http://localhost:3000</code>
+(<code>VITE_API_BASE_URL</code> in <a href="../../WebApp/.env.example">WebApp/.env.example</a>). A different port means a different
+<strong>origin</strong>. By default, <code>fetch</code> does not send cookies to another origin, and the
+browser hides the response from scripts unless the server allows it. Both sides must opt in:</p>
+<table>
+  <tr><th>Side</th><th>Setting</th><th>Meaning</th></tr>
+  <tr><td>WebApp</td><td><code>credentials: 'include'</code> in <code>fetch</code></td><td>“Send and accept cookies for this cross-origin request.”</td></tr>
+  <tr><td>Backend</td><td><code>cors({ origin: [exact list], credentials: true })</code></td><td>“I accept credentialed requests from these exact origins.”</td></tr>
+</table>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/shared/api/httpClient.ts">WebApp/src/shared/api/httpClient.ts</a> · lines 101–114</figcaption>
+<pre><code class="language-ts">    const response = await fetch(url, {
+      method,
+      signal,
+      // The session is an HttpOnly cookie; the WebApp and the API are different origins, so the
+      // browser sends it only when asked to (the API allows it via CORS credentials).
+      credentials: 'include',
+      ...
+    });
+    if (response.status === 401 &amp;&amp; !path.startsWith(AUTH_PATH_PREFIX)) notifyUnauthorized();
+    return { url, response };</code></pre>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/app.ts">Backend/src/app.ts</a> · lines 94–106</figcaption>
+<pre><code class="language-ts">  app.use(
+    cors({
+      // Exact-match allowlist; other origins simply get no CORS headers, so browsers block them.
+      origin: [...config.corsOrigins],
+      // The session cookie travels with cross-origin requests from the WebApp (browsers refuse
+      // credentials with a wildcard origin, so the exact allowlist above is required).
+      credentials: true,
+      methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
+      // Readable by the WebApp for the backup download (file name, record count).
+      exposedHeaders: ['Content-Disposition', BACKUP_RECORD_COUNT_HEADER],
+      maxAge: 600,
+    }),
+  );</code></pre>
+  <div class="explain"><p>Browsers refuse credentials together with <code>Access-Control-Allow-Origin: *</code>, so the
+  backend must list exact origins. A trailing slash or a different port in <code>CORS_ORIGINS</code> is enough to break
+  sign-in — the troubleshooting index lists that symptom.</p></div>
+</figure>
+
+<h2 id="provider">3. The Refine auth provider</h2>
+<p>Refine (Lesson 20) asks you for an <strong>auth provider</strong>: an object with a fixed set of methods. Refine calls them
+from its hooks (<code>useLogin</code>, <code>useRegister</code>, <code>useLogout</code>), from <code>&lt;Authenticated&gt;</code>, and to show the
+Log out item in the menu. All auth behaviour lives in this one object.</p>
+
+<table>
+  <tr><th>Method</th><th>Called when</th><th>What it does here</th></tr>
+  <tr><td><code>login</code></td><td>Login form or Google button</td><td>POST <code>/auth/login</code> or <code>/auth/google</code>, clear the cache, go Home</td></tr>
+  <tr><td><code>register</code></td><td>Register form</td><td>POST <code>/auth/register</code>, clear the cache, save the chosen language</td></tr>
+  <tr><td><code>logout</code></td><td>Log out, or a 401</td><td>POST <code>/auth/logout</code>, clear the cache, go to login</td></tr>
+  <tr><td><code>check</code></td><td><code>&lt;Authenticated&gt;</code> renders</td><td>GET <code>/auth/me</code>: 200 → in, 401 → out</td></tr>
+  <tr><td><code>getIdentity</code></td><td>Anything that shows the user</td><td>GET <code>/auth/me</code></td></tr>
+  <tr><td><code>onError</code></td><td>A Refine data hook fails</td><td>Nothing: 401s are handled centrally (section 5)</td></tr>
+</table>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/auth/authProvider.ts">WebApp/src/features/auth/authProvider.ts</a> · lines 43–93 (shortened)</figcaption>
+<pre><code class="language-ts">/**
+ * Refine auth provider on top of the cookie session. Refine uses it for `&lt;Authenticated&gt;` (route
+ * guard), `useLogin` / `useRegister` / `useLogout`, and to show the Log out item in the menu.
+ * The session itself lives in an HttpOnly cookie that scripts cannot read, so `check` asks the
+ * server (GET /auth/me) instead of looking at local state.
+ */
+export function createAuthProvider(queryClient: QueryClient): ImplementedAuthProvider {
+  return {
+    async login(params: authApi.Credentials | GoogleLoginParams) {
+      try {
+        if ('credential' in params) {
+          await authApi.loginWithGoogle(params.credential);
+        } else {
+          await authApi.login({ email: params.email, password: params.password });
+        }
+      } catch (error) {
+        return failure('auth.login.failedTitle', error);
+      }
+      clearUserData(queryClient);
+      return { success: true, redirectTo: ROUTES.home };
+    },
+    ...
+    async logout() {
+      // The server ends the session and clears the cookie. Even if the request fails (offline),
+      // the local data is dropped and the login screen shown; the cookie then expires on its own.
+      await authApi.logout().catch(() =&gt; undefined);
+      clearUserData(queryClient);
+      return { success: true, redirectTo: AUTH_ROUTES.login };
+    },
+
+    async check() {
+      try {
+        await authApi.getCurrentUser();
+        return { authenticated: true };
+      } catch {
+        return { authenticated: false, redirectTo: AUTH_ROUTES.login };
+      }
+    },</code></pre>
+  <div class="explain">
+    <p><code>login</code> accepts two shapes: email + password, or a Google <code>credential</code>.
+    <code>'credential' in params</code> narrows the union type (Lesson 04). The Google button (Lesson 28) reuses the same
+    <code>useLogin</code> hook.</p>
+    <p>Methods return <code>{ success: false, error }</code> instead of throwing. Refine shows the error as a notification,
+    with <code>getErrorMessage</code> turning the backend code (for example <code>INVALID_CREDENTIALS</code>) into translated text.</p>
+    <p>The provider is created once with the app’s query client in
+    <a href="../../WebApp/src/app/AppShell.tsx">AppShell.tsx</a> (lines 45–46).</p>
+  </div>
+</figure>
+
+<h2 id="guards">4. Route guards with <code>&lt;Authenticated&gt;</code></h2>
+<p>Instead of checking the session inside each page, the routes are split into two <strong>areas</strong>. Each area is a
+layout route (Lesson 18) wrapped in Refine’s <code>&lt;Authenticated&gt;</code>, which calls <code>check()</code> and renders one
+thing or another.</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/app/AppRoutes.tsx">WebApp/src/app/AppRoutes.tsx</a> · lines 51–77 and 89–94</figcaption>
+<pre><code class="language-tsx">/** Shown while the first GET /auth/me decides which side of the sign-in wall the visitor is on. */
+function CheckingSession() {
+  return &lt;Spin fullscreen size="large" /&gt;;
+}
+
+/**
+ * Signed-in area: everything below is behind `&lt;Authenticated&gt;`; a visitor without a session is
+ * sent to the login page, and remembered (`?to=`) so sign-in returns to the page they wanted.
+ * The language sync lives here because /settings needs a session.
+ */
+function SignedInArea() {
+  return (
+    &lt;Authenticated key="signed-in" redirectOnFail={AUTH_ROUTES.login} loading={&lt;CheckingSession /&gt;}&gt;
+      &lt;SettingsLanguageSync /&gt;
+      &lt;AppLayout /&gt;
+    &lt;/Authenticated&gt;
+  );
+}
+
+/** Login and register: a visitor who already has a session goes straight to Home instead. */
+function SignedOutArea() {
+  return (
+    &lt;Authenticated key="signed-out" loading={&lt;CheckingSession /&gt;} fallback={&lt;Outlet /&gt;}&gt;
+      &lt;Navigate to={ROUTES.home} replace /&gt;
+    &lt;/Authenticated&gt;
+  );
+}
+...
+    &lt;Routes&gt;
+      &lt;Route element={&lt;SignedOutArea /&gt;}&gt;
+        &lt;Route path={AUTH_ROUTES.login} element={&lt;LoginPage /&gt;} /&gt;
+        &lt;Route path={AUTH_ROUTES.register} element={&lt;RegisterPage /&gt;} /&gt;
+      &lt;/Route&gt;
+      &lt;Route element={&lt;SignedInArea /&gt;}&gt;</code></pre>
+  <div class="explain">
+    <p>Read <code>SignedOutArea</code> carefully, it looks backwards: if you <em>are</em> signed in, the children render — a
+    <code>&lt;Navigate&gt;</code> to Home. If you are not, the <code>fallback</code> renders: the <code>&lt;Outlet /&gt;</code>, which is the login
+    or register page. So a signed-in visitor can never see the login page.</p>
+    <p>While <code>/auth/me</code> is in flight, both areas show a full-screen spinner instead of flashing the wrong screen.</p>
+  </div>
+</figure>
+
+<div class="callout warn">
+  <span class="callout-title">A guard is UX, not security</span>
+  Hiding a page does not protect data — anyone can call the API directly. The real protection is
+  <code>requireAuth</code> and the <code>userId</code> filter on the server (Lesson 26). The client guard only decides what to show.
+</div>
+
+<h2 id="unauthorized">5. One place for every 401</h2>
+<p>Sessions end: they expire, you log out in another tab, or the session row is deleted. The next request then answers
+<code>401</code>. Most requests in the app go through TanStack Query directly, not through Refine’s data hooks, so
+handling 401 per hook would miss many. Instead, the HTTP client reports every 401 to <strong>one</strong> handler.</p>
+
+<div class="flow">
+  <div class="step">Any request <small>answers 401</small></div>
+  <div class="arrow">→</div>
+  <div class="step">httpClient <small><code>notifyUnauthorized()</code></small></div>
+  <div class="arrow">→</div>
+  <div class="step">unauthorized.ts <small>calls the registered handler</small></div>
+  <div class="arrow">→</div>
+  <div class="step">UnauthorizedRedirect <small><code>logout()</code> → login page</small></div>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/shared/api/unauthorized.ts">WebApp/src/shared/api/unauthorized.ts</a> · lines 1–17</figcaption>
+<pre><code class="language-ts">/**
+ * Lets the HTTP layer tell the app that the session ended (a protected request answered 401),
+ * without httpClient knowing anything about routing or Refine. The app registers ONE handler
+ * (features/auth/components/UnauthorizedRedirect.tsx); it signs out locally and shows the login.
+ */
+type UnauthorizedHandler = () =&gt; void;
+
+let handler: UnauthorizedHandler | null = null;
+
+/** Pass null to unregister (component unmount). */
+export function setUnauthorizedHandler(next: UnauthorizedHandler | null): void {
+  handler = next;
+}
+
+export function notifyUnauthorized(): void {
+  handler?.();
+}</code></pre>
+  <div class="explain"><p>This small module keeps the layers apart: <code>shared/api</code> does not import React or Refine; the
+  feature registers itself. It is a hand-made, one-listener version of an event bus.</p></div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/auth/components/UnauthorizedRedirect.tsx">WebApp/src/features/auth/components/UnauthorizedRedirect.tsx</a> · lines 6–31</figcaption>
+<pre><code class="language-tsx">/**
+ * Renders nothing. When any protected request answers 401 (the session expired or was ended
+ * elsewhere), signs out locally and goes to the login page. Several requests can fail at once,
+ * so only the first one starts the sign-out.
+ */
+export function UnauthorizedRedirect() {
+  const { mutate: logout } = useLogout();
+  const signingOut = useRef(false);
+
+  useEffect(() =&gt; {
+    setUnauthorizedHandler(() =&gt; {
+      if (signingOut.current) return;
+      signingOut.current = true;
+      logout(undefined, {
+        onSettled: () =&gt; {
+          signingOut.current = false;
+        },
+      });
+    });
+    return () =&gt; {
+      setUnauthorizedHandler(null);
+    };
+  }, [logout]);
+
+  return null;
+}</code></pre>
+  <div class="explain">
+    <p>A component that renders nothing but owns a side effect. The effect registers the handler and its cleanup
+    unregisters it (Lesson 17). The <code>signingOut</code> ref stops five failing requests from starting five logouts. It is
+    mounted once, in <a href="../../WebApp/src/app/AppShell.tsx">AppShell.tsx</a> (line 69).</p>
+  </div>
+</figure>
+
+<h3>Why <code>/auth/</code> requests are exempt</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/shared/api/httpClient.ts">WebApp/src/shared/api/httpClient.ts</a> · lines 6–10</figcaption>
+<pre><code class="language-ts">/**
+ * Requests under /auth answer 401 as a normal result (wrong password, no session yet), not as
+ * "your session ended", so they never trigger the sign-out handler.
+ */
+const AUTH_PATH_PREFIX = '/auth/';</code></pre>
+  <div class="explain"><p>A wrong password answers <code>401 INVALID_CREDENTIALS</code>, and <code>check()</code> on the login page
+  gets <code>401</code> from <code>/auth/me</code>. Neither means “your session ended”, so neither should trigger a logout.</p></div>
+</figure>
+
+<h2 id="cache">6. Clear user data on every identity change</h2>
+<p>TanStack Query keeps fetched data in memory (Lesson 19). If Ann logs out and Bob logs in on the same browser
+tab, Bob could briefly see Ann’s cached words before the new requests finish. The fix: on login, register and
+logout, remove every cached query except the health check.</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/auth/authProvider.ts">WebApp/src/features/auth/authProvider.ts</a> · lines 13–22</figcaption>
+<pre><code class="language-ts">/**
+ * Forgets everything the previous account loaded (vocabulary, statistics, settings, review
+ * options, Refine's auth state). Without this the next person on the same browser would briefly
+ * see the previous person's data. Only the backend health check is kept: it has nothing to do
+ * with the account, and removing it would flash the "connecting" screen.
+ */
+export function clearUserData(queryClient: QueryClient): void {
+  const [health] = QUERY_KEYS.health;
+  queryClient.removeQueries({ predicate: (query) =&gt; query.queryKey[0] !== health });
+}</code></pre>
+  <div class="explain"><p><code>removeQueries</code> deletes the entries, not just marks them stale. The predicate keeps one query
+  on purpose, with the reason written down. A client cache belongs to a <em>person</em>, not to a browser tab.</p></div>
+</figure>
+
+<div class="callout note">
+  <span class="callout-title">The mobile app learned this the hard way</span>
+  In the MobileApp, an early version removed <em>every</em> query, including the <code>/auth/me</code> query its
+  <code>AuthProvider</code> was watching. The sign-in request succeeded, but the screen stayed on Sign in, because the
+  observer had been detached silently. The fix keeps the session query (Part E and the
+  <a href="../phase-11-mobile-app.md">Phase 11 notes</a>).
+</div>
+
+<h2 id="forms">7. The login and register pages</h2>
+<p>The pages are ordinary Ant Design forms (Lesson 20). Two details are worth seeing: the validation rules, and the
+language switch for visitors who are not signed in yet.</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/auth/schemas.ts">WebApp/src/features/auth/schemas.ts</a> · lines 5–16</figcaption>
+<pre><code class="language-ts">/**
+ * Client-side field rules (same Zod issue codes the backend reports, so messages match).
+ * `min(1)` first: an empty field reads "required", not "invalid email".
+ */
+export const emailSchema = z.string().trim().min(1).max(AUTH_LIMITS.emailMax).pipe(z.email());
+
+/** Registration enforces the policy; login only needs "not empty", like the backend. */
+export const newPasswordSchema = z
+  .string()
+  .min(AUTH_LIMITS.passwordMin)
+  .max(AUTH_LIMITS.passwordMax);
+export const existingPasswordSchema = z.string().min(1).max(AUTH_LIMITS.passwordMax);</code></pre>
+  <div class="explain"><p>Why does login not check the 8-character minimum? If the policy ever changes, people with older,
+  shorter passwords must still be able to sign in. Only <em>new</em> passwords follow the current policy. The server
+  re-validates everything anyway (Lesson 10).</p></div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/auth/pages/LoginPage.tsx">WebApp/src/features/auth/pages/LoginPage.tsx</a> · lines 19–58 (shortened)</figcaption>
+<pre><code class="language-tsx">export function LoginPage() {
+  const { t } = useTranslation();
+  const { mutate: login, isPending } = useLogin&lt;Credentials&gt;();
+
+  return (
+    &lt;AuthPageFrame
+      title={t('auth.login.title')}
+      ...
+    &gt;
+      &lt;Form&lt;Credentials&gt;
+        layout="vertical"
+        requiredMark={false}
+        disabled={isPending}
+        onFinish={(values) =&gt; {
+          login(values);
+        }}
+      &gt;
+        &lt;Form.Item name="email" label={t('auth.fields.email')} rules={[zodRule(emailSchema)]}&gt;
+          &lt;Input type="email" autoComplete="email" /&gt;
+        &lt;/Form.Item&gt;
+        ...
+          &lt;Input.Password autoComplete="current-password" /&gt;
+        ...
+      &lt;/Form&gt;
+      &lt;GoogleSignIn /&gt;
+    &lt;/AuthPageFrame&gt;
+  );
+}</code></pre>
+  <div class="explain">
+    <p><code>useLogin</code> calls the provider’s <code>login</code>; <code>isPending</code> disables the form while the request runs, so
+    a double click sends one request. <code>autoComplete="current-password"</code> lets password managers fill the field;
+    the register page uses <code>new-password</code>.</p>
+    <p><code>&lt;GoogleSignIn /&gt;</code> renders “Continue with Google”, or nothing when no Google client ID is configured.
+    Lesson 28 explains how that token is verified.</p>
+  </div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/auth/components/LanguageSwitch.tsx">WebApp/src/features/auth/components/LanguageSwitch.tsx</a> · lines 9–16</figcaption>
+<pre><code class="language-tsx">/**
+ * Language choice for signed-out screens, where the backend settings (the usual source of the
+ * language) cannot be read yet. It only switches the UI; the account's saved language takes over
+ * after sign-in (a new account saves this choice, see authProvider.register).
+ */
+export function LanguageSwitch() {
+  const { t, i18n } = useTranslation();
+</code></pre>
+  <div class="explain"><p>The language normally comes from the account’s settings on the server (Lesson 22), but those need a
+  session. Before sign-in, this switch changes only the UI. After registering, <code>register</code> saves the choice
+  (authProvider.ts, line 74) so the new account starts in the language the person picked.</p></div>
+</figure>
+
+<h3>Seeing the cookie yourself</h3>
+<ol>
+  <li>Sign in, then open DevTools → <strong>Application</strong> → <strong>Cookies</strong> → <code>http://localhost:5173</code>.
+    Cookies belong to a host, not a port, so the API’s <code>eh_session</code> cookie for <code>localhost</code> is listed there,
+    with the HttpOnly box ticked, SameSite <code>Lax</code> and Path <code>/api/v1</code>.</li>
+  <li>In the <strong>Console</strong>, type <code>document.cookie</code>. The session cookie is not there: HttpOnly hides it from scripts.</li>
+  <li>In the <strong>Network</strong> tab, open any API request: the <em>Request Headers</em> show <code>Cookie: eh_session=…</code>.
+    The browser sends it; your code never sees it.</li>
+</ol>
+
+<h2 id="mistakes">Common mistakes</h2>
+<table>
+  <tr><th>Mistake</th><th>What goes wrong</th><th>What this project does</th></tr>
+  <tr><td>Storing “logged in” or the token in <code>localStorage</code></td><td>Stale state; any XSS script can steal the token</td><td>HttpOnly cookie; <code>check()</code> asks <code>/auth/me</code></td></tr>
+  <tr><td>Forgetting <code>credentials: 'include'</code></td><td>Every request after login answers 401</td><td>Set once, in the only <code>fetch</code> caller</td></tr>
+  <tr><td><code>origin: '*'</code> with credentials on the server</td><td>The browser refuses the response</td><td>Exact <code>CORS_ORIGINS</code> list</td></tr>
+  <tr><td>Handling 401 in each hook</td><td>Some requests are missed; several logouts start at once</td><td>One handler, a <code>signingOut</code> ref, <code>/auth/</code> exempt</td></tr>
+  <tr><td>Keeping the query cache across logins</td><td>The next person briefly sees the previous person’s words</td><td><code>clearUserData</code> on login, register and logout</td></tr>
+  <tr><td>Removing a query that is being observed</td><td>The observer silently stops updating (MobileApp sign-in bug)</td><td>Keep the queries that must survive</td></tr>
+  <tr><td>Treating the client guard as security</td><td>Data is still reachable through the API</td><td>The server enforces <code>requireAuth</code> and <code>userId</code></td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> Follow “Seeing the cookie yourself” above. Then type <code>document.cookie</code> on the WebApp tab. Explain the result.</li>
+    <li><span class="task-level">Easy</span> While signed out, open <code>http://localhost:5173/vocabulary</code>. Where do you land, and what is in the URL?
+      Sign in: which page opens?</li>
+    <li><span class="task-level">Medium</span> Sign in in two browsers (or a normal and a private window) with two accounts. In one, add a word.
+      Does the other see it? Which backend test proves this rule (Lesson 26)?</li>
+    <li><span class="task-level">Medium</span> Sign in, then delete your row in the <code>sessions</code> table with <code>npm run db:studio</code>. Click a menu
+      item. Which file sends you to the login page? Find the <code>401</code> in the Network tab.</li>
+    <li><span class="task-level">Challenge</span> In <code>authProvider.ts</code>, comment out <code>clearUserData(queryClient)</code> in <code>logout</code>. Log in as Ann,
+      open the vocabulary list, log out, log in as Bob, and watch the list closely (use DevTools → Network → Slow 4G
+      to make it visible). Restore the line.</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>Why does <code>check()</code> call the server instead of reading the cookie?</summary>
+    <p>The cookie is HttpOnly, so JavaScript cannot read it. And even a readable value would not say whether the
+    session is still valid on the server; only <code>/auth/me</code> knows.</p></details>
+  <details><summary>What does <code>SignedOutArea</code> render for a visitor who already has a session?</summary>
+    <p>A <code>&lt;Navigate&gt;</code> to Home. The login and register pages render only as the <code>fallback</code>, when the
+    check fails.</p></details>
+  <details><summary>Why are requests under <code>/auth/</code> excluded from the 401 handler?</summary>
+    <p>There a 401 is a normal answer (wrong password, not signed in yet), not a session that ended. Triggering a
+    logout there would be wrong.</p></details>
+  <details><summary>Why is the health query kept when the cache is cleared?</summary>
+    <p>It has nothing to do with the account, and removing it would make the app show its “connecting” screen again.</p></details>
+  <details><summary>Two settings must agree for the cookie to travel between localhost:5173 and localhost:3000. Which?</summary>
+    <p><code>credentials: 'include'</code> in the client’s <code>fetch</code>, and CORS with <code>credentials: true</code> and an exact
+    allowed-origin list on the server.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>The client never decides it is signed in; it asks <code>GET /auth/me</code>. The cookie stays invisible to code.</li>
+    <li>Refine’s <code>authProvider</code> holds every auth action in one object; <code>&lt;Authenticated&gt;</code> splits routes into two areas.</li>
+    <li>Cross-origin cookies need <code>credentials: 'include'</code> plus CORS credentials with exact origins.</li>
+    <li>Every 401 (outside <code>/auth/</code>) goes to one handler that logs out once.</li>
+    <li>The query cache is cleared on every identity change. Client guards are for UX; the server is the security.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

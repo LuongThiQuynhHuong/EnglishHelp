@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>05 · Node.js, npm and a tour of this project — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="05-node-npm-and-the-project">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part A · Foundations · Lesson 05</p>
+  <h1>Node.js, npm and a tour of this project</h1>
+  <p class="meta"><span class="badge beginner">Beginner</span><span>⏱ about 40 minutes</span><span>Needs: Lessons 01–04</span></p>
+  <p class="lead">You know the language. Now you meet the tools around it: <strong>Node.js</strong> runs JavaScript outside the
+  browser, <strong>npm</strong> installs libraries and runs scripts, and <strong>Git</strong> keeps the history. At the end of
+  this lesson the backend and the web app run on your machine, and you know where everything lives.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>What Node.js is and how it differs from JavaScript in the browser.</li>
+    <li>How to read a <code>package.json</code>: scripts, dependencies, devDependencies, engines, overrides.</li>
+    <li>What peer dependencies and lockfiles are, and what <code>npx</code> does.</li>
+    <li>How <code>.env</code> files configure an app without putting secrets in Git.</li>
+    <li>How to start PostgreSQL, the API and the WebApp, and run every check.</li>
+    <li>How the repository is organised (by feature) and the Git basics you need daily.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="node">1. Node.js: JavaScript outside the browser</h2>
+<p>JavaScript was born inside browsers. <strong>Node.js</strong> takes the same JavaScript engine (V8, from Chrome) and runs it
+as a normal program on your computer. Without a page to draw, it gets other powers instead: reading files, opening
+network ports, talking to databases.</p>
+
+<table>
+  <tr><th></th><th>Browser</th><th>Node.js</th></tr>
+  <tr><td>Has <code>document</code>, <code>window</code>, the DOM</td><td>✓</td><td>✗</td></tr>
+  <tr><td>Reads/writes files, opens ports, reads <code>process.env</code></td><td>✗</td><td>✓</td></tr>
+  <tr><td>Has <code>fetch</code>, promises, <code>JSON</code></td><td>✓</td><td>✓</td></tr>
+  <tr><td>Used in this project for</td><td>WebApp (and tests via jsdom)</td><td>Backend, all tools (Vite, tsc, ESLint, Vitest, Prisma, Expo CLI)</td></tr>
+</table>
+
+<div class="example">
+  <div class="example-title">Example — your first Node program</div>
+<pre><code class="language-bash">node --version            # this project needs 22.12 or newer
+node -e "console.log('Hello from Node', process.platform)"</code></pre>
+<pre><code class="language-js">// hello.mjs — run with: node hello.mjs
+import { readFile } from 'node:fs/promises';
+
+const text = await readFile('hello.mjs', 'utf8');   // Node can read files
+console.log(`This file has ${text.split('\n').length} lines`);</code></pre>
+  <div class="explain"><p>The <code>.mjs</code> ending tells Node this is an ES module, so <code>import</code> and top-level
+  <code>await</code> work. The project gets the same effect with <code>"type": "module"</code> in <code>package.json</code>.</p></div>
+</div>
+
+<h2 id="package-json">2. npm and package.json</h2>
+<p><strong>npm</strong> (Node Package Manager) comes with Node. It downloads libraries (<em>packages</em>) from the npm registry
+into a <code>node_modules/</code> folder and runs the project’s scripts. A project describes itself in
+<code>package.json</code>.</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/package.json">Backend/package.json</a> · lines 1–31</figcaption>
+<pre><code class="language-json">{
+  "name": "englishhelper-backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "English Helper REST API (Express + Prisma + PostgreSQL)",
+  "type": "module",
+  "engines": {
+    "node": "&gt;=22.12.0"
+  },
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=.env src/server.ts",
+    "build": "prisma generate &amp;&amp; tsc -p tsconfig.build.json",
+    "start": "node --env-file-if-exists=.env dist/server.js",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint . --max-warnings=0",
+    ...
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "db:up": "docker compose up -d --wait",
+    "db:down": "docker compose down",
+    ...
+    "db:deploy": "prisma migrate deploy",
+    "db:seed": "prisma db seed",
+    ...
+    "postinstall": "prisma generate"
+  },</code></pre>
+  <div class="explain">
+    <ul>
+      <li><code>"private": true</code>: this package is never published to the registry.</li>
+      <li><code>"type": "module"</code>: <code>.js</code> files use <code>import</code>/<code>export</code> (Lesson 02).</li>
+      <li><code>"engines"</code>: the Node version the project needs.</li>
+      <li><code>"scripts"</code>: shortcuts. <code>npm run dev</code> runs <code>tsx watch ... src/server.ts</code>: <code>tsx</code> runs
+        TypeScript directly and restarts when you save a file. Two scripts can be run without <code>run</code>:
+        <code>npm test</code> and <code>npm start</code>.</li>
+      <li><code>"postinstall"</code> runs automatically after <code>npm install</code>; here it generates the Prisma client (Lesson 07).</li>
+    </ul>
+  </div>
+</figure>
+
+<h3>dependencies vs devDependencies</h3>
+<figure class="code">
+  <figcaption><a href="../../Backend/package.json">Backend/package.json</a> · lines 32–67 (shortened)</figcaption>
+<pre><code class="language-json">  "dependencies": {
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "cors": "^2.8.6",
+    "express": "^5.3.0",
+    "helmet": "^8.3.0",
+    ...
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    ...
+    "prisma": "7.10.1",
+    "supertest": "^7.3.2",
+    "tsx": "^4.23.15",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "effect": "^3.22.5"
+  }</code></pre>
+  <div class="explain">
+    <p><strong>dependencies</strong> are needed when the app runs (Express, Zod). <strong>devDependencies</strong> are only needed
+    while developing: compilers, test tools, type definitions (<code>@types/...</code>).</p>
+    <p>The version ranges follow <em>semantic versioning</em> <code>MAJOR.MINOR.PATCH</code>:</p>
+    <table>
+      <tr><th>Written</th><th>Accepts</th><th>Used here because</th></tr>
+      <tr><td><code>^5.3.0</code></td><td>5.3.0 up to (not including) 6.0.0</td><td>the normal choice: fixes and features, no breaking change</td></tr>
+      <tr><td><code>~6.0.3</code></td><td>6.0.3 up to (not including) 6.1.0</td><td>TypeScript 6.1 is not supported by the lint plugin</td></tr>
+      <tr><td><code>7.10.1</code></td><td>exactly that version</td><td>Prisma’s CLI and client must match exactly</td></tr>
+    </table>
+  </div>
+</figure>
+
+<h2 id="versions">3. Peer dependencies, engines, overrides and lockfiles</h2>
+<p>Packages depend on other packages. Three fields decide which versions can live together:</p>
+<ul>
+  <li><strong>peerDependencies</strong>: “I work with <em>your</em> copy of X, version Y”. A plugin declares which version of the
+    main library it supports. Example from this project: <code>@refinedev/antd@6</code> needs <code>antd ^5.23.0</code>, so the
+    WebApp stays on antd 5 even though antd 6 exists.</li>
+  <li><strong>engines</strong>: the Node version a package needs. jsdom 30+ needs Node 22.22, so the WebApp uses jsdom 29.</li>
+  <li><strong>overrides</strong>: force one version of a package that sits deep inside another package. Used here to replace
+    sub-dependencies with known security problems.</li>
+</ul>
+
+<div class="example">
+  <div class="example-title">Example — ask the registry before upgrading</div>
+<pre><code class="language-bash">npm view @refinedev/antd peerDependencies
+npm view jsdom engines
+npm outdated          # which installed packages have newer versions
+npm audit             # known security problems in the installed tree</code></pre>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/AI/Rules/dependencies.md">WebApp/AI/Rules/dependencies.md</a> · lines 33–37 (shortened)</figcaption>
+<pre><code class="language-text">- **antd stays on v5.** `@refinedev/antd@6` peers `antd ^5.23.0`. antd 6 is published but
+  unsupported, so upgrade only when Refine supports it. ...
+- **TypeScript stays on 6.0.x.** `typescript-eslint@8.74` supports `&lt;6.1.0`.
+- **jsdom stays on v29.** jsdom 30+ requires Node `^22.22.2`, and the developer machine runs
+  Node 22.14. Revisit after a Node upgrade.
+- **`overrides["path-to-regexp"]: ^8.4.2`.** ... `npm audit fix --force` would have downgraded
+  `@refinedev/antd`. ...</code></pre>
+  <div class="explain"><p>Every version decision is written down with its reason. That is a project rule: before
+  <code>npm install &lt;pkg&gt;</code>, check its peer and engine ranges, then record the package and why in that project’s
+  <code>AI/Rules/dependencies.md</code>.</p></div>
+</figure>
+
+<h3>The lockfile</h3>
+<p><code>package.json</code> holds <em>ranges</em>. <code>package-lock.json</code> records the <em>exact</em> version of every package
+that was installed, including packages of packages. Commit it: then everyone (and every computer) installs the same
+tree. Never edit it by hand.</p>
+<table>
+  <tr><th>Command</th><th>What it does</th></tr>
+  <tr><td><code>npm install</code></td><td>Install everything listed; updates the lockfile if needed</td></tr>
+  <tr><td><code>npm install zod</code> / <code>npm install -D vitest</code></td><td>Add a dependency / a devDependency</td></tr>
+  <tr><td><code>npm ci</code></td><td>Clean install exactly from the lockfile (good for CI)</td></tr>
+  <tr><td><code>npx &lt;tool&gt;</code></td><td>Run a tool from <code>node_modules/.bin</code> (or download it once): <code>npx prisma studio</code>, <code>npx vitest run file.test.ts</code></td></tr>
+  <tr><td><code>npx expo install &lt;pkg&gt;</code></td><td>MobileApp only: picks the version that matches the Expo SDK (Lesson 31)</td></tr>
+</table>
+
+<h2 id="env">4. Configuration with .env files</h2>
+<p>Settings that differ between machines (database address, port, allowed origins) are not written in the code. They
+come from <strong>environment variables</strong>, which Node exposes as <code>process.env</code>. For development they are kept
+in a file named <code>.env</code>.</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/.env.example">Backend/.env.example</a> · lines 1–22 (shortened)</figcaption>
+<pre><code class="language-bash"># English Helper Backend — copy to `.env` and adjust.
+# Loaded by Node's built-in --env-file-if-exists flag (no dotenv) and by prisma.config.ts.
+# Validated at startup in src/config/envSchema.ts. Variables already set in the shell win.
+
+# development | test | production
+NODE_ENV=development
+...
+HOST=127.0.0.1
+PORT=3000
+...
+DATABASE_URL=postgresql://englishhelper:englishhelper@localhost:5432/englishhelper
+# Used only by `npm run test:integration`. Its database name must end in `_test`.
+TEST_DATABASE_URL=postgresql://englishhelper:englishhelper@localhost:5432/englishhelper_test
+
+# Comma-separated browser origins allowed by CORS (scheme://host:port, no trailing slash)
+CORS_ORIGINS=http://localhost:5173</code></pre>
+  <div class="explain">
+    <p>The pattern: <code>.env.example</code> is committed and documents every variable; you copy it to <code>.env</code>
+    (backend) or <code>.env.local</code> (WebApp) and change values there. The real files are ignored by Git:</p>
+  </div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../.gitignore">.gitignore</a> · lines 10–13</figcaption>
+<pre><code class="language-text"># Environment (keep the committed .env.example files)
+.env
+.env.*
+!.env.example</code></pre>
+</figure>
+
+<div class="callout warn">
+  <span class="callout-title">Browser variables are public</span>
+  <p>In the WebApp only variables starting with <code>VITE_</code> reach the browser code, and they are copied
+  <em>into the built JavaScript</em> — anyone can read them. The same is true for <code>EXPO_PUBLIC_</code> in the MobileApp. Never put a
+  secret there (<a href="../../WebApp/.env.example">WebApp/.env.example</a>, lines 2–3, says the same).</p>
+</div>
+
+<p>The backend reads <code>process.env</code> in exactly one place and checks it with Zod. A wrong value stops the server
+at start-up with a clear message, instead of failing later inside a request:</p>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/config/env.ts">Backend/src/config/env.ts</a> · lines 13–24</figcaption>
+<pre><code class="language-ts">function loadEnv() {
+  const result = parseEnv(process.env);
+  if (!result.ok) {
+    // The logger depends on env, so plain stderr is the only safe channel at this point.
+    // eslint-disable-next-line no-console
+    console.error(`Invalid environment configuration:\n${result.message}`);
+    process.exit(1);
+  }
+  return result.env;
+}
+
+export const env = loadEnv();</code></pre>
+</figure>
+
+<h2 id="run">5. Run the whole stack</h2>
+<p>You need Node.js 22.12+, npm, and Docker Desktop <strong>running</strong> (it hosts PostgreSQL). Use two terminals.
+On Windows use PowerShell or the VS Code terminal (Git Bash causes a test-runner problem, see section 7).</p>
+
+<div class="example">
+  <div class="example-title">Terminal 1 — database and API (from the repository README)</div>
+<pre><code class="language-bash">cd Backend
+cp .env.example .env
+npm install
+npm run db:up        # PostgreSQL in Docker
+npm run db:deploy    # apply migrations (create the tables)
+npm run db:seed      # optional: a demo account with sample words
+npm run dev          # http://127.0.0.1:3000/api/v1/health</code></pre>
+</div>
+<div class="example">
+  <div class="example-title">Terminal 2 — web client</div>
+<pre><code class="language-bash">cd WebApp
+cp .env.example .env.local
+npm install
+npm run dev          # http://localhost:5173</code></pre>
+  <div class="explain"><p>Open <code>http://localhost:5173</code> and choose <strong>Create one</strong> to register, or sign in with
+  the seed account described in the <a href="../../README.md">README</a>. The MobileApp setup comes in Lesson 33.</p></div>
+</div>
+
+<h3>The checks every change must pass</h3>
+<p>Each project has the same script names (from the command table in <a href="../../AGENTS.md">AGENTS.md</a>). Run them inside
+the project folder:</p>
+<table>
+  <tr><th>Script</th><th>What it checks</th><th>Tool</th></tr>
+  <tr><td><code>npm run typecheck</code></td><td>Types (Lesson 04)</td><td>tsc</td></tr>
+  <tr><td><code>npm run lint</code></td><td>Code problems and style rules, zero warnings allowed</td><td>ESLint</td></tr>
+  <tr><td><code>npm run format:check</code></td><td>Formatting (<code>npm run format</code> fixes it)</td><td>Prettier</td></tr>
+  <tr><td><code>npm test</code></td><td>Unit tests (Lessons 14, 23, 35)</td><td>Vitest (Backend, WebApp), Jest (MobileApp)</td></tr>
+  <tr><td><code>npm run test:integration</code></td><td>Backend only: tests against a real test database</td><td>Vitest + supertest</td></tr>
+  <tr><td><code>npm run build</code></td><td>The production build works</td><td>tsc (Backend), Vite (WebApp), Expo (MobileApp)</td></tr>
+</table>
+<div class="callout tip">
+  <span class="callout-title">Definition of done</span>
+  A change is finished when <code>typecheck</code>, <code>lint</code>, <code>format:check</code>, <code>test</code> and
+  <code>build</code> all pass in every project it touched (plus <code>test:integration</code> for backend HTTP or database
+  changes). Never claim a check passed without running it.
+</div>
+
+<h2 id="tour">6. A tour of the repository</h2>
+<pre class="diagram">
+EnglishHelp/
+├── AGENTS.md          rules for every change + index of all docs   ← read first
+├── README.md          quick start
+├── LearningNote/      short lesson notes (this course lives in LearningNote/course/)
+├── Backend/           Express + Prisma + PostgreSQL     (own package.json)
+│   ├── prisma/        schema.prisma, migrations/, seed.ts
+│   ├── src/
+│   │   ├── server.ts  starts the server (composition root)
+│   │   ├── app.ts     builds the Express app
+│   │   ├── config/    env, constants
+│   │   ├── middleware/
+│   │   ├── modules/   one folder per feature: vocabulary/, review/, auth/, backup/ …
+│   │   └── shared/    code used by several modules (errors, http helpers)
+│   ├── tests/         integration tests
+│   └── AI/Rules/, AI/Features/   standards and requirements
+├── WebApp/            React + Refine + Ant Design      (own package.json)
+│   └── src/  app/  features/  shared/  i18n/  theme/  config/  test/
+└── MobileApp/         Expo + React Native              (own package.json)
+    └── src/  app/ (routes)  features/  shared/  providers/  i18n/  theme/
+</pre>
+
+<p>Three things to notice:</p>
+<ol>
+  <li><strong>Three independent projects.</strong> No shared package; each has its own <code>package.json</code> and lockfile. The
+    only contract between them is the REST API. Code the two clients share (review reducer, error mapping) is copied,
+    not imported.</li>
+  <li><strong>Organised by feature, then by responsibility.</strong> Everything about vocabulary sits together:</li>
+</ol>
+
+<div class="compare">
+  <div><div class="label">Backend/src/modules/vocabulary/</div>
+<pre><code class="language-text">vocabulary.routes.ts       URLs → handlers
+vocabulary.controller.ts   HTTP in/out
+vocabulary.schemas.ts      input rules (Zod)
+vocabulary.service.ts      business rules
+vocabulary.repository.ts   database
+vocabulary.mapper.ts       row → API shape
+*.test.ts                  tests next to code</code></pre></div>
+  <div><div class="label">WebApp/src/features/vocabulary/</div>
+<pre><code class="language-text">api/          HTTP calls
+components/   VocabularyForm, ImagePicker
+hooks/        reusable logic
+pages/        List, Show, Create, Edit
+types.ts      the Vocabulary type
+vocabularySchema.ts   form rules</code></pre></div>
+</div>
+
+<ol start="3">
+  <li><strong>Docs are part of the code.</strong> <a href="../../AGENTS.md">AGENTS.md</a> has a “Documentation index”: which file to
+    read for which task. <code>AI/Rules/*</code> hold standards (coding, testing, dependencies); <code>AI/Features/*</code> hold the
+    requirements and decisions of each feature. A change that alters a rule updates the doc in the same change.</li>
+</ol>
+
+<h2 id="git">7. Git basics and Windows details</h2>
+<p><strong>Git</strong> records snapshots (<em>commits</em>) of the project. The commands you use every day:</p>
+<table>
+  <tr><th>Command</th><th>Use</th></tr>
+  <tr><td><code>git status</code></td><td>What changed? What is new? Run it before every commit.</td></tr>
+  <tr><td><code>git diff</code></td><td>Show the exact lines you changed</td></tr>
+  <tr><td><code>git switch -c practice/note-field</code></td><td>Create a branch for an experiment (use one for the capstone, Lesson 37)</td></tr>
+  <tr><td><code>git add &lt;file&gt;</code> then <code>git commit -m "..."</code></td><td>Save a snapshot of the chosen files</td></tr>
+  <tr><td><code>git log --oneline</code></td><td>Recent history</td></tr>
+  <tr><td><code>git restore &lt;file&gt;</code></td><td>Throw away your changes to a file (careful: no undo)</td></tr>
+</table>
+
+<div class="callout warn">
+  <span class="callout-title">Never commit</span>
+  <code>.env</code> files (except <code>.env.example</code>), <code>Backend/storage/</code> (user images), certificates, or the
+  generated <code>MobileApp/android/</code> folder. <code>.gitignore</code> already lists them; <code>git status</code> before each
+  commit is your last check.
+</div>
+
+<h3>Line endings</h3>
+<figure class="code">
+  <figcaption><a href="../../.gitattributes">.gitattributes</a> · lines 1–4</figcaption>
+<pre><code class="language-text"># Keep LF line endings in the working copy on every OS.
+# Prettier (endOfLine: lf) and .editorconfig require LF; without this, Git for Windows'
+# default core.autocrlf=true would check files out as CRLF and `npm run format:check` would fail.
+* text=auto eol=lf</code></pre>
+  <div class="explain"><p>Windows ends lines with two characters (CRLF), Linux and macOS with one (LF). Without this file, every
+  commit printed “LF will be replaced by CRLF” and formatting checks failed. Making it a repository rule fixes it for
+  every machine.</p></div>
+</figure>
+
+<h2 id="mistakes">Common mistakes (all from this project’s history)</h2>
+<table>
+  <tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr>
+  <tr><td>Every API request fails with Prisma error <code>P1001</code></td><td>Docker Desktop was not running after a reboot</td><td>Start Docker Desktop, then <code>npm run db:up</code></td></tr>
+  <tr><td><code>EADDRINUSE</code> when starting a server</td><td>Something (often your own dev server) already uses that port</td><td>Stop it, or use another <code>PORT</code></td></tr>
+  <tr><td>Every Vitest file fails with “Cannot read properties of undefined (reading 'config')”</td><td>Tests started from Git Bash: the drive letter reached Node as <code>E:</code> vs <code>e:</code></td><td>Run tests from PowerShell or the VS Code terminal</td></tr>
+  <tr><td><code>npm install</code> works, but tests crash at start-up</td><td>A package needs a newer Node (<code>engines</code>)</td><td><code>npm view &lt;pkg&gt; engines</code> before upgrading</td></tr>
+  <tr><td>An upgrade breaks lint or Refine</td><td>Peer ranges: the plugin does not support the new major yet</td><td><code>npm view &lt;pkg&gt; peerDependencies</code> before upgrading</td></tr>
+  <tr><td><code>npm audit fix --force</code> “fixes” problems</td><td>It can <em>downgrade</em> main packages to old majors</td><td>Read what it would do; use <code>overrides</code> for the vulnerable sub-dependency</td></tr>
+  <tr><td>Changed <code>.env</code>, nothing happened</td><td>Env files are read once at start-up</td><td>Restart the dev server (and Metro for the MobileApp)</td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> Get the stack running with the steps in section 5. Open
+      <code>http://127.0.0.1:3000/api/v1/health</code> and the WebApp.</li>
+    <li><span class="task-level">Easy</span> In <code>Backend</code>, run <code>npm run typecheck</code>, <code>npm run lint</code> and
+      <code>npm test</code>. How many test files and tests does Vitest report?</li>
+    <li><span class="task-level">Medium</span> Run <code>npm view antd peerDependencies</code> and
+      <code>npm view @refinedev/antd peerDependencies</code>. Explain in one sentence why the WebApp stays on antd 5.</li>
+    <li><span class="task-level">Medium</span> In <code>Backend/.env</code>, set <code>PORT=abc</code> and run <code>npm run dev</code>.
+      Read the message, then restore the value. Which file produced the message?</li>
+    <li><span class="task-level">Challenge</span> Run <code>npm run db:studio</code> in <code>Backend</code> and browse the tables. Then
+      find in <a href="../../AGENTS.md">AGENTS.md</a> which document you would read before adding a new endpoint.</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>Why is <code>vitest</code> a devDependency and <code>express</code> a dependency?</summary>
+    <p>Express runs inside the API in production; Vitest is only used while developing and testing.</p></details>
+  <details><summary>What does <code>~6.0.3</code> allow, and why is TypeScript pinned like that?</summary>
+    <p>6.0.3 and later patches of 6.0, but not 6.1. The lint plugin <code>typescript-eslint</code> supports TypeScript below
+    6.1.</p></details>
+  <details><summary>Why commit <code>package-lock.json</code> but not <code>node_modules/</code>?</summary>
+    <p>The lockfile is a small, exact recipe; <code>npm install</code> rebuilds <code>node_modules/</code> from it. The folder itself is
+    large and machine-specific.</p></details>
+  <details><summary>Can you put an API secret in <code>VITE_SOMETHING</code>?</summary>
+    <p>No. <code>VITE_</code> variables are copied into the browser bundle, which anyone can read.</p></details>
+  <details><summary>Where is the code for “review” in the backend, and where in the WebApp?</summary>
+    <p><code>Backend/src/modules/review/</code> and <code>WebApp/src/features/review/</code>: the project is organised by
+    feature.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>Node.js runs JavaScript on your computer, with files, ports and <code>process.env</code> instead of a page.</li>
+    <li><code>package.json</code> lists scripts and dependency ranges; <code>package-lock.json</code> pins exact versions.</li>
+    <li>Check <code>peerDependencies</code> and <code>engines</code> before upgrading; record every version decision.</li>
+    <li>Configuration comes from <code>.env</code> files that are never committed; browser-visible variables are public.</li>
+    <li>Run with <code>db:up</code> → <code>db:deploy</code> → <code>dev</code>; check with typecheck, lint, format, test, build.</li>
+    <li>Three independent projects, each organised by feature; <code>AGENTS.md</code> tells you which doc to read.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

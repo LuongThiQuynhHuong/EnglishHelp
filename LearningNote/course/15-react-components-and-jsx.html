@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>15 · React components, JSX and props — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="15-react-components-and-jsx">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part C · Frontend: React WebApp · Lesson 15</p>
+  <h1>React components, JSX and props</h1>
+  <p class="meta"><span class="badge intermediate">Intermediate</span><span>⏱ about 60 minutes</span><span>Needs: Lessons 02 and 04</span></p>
+  <p class="lead">React lets you build a screen out of small, reusable pieces called <strong>components</strong>.
+  Each component is a plain function that takes some input (<strong>props</strong>) and returns a description of
+  what should be on the screen, written in <strong>JSX</strong>. This lesson teaches those three ideas with the
+  WebApp’s own building blocks.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>What React does for you, and the idea <em>UI = f(state)</em>.</li>
+    <li>How to write a component as a function, and the rules of JSX.</li>
+    <li>How to pass data with props, type them with TypeScript, and pass content as <code>children</code>.</li>
+    <li>How to render lists (with <code>key</code>) and show things conditionally.</li>
+    <li>How the WebApp starts (<code>main.tsx</code> → <code>App.tsx</code>) and how its components are organised.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="what-is-react">1. What React does</h2>
+<p>Without React, you change a page by hand: find an element, change its text, add a class, remove a row. With many
+changes this becomes a tangle. React turns it around: you describe <strong>what the screen should look like for the
+current data</strong>, and React works out which parts of the real page (the DOM) to change.</p>
+
+<pre class="diagram">
+   data (props + state)  ──►  your component function  ──►  description of the UI (JSX)
+                                                                   │
+                                        React compares it with the previous description
+                                                                   ▼
+                                                    changes only what differs in the DOM
+</pre>
+
+<p>That is the meaning of <strong>UI = f(state)</strong>: the screen is a function of the data. When the data
+changes, React calls your function again and updates the page.</p>
+
+<div class="analogy">
+  An architect’s drawing. You don’t move bricks yourself; you hand the builder a new drawing of how the house should
+  look. The builder compares it with the old drawing and only rebuilds the walls that changed. Your component draws;
+  React builds.
+</div>
+
+<h2 id="components">2. Components are functions that return JSX</h2>
+<p>A component is a function whose name starts with a <strong>capital letter</strong> and that returns JSX. JSX looks
+like HTML inside JavaScript, but it is turned into ordinary function calls by the build tool (Vite).</p>
+
+<div class="example">
+  <div class="example-title">Example — your first component</div>
+<pre><code class="language-tsx">function Greeting() {
+  const name = 'Huong';
+  return &lt;h1 className="title"&gt;Hello, {name}! You have {3 + 2} new words.&lt;/h1&gt;;
+}
+
+// Use it like an HTML tag:
+function App() {
+  return (
+    &lt;div&gt;
+      &lt;Greeting /&gt;
+      &lt;Greeting /&gt;
+    &lt;/div&gt;
+  );
+}</code></pre>
+  <div class="explain">
+    <p>Each <code>&lt;Greeting /&gt;</code> calls the function and puts its result on the page. Write a component
+    once, use it many times.</p>
+  </div>
+</div>
+
+<h3>The rules of JSX</h3>
+<table>
+  <tr><th>Rule</th><th>Example</th><th>Why</th></tr>
+  <tr><td><code>{ }</code> puts a JavaScript <em>expression</em> in the markup</td><td><code>&lt;p&gt;{word.toUpperCase()}&lt;/p&gt;</code></td><td>Expressions produce a value. Statements (<code>if</code>, <code>for</code>) do not, so they cannot go inside <code>{ }</code>.</td></tr>
+  <tr><td>Return <strong>one</strong> parent element</td><td>Wrap in <code>&lt;div&gt;</code> or a fragment <code>&lt;&gt;…&lt;/&gt;</code></td><td>A function returns one value.</td></tr>
+  <tr><td><code>className</code>, not <code>class</code></td><td><code>&lt;p className="hint"&gt;</code></td><td><code>class</code> is a reserved word in JavaScript.</td></tr>
+  <tr><td>Close every tag</td><td><code>&lt;img /&gt;</code>, <code>&lt;Input /&gt;</code></td><td>JSX is stricter than HTML.</td></tr>
+  <tr><td>Attributes are camelCase</td><td><code>onClick</code>, <code>maxLength</code>, <code>aria-label</code> stays as is</td><td>They become JavaScript object keys.</td></tr>
+  <tr><td><code>style</code> takes an object</td><td><code>style={{ margin: 0 }}</code></td><td>Outer braces: “JavaScript here”. Inner braces: the object.</td></tr>
+  <tr><td>Capital letter = component, lowercase = HTML tag</td><td><code>&lt;Tag&gt;</code> vs <code>&lt;span&gt;</code></td><td>That is how React tells them apart.</td></tr>
+</table>
+
+<h3>In this project: the app’s entry point</h3>
+<p>Every React app has one place where React takes over a real DOM element. In the WebApp, <code>index.html</code>
+contains an empty <code>&lt;div id="root"&gt;</code>, and <code>main.tsx</code> renders the app into it.</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/main.tsx">WebApp/src/main.tsx</a> · lines 1–21</figcaption>
+<pre><code class="language-tsx">// i18n must initialize before any component renders (side-effect import).
+import '@/i18n/index.ts';
+
+// Ant Design's CSS reset (body margin, box-sizing); antd v5 does not apply it by itself.
+import 'antd/dist/reset.css';
+
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+
+import { App } from './App.tsx';
+
+const rootElement = document.getElementById('root');
+if (!rootElement) {
+  throw new Error('Root element #root not found in index.html');
+}
+
+createRoot(rootElement).render(
+  &lt;StrictMode&gt;
+    &lt;App /&gt;
+  &lt;/StrictMode&gt;,
+);</code></pre>
+  <div class="explain">
+    <p><code>createRoot(...).render(...)</code> is the bridge between the real page and React. Everything you see in
+    the WebApp grows from <code>&lt;App /&gt;</code>. <code>&lt;StrictMode&gt;</code> is a development helper that
+    runs some code twice to expose bugs; Lesson 17 shows a real bug it found.</p>
+  </div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/App.tsx">WebApp/src/App.tsx</a> · lines 13–17</figcaption>
+<pre><code class="language-tsx">const router = createBrowserRouter([{ path: '*', element: &lt;AppShell /&gt; }]);
+
+export function App() {
+  return &lt;RouterProvider router={router} /&gt;;
+}</code></pre>
+  <div class="explain">
+    <p><code>App</code> is a tiny component: it returns one other component. Apps are trees of components, each one
+    a few lines. The router is explained in Lesson 18.</p>
+  </div>
+</figure>
+
+<h2 id="props">3. Props: passing data into a component</h2>
+<p><strong>Props</strong> (properties) are the inputs of a component. You pass them like HTML attributes; the
+component receives them as one object. In TypeScript, you describe that object with an <code>interface</code>.</p>
+
+<div class="example">
+  <div class="example-title">Example — a component with typed props</div>
+<pre><code class="language-tsx">interface WordCardProps {
+  word: string;
+  meaning: string;
+  reviewCount?: number;      // optional: the ? means it may be missing
+}
+
+function WordCard({ word, meaning, reviewCount = 0 }: WordCardProps) {
+  return (
+    &lt;div className="card"&gt;
+      &lt;strong&gt;{word}&lt;/strong&gt;: {meaning} (reviewed {reviewCount} times)
+    &lt;/div&gt;
+  );
+}
+
+&lt;WordCard word="apple" meaning="quả táo" /&gt;
+&lt;WordCard word="run" meaning="chạy" reviewCount={4} /&gt;   // numbers go in { }</code></pre>
+  <div class="explain">
+    <p>The parameter uses <strong>destructuring</strong> (Lesson 02) to pull out each prop, with a default value for
+    the optional one. If you forget <code>meaning</code> or pass a number for <code>word</code>,
+    <code>npm run typecheck</code> fails before the code ever runs.</p>
+  </div>
+</div>
+
+<div class="callout warn">
+  <span class="callout-title">Props are read-only</span>
+  A component must never change its own props (<code>props.word = 'x'</code>). Props belong to the parent. To change
+  something over time, a component needs <em>state</em> — that is Lesson 16.
+</div>
+
+<h3>In this project: <code>WordClassTag</code></h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/shared/components/WordClassTag.tsx">WebApp/src/shared/components/WordClassTag.tsx</a> · lines 1–16</figcaption>
+<pre><code class="language-tsx">import { Tag } from 'antd';
+import { useTranslation } from 'react-i18next';
+
+import type { WordClass } from '@/config/constants.ts';
+
+interface WordClassTagProps {
+  wordClass: WordClass;
+}
+
+/** Word class (noun, verb, …) as a small neutral tag, labelled in the current language. */
+export function WordClassTag({ wordClass }: WordClassTagProps) {
+  const { t } = useTranslation();
+
+  // `marginInlineEnd: 0` so it sits flush in a Flex with a gap, like NewBadge.
+  return &lt;Tag style={{ marginInlineEnd: 0 }}&gt;{t(`vocabulary.wordClass.${wordClass}`)}&lt;/Tag&gt;;
+}</code></pre>
+  <div class="explain">
+    <p>One prop, typed as <code>WordClass</code> (a closed list like <code>'noun' | 'verb' | …</code>), so a typo such as
+    <code>wordClass="nuon"</code> is a compile error. <code>Tag</code> is a ready-made component from Ant Design
+    (Lesson 20). <code>t(...)</code> translates the label (Lesson 22). The same tag appears in the list, the detail page,
+    search and review — one component, five places.</p>
+  </div>
+</figure>
+
+<h2 id="children">4. <code>children</code> and composition</h2>
+<p>Whatever you put <em>between</em> the opening and closing tag of a component arrives as a special prop called
+<code>children</code>. That lets you build “frames” that wrap any content. Its type is <code>ReactNode</code>: anything
+React can render (text, elements, lists, <code>null</code>).</p>
+
+<div class="example">
+  <div class="example-title">Example — a frame component</div>
+<pre><code class="language-tsx">import type { ReactNode } from 'react';
+
+function Panel({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    &lt;section&gt;
+      &lt;h2&gt;{title}&lt;/h2&gt;
+      {children}
+    &lt;/section&gt;
+  );
+}
+
+&lt;Panel title="Today"&gt;
+  &lt;p&gt;You reviewed 12 words.&lt;/p&gt;
+  &lt;button&gt;Review more&lt;/button&gt;
+&lt;/Panel&gt;</code></pre>
+</div>
+
+<h3>In this project: <code>Page</code>, the frame of every screen</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/shared/components/Page.tsx">WebApp/src/shared/components/Page.tsx</a> · lines 7–49</figcaption>
+<pre><code class="language-tsx">interface PageProps {
+  /** Translated page title: shown as the main heading and used for the browser tab title. */
+  title: string;
+  /** Optional actions shown next to the title (e.g. an "Add word" button). */
+  extra?: ReactNode;
+  children: ReactNode;
+}
+...
+export function Page({ title, extra, children }: PageProps) {
+  const { t } = useTranslation();
+  const headingId = useId();
+  const documentTitle = t('common.documentTitle', { page: title });
+
+  useEffect(() =&gt; {
+    document.title = documentTitle;
+  }, [documentTitle]);
+
+  return (
+    &lt;section
+      aria-labelledby={headingId}
+      style={{ maxWidth: dimensions.contentMaxWidth, marginInline: 'auto' }}
+    &gt;
+      &lt;Flex
+        align="center"
+        justify="space-between"
+        wrap
+        gap={spacing.sm}
+        style={{ marginBottom: spacing.lg }}
+      &gt;
+        &lt;Typography.Title level={2} id={headingId} style={{ margin: 0 }}&gt;
+          {title}
+        &lt;/Typography.Title&gt;
+        {extra}
+      &lt;/Flex&gt;
+      {children}
+    &lt;/section&gt;
+  );
+}</code></pre>
+  <div class="explain">
+    <p>Two “slot” props: <code>extra</code> (buttons next to the title) and <code>children</code> (the page body). Notice
+    that <code>extra</code> is typed <code>ReactNode</code> too: you can pass JSX as a prop value, not only text.
+    Every page looks the same because they all use <code>Page</code>, and the browser tab title is updated in one place.
+    (<code>useEffect</code> is Lesson 17; <code>useId</code> gives a unique id so the heading labels the section for screen readers.)</p>
+  </div>
+</figure>
+
+<p>Building big things out of small ones is called <strong>composition</strong>. The Home page shows it well: it
+passes a whole button as the <code>action</code> prop of <code>EmptyState</code>.</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/home/pages/HomePage.tsx">WebApp/src/features/home/pages/HomePage.tsx</a> · lines 53–63</figcaption>
+<pre><code class="language-tsx">            &lt;EmptyState
+              title={t('vocabulary.empty.title')}
+              description={t('vocabulary.empty.description')}
+              action={
+                &lt;Link to={VOCABULARY_ROUTES.create}&gt;
+                  &lt;Button type="primary" icon={&lt;PlusOutlined /&gt;}&gt;
+                    {t('vocabulary.empty.action')}
+                  &lt;/Button&gt;
+                &lt;/Link&gt;
+              }
+            /&gt;</code></pre>
+</figure>
+
+<h2 id="conditional">5. Showing things conditionally</h2>
+<p>Because <code>{ }</code> only takes expressions, conditions use expression forms:</p>
+<table>
+  <tr><th>Form</th><th>Use it when</th><th>Example</th></tr>
+  <tr><td><code>cond &amp;&amp; &lt;X /&gt;</code></td><td>Show or show nothing</td><td><code>{isNew &amp;&amp; &lt;NewBadge /&gt;}</code></td></tr>
+  <tr><td><code>cond ? &lt;A /&gt; : &lt;B /&gt;</code></td><td>One or the other</td><td><code>{items.length === 0 ? &lt;Empty /&gt; : &lt;List /&gt;}</code></td></tr>
+  <tr><td>Early <code>return</code></td><td>Whole different screens (loading, error)</td><td><code>if (error) return &lt;ErrorState … /&gt;;</code></td></tr>
+  <tr><td><code>return null</code></td><td>Render nothing at all</td><td>A component that is hidden on desktop</td></tr>
+</table>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/shared/components/EmptyState.tsx">WebApp/src/shared/components/EmptyState.tsx</a> · lines 6–30</figcaption>
+<pre><code class="language-tsx">interface EmptyStateProps {
+  /** Translated short headline, e.g. "No words yet". */
+  title: string;
+  /** Translated explanation or hint. */
+  description?: string;
+  /** Optional call to action, e.g. an "Add your first word" button. */
+  action?: ReactNode;
+}
+
+/** Shown when a view has nothing to display (no data yet, no search results, …). */
+export function EmptyState({ title, description, action }: EmptyStateProps) {
+  return (
+    &lt;Empty
+      image={Empty.PRESENTED_IMAGE_SIMPLE}
+      description={
+        &lt;Flex vertical gap={spacing.xxs}&gt;
+          &lt;Typography.Text strong&gt;{title}&lt;/Typography.Text&gt;
+          {description &amp;&amp; &lt;Typography.Text type="secondary"&gt;{description}&lt;/Typography.Text&gt;}
+        &lt;/Flex&gt;
+      }
+    &gt;
+      {action}
+    &lt;/Empty&gt;
+  );
+}</code></pre>
+  <div class="explain">
+    <p><code>{description &amp;&amp; …}</code>: if there is no description, nothing is drawn. If <code>action</code> is
+    <code>undefined</code>, React simply renders nothing for it. The same pattern with <code>? :</code> is in
+    <a href="../../WebApp/src/shared/components/ErrorState.tsx">ErrorState.tsx</a> (line 31: <code>onRetry &amp;&amp; (…)</code>), which shows a Retry
+    button only when the caller passes <code>onRetry</code>.</p>
+  </div>
+</figure>
+
+<div class="callout warn">
+  <span class="callout-title">The <code>0</code> trap</span>
+  <code>{count &amp;&amp; &lt;Badge /&gt;}</code> renders the text <strong>0</strong> when <code>count</code> is 0, because
+  <code>0 &amp;&amp; x</code> is <code>0</code> and React draws numbers. Write a real boolean: <code>{count &gt; 0 &amp;&amp; &lt;Badge /&gt;}</code>.
+  Strings have the same issue with <code>''</code> (React draws nothing for an empty string, so that one is harmless).
+</div>
+
+<h2 id="lists">6. Rendering lists with <code>key</code></h2>
+<p>To show a list, turn an array of data into an array of elements with <code>.map()</code>. Each element needs a
+<code>key</code> prop: a value that identifies that item among its siblings, so React can tell which item moved,
+appeared or disappeared.</p>
+
+<div class="example">
+  <div class="example-title">Example — a list of words</div>
+<pre><code class="language-tsx">const words = [
+  { id: 'a1', word: 'apple' },
+  { id: 'b2', word: 'banana' },
+];
+
+function WordList() {
+  return (
+    &lt;ul&gt;
+      {words.map((item) =&gt; (
+        &lt;li key={item.id}&gt;{item.word}&lt;/li&gt;
+      ))}
+    &lt;/ul&gt;
+  );
+}</code></pre>
+  <div class="explain"><p>Use a stable id from the data. The array index works only when the list never reorders, grows
+  in the middle or shrinks; otherwise React may attach the wrong state to the wrong row.</p></div>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/dictionary/DictionaryLinkButtons.tsx">WebApp/src/features/dictionary/DictionaryLinkButtons.tsx</a> · lines 14–34</figcaption>
+<pre><code class="language-tsx">export function DictionaryLinkButtons({ word }: { word: string }) {
+  const { t } = useTranslation();
+
+  return (
+    &lt;Flex gap={spacing.xs} wrap&gt;
+      {DICTIONARY_IDS.map((dictionary) =&gt; (
+        &lt;Button
+          key={dictionary}
+          href={buildDictionaryUrl(dictionary, word)}
+          target="_blank"
+          rel="noopener noreferrer"
+          icon={&lt;ExportOutlined /&gt;}
+          iconPosition="end"
+          aria-label={`${t(`dictionary.${dictionary}`)} (${t('dictionary.opensInNewTab')})`}
+        &gt;
+          {t(`dictionary.${dictionary}`)}
+        &lt;/Button&gt;
+      ))}
+    &lt;/Flex&gt;
+  );
+}</code></pre>
+  <div class="explain">
+    <p>One button per dictionary (Oxford, Cambridge). The dictionary id is unique, so it is the key. Notice the props
+    can also be typed inline (<code>{ word }: { word: string }</code>) when a component is small.</p>
+  </div>
+</figure>
+
+<p>When the index <em>is</em> safe, the code says why. In the review navigator, the list of questions never changes
+during a session:</p>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/components/QuestionNavigator.tsx">WebApp/src/features/review/components/QuestionNavigator.tsx</a> · lines 42–49</figcaption>
+<pre><code class="language-tsx">        {statuses.map((status, index) =&gt; {
+          const number = index + 1;
+          return (
+            &lt;Button
+              // Stable: the question list never changes during a session.
+              key={number}
+              size="small"
+              type={index === currentIndex ? 'primary' : 'default'}</code></pre>
+</figure>
+
+<h2 id="organisation">7. Where components live</h2>
+<p>The WebApp groups code <strong>by feature first</strong>, then by kind of file. Components used by one feature stay
+in that feature; components used everywhere go to <code>shared/components</code>.</p>
+<pre class="diagram">
+WebApp/src/
+├── app/                      app shell: providers, routes, layout
+├── features/
+│   ├── vocabulary/
+│   │   ├── components/       VocabularyForm, VocabularyImagePicker   (only vocabulary uses them)
+│   │   ├── pages/            VocabularyListPage, VocabularyShowPage, …
+│   │   ├── hooks/  api/      feature logic and API calls
+│   ├── review/  search/  home/  settings/  auth/  dictionary/
+└── shared/
+    └── components/           Page, EmptyState, ErrorState, WordClassTag, NewBadge, …   (used everywhere)
+</pre>
+<ul>
+  <li><strong>Pages</strong> load data and decide what to show; small components only display what they receive (“presentational”).</li>
+  <li>One component per file, file named after the component (<code>EmptyState.tsx</code> exports <code>EmptyState</code>).</li>
+  <li>Named exports (<code>export function X</code>), not default exports, so a rename is caught everywhere.</li>
+</ul>
+
+<h2 id="mistakes">Common mistakes</h2>
+<table>
+  <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+  <tr><td>Component name in lowercase: <code>function wordCard()</code></td><td>React treats <code>&lt;wordCard /&gt;</code> as an unknown HTML tag and draws nothing useful</td><td>Always start with a capital letter</td></tr>
+  <tr><td><code>class="…"</code> in JSX</td><td>A warning; the style may not apply</td><td><code>className</code></td></tr>
+  <tr><td>Missing or duplicate <code>key</code> in a list</td><td>Console warning; wrong rows keep the wrong state after reordering</td><td>A stable id from the data</td></tr>
+  <tr><td><code>{count &amp;&amp; …}</code> with <code>count = 0</code></td><td>A stray “0” on the page</td><td><code>{count &gt; 0 &amp;&amp; …}</code></td></tr>
+  <tr><td>Two files whose names differ only by case, e.g. <code>DictionaryLinks.tsx</code> and <code>dictionaryLinks.ts</code></td><td>On Windows they are “the same file”; TypeScript got confused (a real problem in this project, Phase 5)</td><td>The component was renamed <code>DictionaryLinkButtons.tsx</code></td></tr>
+  <tr><td>Exporting helpers from a component file</td><td>Lint <code>react-refresh/only-export-components</code> fails (fast refresh needs component-only files)</td><td>Move helpers to their own <code>.ts</code> file, as with <a href="../../WebApp/src/shared/utils/isNewWord.ts">isNewWord.ts</a></td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> Open <a href="../../WebApp/src/shared/components/NewBadge.tsx">NewBadge.tsx</a>. Does it take any props? Where does its text come from?
+      Find where it is used in <a href="../../WebApp/src/features/search/pages/SearchPage.tsx">SearchPage.tsx</a> and read the condition in front of it.</li>
+    <li><span class="task-level">Easy</span> In your head (or on paper), write <code>WordCard</code> from section 3 so it shows
+      <code>&lt;NewBadge /&gt;</code> only when <code>reviewCount === 0</code>.</li>
+    <li><span class="task-level">Medium</span> With <code>npm run dev</code> running in <code>WebApp/</code>, change the text inside
+      <code>WordClassTag</code> to <code>{wordClass.toUpperCase()}</code>. Save and watch the search page update without a reload
+      (that is fast refresh). Then undo the change.</li>
+    <li><span class="task-level">Medium</span> Remove the <code>key</code> from <code>DictionaryLinkButtons</code> and open a word’s
+      detail page with DevTools → Console open. Read the warning, then put the key back.</li>
+    <li><span class="task-level">Challenge</span> Write a <code>StatTile</code> component with props <code>label: string</code>,
+      <code>value: number</code> and an optional <code>hint?: ReactNode</code>, and use it three times. Compare your result with the
+      <code>Dashboard</code> function in <a href="../../WebApp/src/features/home/pages/HomePage.tsx">HomePage.tsx</a> (lines 74–125).</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>Why can you write <code>{word.toUpperCase()}</code> in JSX but not <code>{if (x) { … }}</code>?</summary>
+    <p><code>{ }</code> takes an expression, something that produces a value. <code>if</code> is a statement. Use
+    <code>x &amp;&amp; …</code>, <code>x ? a : b</code>, or an early <code>return</code> instead.</p></details>
+  <details><summary>A component receives <code>title</code> as a prop and wants to change it after a click. Can it?</summary>
+    <p>No. Props are read-only and belong to the parent. The component needs its own state, or the parent must pass a
+    new value (Lesson 16).</p></details>
+  <details><summary>What is <code>children</code>, and what type does it usually have?</summary>
+    <p>The content placed between a component’s opening and closing tags. It is typed <code>ReactNode</code>, which
+    covers text, elements, arrays of them and <code>null</code>.</p></details>
+  <details><summary>When is the array index an acceptable <code>key</code>?</summary>
+    <p>Only when the list never reorders, never inserts or removes in the middle, and items have no state of their own.
+    <code>QuestionNavigator</code> uses it because the questions are fixed for the whole session, and it says so in a
+    comment.</p></details>
+  <details><summary>Why does <code>main.tsx</code> import the i18n module before anything else?</summary>
+    <p>Translations must be ready before the first component renders, otherwise components would call <code>t()</code>
+    before i18next is initialised.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>A component is a capitalised function that returns JSX; React calls it again whenever its data changes.</li>
+    <li>JSX: <code>{ }</code> for expressions, one parent, <code>className</code>, closed tags, <code>style</code> as an object.</li>
+    <li>Props are typed, read-only inputs; <code>children</code> and <code>ReactNode</code> props let you build frames like <code>Page</code>.</li>
+    <li>Conditions use <code>&amp;&amp;</code>, <code>? :</code> or early returns; lists use <code>.map()</code> with a stable <code>key</code>.</li>
+    <li>Feature components live in <code>features/&lt;feature&gt;/components</code>; shared ones in <code>shared/components</code>.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

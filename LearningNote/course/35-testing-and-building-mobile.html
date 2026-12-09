@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>35 · Testing and building the mobile app — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="35-testing-and-building-mobile">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part E · Mobile: React Native with Expo · Lesson 35</p>
+  <h1>Testing and building the mobile app</h1>
+  <p class="meta"><span class="badge advanced">Advanced</span><span>⏱ about 50 minutes</span><span>Needs: Lessons 23 and 31–34</span></p>
+  <p class="lead">The MobileApp is checked in three ways: <strong>Jest tests</strong> that run the whole app against a fake
+  backend on your PC, <strong>build checks</strong> that bundle the JavaScript like a release would, and a <strong>manual
+  checklist</strong> on a real emulator or phone. This lesson shows how each works, the traps found along the way, and how
+  the Android development build was made to compile on Windows.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>The commands that make up “done” for a MobileApp change.</li>
+    <li>How Jest with the <code>jest-expo</code> preset runs React Native code on Node.</li>
+    <li>Why React Native Testing Library 14 must be <code>await</code>ed everywhere.</li>
+    <li>How full-app “journey” tests render the real routes with a fake API.</li>
+    <li>Three testing traps: icon glyphs in button names, <code>FormData</code> on Node, and <code>jest.mock</code> hoisting.</li>
+    <li>How to keep Expo packages compatible (<code>npx expo install</code>, <code>npm run doctor</code>).</li>
+    <li>Building the development app on Windows, and what is still unverified on a device.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="commands">1. The checks, and what each one catches</h2>
+<figure class="code">
+  <figcaption><a href="../../MobileApp/package.json">MobileApp/package.json</a> · lines 9–23</figcaption>
+<pre><code class="language-json">  "scripts": {
+    "start": "expo start",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
+    "android:run": "expo run:android",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --max-warnings=0",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "jest",
+    "test:watch": "jest --watch",
+    "build": "expo export --platform android --output-dir dist",
+    "doctor": "npx --yes expo-doctor"
+  },</code></pre>
+</figure>
+<table>
+  <tr><th>Command</th><th>Catches</th></tr>
+  <tr><td><code>npm run typecheck</code></td><td>Type errors in app, config and tests — including wrong route paths (typed routes, Lesson 32)</td></tr>
+  <tr><td><code>npm run lint</code></td><td>Zero warnings allowed; e.g. a forgotten <code>await</code> (<code>no-floating-promises</code>)</td></tr>
+  <tr><td><code>npm run format:check</code></td><td>Prettier formatting</td></tr>
+  <tr><td><code>npm test</code></td><td>Unit tests and full-app journeys (Jest)</td></tr>
+  <tr><td><code>npm run build</code></td><td>Bundles the JavaScript as the release app would (<code>expo export</code>): finds module-resolution errors Jest cannot</td></tr>
+  <tr><td><code>npm run doctor</code></td><td>Native package versions that do not match the Expo SDK</td></tr>
+</table>
+<p>Definition of done (<a href="../../MobileApp/AI/Rules/testing.md">MobileApp/AI/Rules/testing.md</a>): <code>typecheck</code>,
+<code>lint</code>, <code>format:check</code>, <code>test</code> and <code>build</code> pass, <strong>and</strong> the manual checks for the changed
+behaviour were run on a device or emulator — or reported as <strong>not run</strong>. Never report a check you did not run
+(AGENTS.md rule 9).</p>
+
+<h2 id="jest">2. Jest on Node with jest-expo</h2>
+<p>Tests do not run on a phone. They run in <strong>Node</strong> on your PC, where there is no camera, no Android and no
+native modules. The <code>jest-expo</code> preset fills the gap: it compiles React Native code for Node and replaces Expo’s
+native modules with mocks.</p>
+<figure class="code">
+  <figcaption><a href="../../MobileApp/jest.config.js">MobileApp/jest.config.js</a> · lines 1–17</figcaption>
+<pre><code class="language-js">/**
+ * Jest runs through jest-expo, which mocks Expo native modules for a Node environment.
+ * Rules: MobileApp/AI/Rules/testing.md.
+ */
+/** @type {import('jest').Config} */
+module.exports = {
+  preset: 'jest-expo',
+  setupFilesAfterEnv: ['&lt;rootDir&gt;/src/test/setup.ts'],
+  moduleNameMapper: {
+    // Mirrors the `@/*` path in tsconfig.json (Metro reads tsconfig paths itself; Jest does not).
+    '^@/(.*)$': '&lt;rootDir&gt;/src/$1',
+  },
+  testMatch: ['&lt;rootDir&gt;/src/**/*.test.{ts,tsx}'],
+  testTimeout: 15000,
+  restoreMocks: true,
+  clearMocks: true,
+};</code></pre>
+  <div class="explain">
+    <p>The WebApp uses Vitest (Lesson 23); the MobileApp uses Jest, because that is what Expo supports. The ideas are
+    the same: <code>describe</code>, <code>it</code>, <code>expect</code>, mocks. <code>restoreMocks</code> and <code>clearMocks</code> undo spies
+    after every test, so no test leaks into the next — the “shared state” cause of flaky tests from Lesson 36.</p>
+  </div>
+</figure>
+
+<h3>Two layers of tests</h3>
+<table>
+  <tr><th>Layer</th><th>Where</th><th>Examples</th></tr>
+  <tr><td>Pure units</td><td>next to the source (<code>*.test.ts</code>)</td><td>review reducer, setup rules, start params, image file checks, error mapping, <code>httpClient</code> against a fake <code>fetch</code>, contrast, i18n key parity</td></tr>
+  <tr><td>Full-app journeys</td><td><code>src/test/journeys/*.test.tsx</code></td><td>sign-in/register/log-out, vocabulary, review with the leave guard, settings and backup, Google sign-in</td></tr>
+</table>
+
+<h2 id="async-rntl">3. React Native Testing Library 14 is async</h2>
+<p>React Native Testing Library (RNTL) is the mobile sibling of the Testing Library you used in Lesson 23. Version 14
+made <code>render</code>, <code>fireEvent</code> and <code>cleanup</code> <strong>return promises</strong>. Every call must be awaited.</p>
+<div class="compare">
+  <div class="bad">
+    <div class="label">Forgotten await</div>
+<pre><code class="language-tsx">fireEvent.press(screen.getByText('Save'));
+expect(await screen.findByText('Saved')).toBeOnTheScreen();</code></pre>
+  </div>
+  <div class="good">
+    <div class="label">Awaited</div>
+<pre><code class="language-tsx">await fireEvent.press(screen.getByText('Save'));
+expect(await screen.findByText('Saved')).toBeOnTheScreen();</code></pre>
+  </div>
+</div>
+<p>The symptom of the left version was strange: tests passed alone, but from the second test on, the screen stayed
+<strong>empty</strong>. An un-awaited call left an <code>act()</code> scope open, and the next test’s effects never ran. The clue was
+in the types: <code>fireEvent(...): Promise&lt;void&gt;</code>. Lint now reports a forgotten <code>await</code> as a floating promise.</p>
+
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/test/setup.ts">MobileApp/src/test/setup.ts</a> · lines 9–30</figcaption>
+<pre><code class="language-ts">// Full-app tests (src/test/journeys) load every module of a screen on its first render, which
+// can take longer than the 1 s default of findBy*/waitFor.
+const ASYNC_UTIL_TIMEOUT_MS = 5000;
+configure({ asyncUtilTimeout: ASYNC_UTIL_TIMEOUT_MS });
+
+// AsyncStorage is a native module; its package ships an in-memory mock for Jest.
+jest.mock('@react-native-async-storage/async-storage', () =&gt;
+  jest.requireActual&lt;typeof AsyncStorageMock&gt;(
+    '@react-native-async-storage/async-storage/jest/async-storage-mock',
+  ),
+);
+
+// mockApi (src/test/mockApi.ts) installs a fake XMLHttpRequest; put back what was there (Jest's
+// Node environment has none), so no test sees a fake left over from another one.
+const originalXMLHttpRequest = globalThis.XMLHttpRequest;
+
+afterEach(async () =&gt; {
+  globalThis.XMLHttpRequest = originalXMLHttpRequest;
+  // Unmount first: a language change under a mounted tree would update it outside act().
+  await cleanup();
+  await i18n.changeLanguage(DEFAULT_LANGUAGE);
+});</code></pre>
+  <div class="explain"><p>Every global a test can change is put back after it: the fake XHR, the mounted tree, the
+  language. <code>await cleanup()</code> comes first, so the language reset does not update a tree that is still mounted.</p></div>
+</figure>
+
+<h2 id="journeys">4. Whole-app journeys with a fake backend</h2>
+<p>A journey test renders the <strong>real</strong> app: root layout, providers, route guards, screens, hooks,
+<code>httpClient</code>, TanStack Query. Only the network is fake. This is the same strategy as the WebApp’s page tests
+(Lesson 23) and the backend’s journey test (Lesson 30).</p>
+
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/test/renderApp.tsx">MobileApp/src/test/renderApp.tsx</a> · lines 1–28</figcaption>
+<pre><code class="language-tsx">import { renderRouter, type RenderRouterResult } from 'expo-router/testing-library';
+
+/** Matches the `src` folder in a path, with either separator. */
+const SRC_SEGMENT = /[\\/]src[\\/]/;
+
+/**
+ * The real route tree, found from the running test file's path as Jest reports it. The working
+ * directory is not used: on Windows it can differ from Jest's paths in drive-letter case
+ * ("e:" vs "E:"), and Jest would then load the routes with a second copy of React
+ * ("Invalid hook call").
+ */
+function appDir(): string {
+  const testPath = expect.getState().testPath ?? '';
+  const match = SRC_SEGMENT.exec(testPath);
+  if (match === null) {
+    throw new Error(`renderApp must be called from a test under src/: ${testPath}`);
+  }
+  return `${testPath.slice(0, match.index)}/src/app`;
+}
+
+/**
+ * Renders the whole app (root layout, providers, route guards) at `initialUrl`, with the real
+ * routes. Combine with `mockApi` for the backend. React Native Testing Library 14 is async:
+ * await every `fireEvent`, or the next test starts inside an unfinished `act()`.
+ */
+export function renderApp(initialUrl = '/'): Promise&lt;RenderRouterResult&gt; {
+  return renderRouter(appDir(), { initialUrl });
+}</code></pre>
+  <div class="explain">
+    <p><code>renderRouter</code> from Expo Router loads the files in <code>src/app</code> as routes. The comment records a real
+    Windows trap: Git Bash reported the folder as <code>e:\…</code>, Jest used <code>E:\…</code>, Jest treated them as different
+    files, loaded React twice, and every hook failed with “Invalid hook call”. The fix builds the path from Jest’s own
+    test path. (Vitest in the WebApp hit the same drive-letter trap — Lesson 36.)</p>
+  </div>
+</figure>
+
+<h3>The fake API</h3>
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/test/mockApi.ts">MobileApp/src/test/mockApi.ts</a> · lines 88–105 and 203–218</figcaption>
+<pre><code class="language-ts">/**
+ * Replaces `fetch` and `XMLHttpRequest` with a fake backend. Handlers are tried in order; the
+ * first one returning a response wins; the defaults (above) come last. Unmatched requests get a
+ * 404 ROUTE_NOT_FOUND envelope, like the real API. Tests therefore exercise the real httpClient
+ * and hooks. `fetch` is restored by `restoreMocks` (jest.config.js); `XMLHttpRequest` (absent
+ * in Jest's Node environment) is removed again by src/test/setup.ts.
+ */
+export function mockApi(...handlers: MockHandler[]) {
+  const calls: MockRequest[] = [];
+
+  const answer = (request: MockRequest): MockResponse =&gt; {
+    calls.push(request);
+    for (const handler of [...handlers, ...defaults]) {
+      const response = handler(request);
+      if (response !== undefined) return response;
+    }
+    return NOT_MOCKED;
+  };
+  ...
+/** Matches one method + path (exact string or RegExp) and returns a fixed response. */
+export function route(
+  method: string,
+  path: string | RegExp,
+  response: MockResponse | ((request: MockRequest) =&gt; MockResponse),
+): MockHandler {
+  return (request) =&gt; {
+    const pathMatches = typeof path === 'string' ? request.path === path : path.test(request.path);
+    if (request.method !== method || !pathMatches) return undefined;
+    return typeof response === 'function' ? response(request) : response;
+  };
+}</code></pre>
+  <div class="explain"><p>Every request is recorded in <code>calls</code>, so a test can assert on what <strong>reached the
+  backend</strong>: method, path, JSON body, and <code>credentials</code>. Unknown routes answer like the real API (404 with an error
+  envelope), so a missing handler shows up as a clear error, not a hang.</p></div>
+</figure>
+
+<h3>A journey, start to finish</h3>
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/test/journeys/auth.test.tsx">MobileApp/src/test/journeys/auth.test.tsx</a> · lines 12–23 and 42–54</figcaption>
+<pre><code class="language-tsx">/** A backend whose session follows the auth calls the test makes. */
+function sessionBackend(initiallySignedIn: boolean): MockHandler[] {
+  let signedIn = initiallySignedIn;
+  return [
+    route('GET', '/auth/me', () =&gt; (signedIn ? ok(TEST_USER) : apiError(401, 'UNAUTHENTICATED'))),
+    route('POST', '/auth/login', (request) =&gt; {
+      const { password } = request.body as { password: string };
+      if (password !== PASSWORD) return apiError(401, 'INVALID_CREDENTIALS');
+      signedIn = true;
+      return ok(TEST_USER);
+    }),
+    ...
+describe('accounts', () =&gt; {
+  it('shows the sign-in screen to a signed-out visitor and Home after signing in', async () =&gt; {
+    const { calls } = mockApi(...sessionBackend(false));
+    await renderApp();
+
+    expect(await screen.findByRole('header', { name: t('auth.login.title') })).toBeOnTheScreen();
+    await fillCredentials(PASSWORD);
+    await fireEvent.press(screen.getByRole('button', { name: t('auth.login.submit') }));
+
+    expect(await screen.findByText(t('vocabulary.empty.title'))).toBeOnTheScreen();
+    // The session is the native cookie jar's job: every request asks fetch to send it.
+    expect(calls.every((call) =&gt; call.credentials === 'include')).toBe(true);
+  });</code></pre>
+  <div class="explain">
+    <p>The fake backend keeps a tiny state (<code>signedIn</code>), so the whole flow runs: <code>/auth/me</code> says 401 → the route
+    guard shows Sign in → login → <code>/auth/me</code> now says 200 → Home. Expected texts come from <code>t(...)</code> with real
+    keys, never hard-coded English, so a missing translation fails the test. This test is the one that caught the
+    <code>clearUserData</code> bug from Lesson 33.</p>
+  </div>
+</figure>
+
+<h2 id="traps">5. Three testing traps</h2>
+<h3>Trap 1: the icon is part of the button’s name</h3>
+<p>Paper puts the icon glyph <em>inside</em> the button, so the computed accessible name of a “Log out” button with an
+icon is “󰍃 Log out”. <code>getByRole('button', { name: 'Log out' })</code> finds nothing. TalkBack skips the glyph (it is
+marked hidden), so real users hear “Log out”. Tests therefore press icon buttons <strong>by their label text</strong>:</p>
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/test/journeys/google.test.tsx">MobileApp/src/test/journeys/google.test.tsx</a> · lines 45–46</figcaption>
+<pre><code class="language-tsx">// By its text: Paper puts the icon glyph into the button's accessible name.
+const googleButton = () =&gt; screen.getByText(t('auth.google.continue'));</code></pre>
+</figure>
+
+<h3>Trap 2: Node’s FormData is not React Native’s</h3>
+<p>Jest runs on Node, whose built-in <code>FormData</code> turns React Native’s <code>{ uri, name, type }</code> file part into the
+text <code>"[object Object]"</code>. Checking the uploaded body would test Node, not the app. So the test spies on
+<code>FormData.prototype.append</code> — the boundary the app owns:</p>
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/test/journeys/settings.test.tsx">MobileApp/src/test/journeys/settings.test.tsx</a> · lines 143–144 and 183–189</figcaption>
+<pre><code class="language-tsx">  it('imports a chosen file after confirmation and shows the report', async () =&gt; {
+    const append = jest.spyOn(FormData.prototype, 'append');
+    ...
+    // Jest runs on Node, whose FormData turns React Native's file part into text, so the part is
+    // checked where the app adds it.
+    expect(append).toHaveBeenCalledWith('file', {
+      uri: 'file:///cache/DocumentPicker/backup.json',
+      name: 'backup.json',
+      type: 'application/json',
+    });</code></pre>
+</figure>
+<p>The same file mocks the native modules it touches (<code>expo-sharing</code>, <code>expo-file-system</code>,
+<code>expo-document-picker</code>) at the top (lines 14–36), so the export and import flows run without a phone.</p>
+
+<h3>Trap 3: a <code>jest.mock</code> factory runs before your variables exist</h3>
+<p>Jest moves (“hoists”) <code>jest.mock(...)</code> calls above the imports, and the factory runs while the imports load. At
+that moment the test file’s own <code>const</code> variables are not assigned yet. The first Google test used
+<code>{ ...actual, get googleSignIn() { return mockGoogle } }</code>. A getter seems lazy — but Babel compiles the spread so the
+getter is <strong>called</strong> while the factory runs, before <code>mockGoogle</code> exists: “Cannot read properties of undefined”.
+The fix creates the fake inside the factory and reads it back from the mocked module:</p>
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/test/journeys/google.test.tsx">MobileApp/src/test/journeys/google.test.tsx</a> · lines 21–29</figcaption>
+<pre><code class="language-tsx">// The native library cannot run in Jest; the service around it has its own unit tests
+// (googleSignIn.test.ts). Here it stands in for Google's account picker.
+// The fake is created inside the factory: the factory runs during the imports, before any
+// variable of this file is assigned.
+jest.mock('@/features/auth/google/googleSignIn', () =&gt; ({
+  ...jest.requireActual&lt;object&gt;('@/features/auth/google/googleSignIn'),
+  googleSignIn: { available: true, requestIdToken: jest.fn() },
+}));
+const mockGoogle = googleSignIn as { available: boolean; requestIdToken: jest.Mock };</code></pre>
+</figure>
+
+<h3>Testing the leave guard</h3>
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/test/journeys/review.test.tsx">MobileApp/src/test/journeys/review.test.tsx</a> · lines 97–109</figcaption>
+<pre><code class="language-tsx">  it('asks before leaving a review that was not submitted', async () =&gt; {
+    const { calls } = mockApi(...reviewBackend());
+    await startRandomReview();
+
+    await act(() =&gt; {
+      router.back();
+    });
+    expect(await screen.findByText(t('review.session.leave.title'))).toBeOnTheScreen();
+    await fireEvent.press(screen.getByText(t('review.session.leave.ok')));
+
+    expect(await screen.findByText(t('review.setup.start'))).toBeOnTheScreen();
+    expect(calls.some((call) =&gt; call.path === '/review/submissions')).toBe(false);
+  });</code></pre>
+  <div class="explain"><p><code>router.back()</code> plays the role of the Android Back button. The test checks the dialog, the
+  screen after “Leave”, and — through <code>calls</code> — that nothing was submitted. This is the test that guards the
+  <code>usePreventRemove</code> fix from Lesson 32.</p></div>
+</figure>
+
+<h2 id="deps">6. Keeping Expo packages compatible</h2>
+<p>Each Expo SDK is tested with specific versions of React, React Native and every native module. A package that is
+newer than the SDK expects can install fine and still fail at build time or on the phone.</p>
+<ul>
+  <li><strong>Install with <code>npx expo install &lt;pkg&gt;</code></strong>, not <code>npm install</code>: it picks the version that matches the SDK.
+    It also fixed the first <code>npm install</code> error (an ERESOLVE on <code>react-dom@19.3.1</code>, which npm had chosen newer
+    than <code>react</code>).</li>
+  <li><strong>Check <code>package.json</code> after every install.</strong> <code>npx expo install … -- --save-dev</code> did not reach npm as
+    intended and put dev tools into <code>dependencies</code>; they were moved by hand.</li>
+  <li><strong>Run <code>npm run build</code>, not only tests.</strong> Jest once failed with “Cannot find module 'expo-asset' from
+    expo-font”: npm had nested <code>expo-asset</code> where <code>expo-font</code> could not find it, and the release bundle would
+    have failed the same way. <code>npx expo install expo-asset</code> made it a direct dependency.</li>
+  <li><strong><code>npm run doctor</code></strong> runs <code>expo-doctor</code>, which reports packages whose versions do not match the SDK.</li>
+  <li>Record each new package and the reason in <a href="../../MobileApp/AI/Rules/dependencies.md">MobileApp/AI/Rules/dependencies.md</a>.</li>
+</ul>
+
+<h2 id="build">7. Building the development app on Windows</h2>
+<p><code>npm run android:run</code> (<code>expo run:android</code>) generates <code>android/</code>, compiles Java/Kotlin and C++ (for
+<code>react-native-screens</code>, <code>react-native-worklets</code> and <code>react-native-reanimated</code>), installs the app on the
+emulator and starts Metro. On this Windows machine it failed twice before the first successful build on 2026-12-09.</p>
+
+<table>
+  <tr><th>#</th><th>Symptom</th><th>Cause (proven)</th><th>Workaround</th></tr>
+  <tr><td>1</td><td><code>ld.lld: error: undefined symbol: std::__ndk1::…</code></td>
+    <td>The Android SDK path contains a <strong>space</strong>, so CMake called the compiler by its 8.3 short name
+    <code>CLANG_~1.EXE</code> (= <code>clang++.exe</code>; <code>dir /x</code> shows it). clang decides C or C++ from its own file name; without
+    <code>++</code> it linked as C and skipped the C++ library.</td>
+    <td>A junction <code>C:\Android\Sdk</code> → the real SDK, and <code>sdk.dir=C:/Android/Sdk</code> in <code>android/local.properties</code></td></tr>
+  <tr><td>2</td><td><code>ninja: error: mkdir(…/reanimated.dir/E_/…): No such file or directory</code></td>
+    <td>The object path contains the project path twice and passes <strong>260 characters</strong>; the SDK’s ninja 1.10.2 cannot
+    use long paths even when Windows allows them</td>
+    <td>Windows long paths on (<code>LongPathsEnabled=1</code>, admin), plus CMake 3.31.6 with ninja 1.12.1 in a path without
+    spaces, set with <code>cmake.dir=…</code> in <code>android/local.properties</code></td></tr>
+</table>
+
+<div class="callout warn">
+  <span class="callout-title">Generated folders forget your fixes</span>
+  <code>android/</code> is generated and git-ignored. After <code>npx expo prebuild --clean</code>, write both
+  <code>local.properties</code> lines again. Remove the junction with <code>rmdir C:\Android\Sdk</code> — never <code>rmdir /s</code>, which would
+  delete the real SDK through the junction.
+</div>
+
+<div class="callout tip">
+  <span class="callout-title">Lessons from the build</span>
+  <ul>
+    <li>Windows short names can change a program’s <em>behaviour</em>, not only its path.</li>
+    <li>Long paths need two things: the Windows switch <em>and</em> a tool built to use long paths.</li>
+    <li><code>expo run:android</code> builds only the connected device’s CPU type (x86 for the emulator). A phone needs arm64:
+      <code>gradlew app:assembleDebug -PreactNativeArchitectures=arm64-v8a,x86</code> in <code>android/</code>.</li>
+    <li>The debug app loads JavaScript from Metro on port 8081: on a phone run <code>adb reverse tcp:8081 tcp:8081</code>.</li>
+  </ul>
+</div>
+
+<h3>The manual checklist — and what is still open</h3>
+<p>Some things only a real device can show: the camera, the share sheet, whether the cookie survives killing the
+app. <a href="../../MobileApp/AI/Rules/testing.md">testing.md</a> has an 11-step checklist (backend stopped, register, photo
+from camera and library, search, edit/delete, review with Back, language, backup round trip, kill and reopen, log out,
+Google). Each step needs evidence (a screenshot or a log); a step without evidence is <strong>NOT RUN</strong>.</p>
+<table>
+  <tr><th>Area</th><th>Status in the docs</th></tr>
+  <tr><td>Development build on the emulator</td><td>Works (2026-12-09); the Google button shows</td></tr>
+  <tr><td>Camera / library picking, upload and display</td><td>Not proven yet (steps 3, 5)</td></tr>
+  <tr><td>Share sheet, document picker, backup round trip</td><td>Not proven yet (step 8)</td></tr>
+  <tr><td>Cookie survives killing the app</td><td>Not proven yet (step 9)</td></tr>
+  <tr><td>A real Google sign-in</td><td>Not run yet (step 11)</td></tr>
+  <tr><td>iOS</td><td>Not built or run (needs macOS); every iOS check is NOT RUN</td></tr>
+</table>
+<p>This honesty matters: green Jest tests prove the code paths with mocked native modules, not that the phone behaves
+the same. Report the gap instead of hiding it.</p>
+
+<h2 id="mistakes">Common mistakes</h2>
+<table>
+  <tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr>
+  <tr><td>Tests pass alone; from the second test on the screen is empty</td><td>Un-awaited <code>render</code>/<code>fireEvent</code>/<code>cleanup</code> (RNTL 14)</td><td><code>await</code> every call; <code>await cleanup()</code> in setup</td></tr>
+  <tr><td>“Invalid hook call” in every journey</td><td>Route folder resolved with a different drive-letter case: two copies of React</td><td>Build the path from <code>expect.getState().testPath</code></td></tr>
+  <tr><td><code>getByRole('button', { name: 'Log out' })</code> finds nothing</td><td>Paper’s icon glyph is part of the name</td><td>Press icon buttons by their label text</td></tr>
+  <tr><td>Uploaded file part shows as <code>[object Object]</code></td><td>Node’s <code>FormData</code></td><td>Spy on <code>FormData.prototype.append</code></td></tr>
+  <tr><td>“Cannot read properties of undefined” inside a <code>jest.mock</code> factory</td><td>The factory runs before file variables are assigned</td><td>Create the fake inside the factory</td></tr>
+  <tr><td>“Cannot find module 'expo-asset'”</td><td>Package nested under <code>expo/node_modules</code></td><td><code>npx expo install expo-asset</code></td></tr>
+  <tr><td>A test about a missing client ID got a token</td><td>A default parameter (<code>webClientId = WEB_CLIENT_ID</code>) cannot express “explicitly undefined”</td><td>No default; every call passes the value</td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> In <code>MobileApp/</code>, run <code>npm run typecheck</code>, <code>npm run lint</code> and <code>npm test</code>
+      from PowerShell or the VS Code terminal. Write down how many test files and tests passed.</li>
+    <li><span class="task-level">Easy</span> Run one file only: <code>npx jest src/test/journeys/auth</code>. How long does the first test
+      take compared with the others? (Why: the first render loads every module.)</li>
+    <li><span class="task-level">Medium</span> In <code>auth.test.tsx</code>, remove one <code>await</code> before a <code>fireEvent</code>. Run
+      <code>npm run lint</code>, then the test file. Which tool tells you first, and what does it say? Restore it.</li>
+    <li><span class="task-level">Medium</span> Write a new journey test in a scratch copy of <code>auth.test.tsx</code>: the backend answers
+      <code>/auth/login</code> with <code>apiError(500, 'INTERNAL_ERROR')</code>. What should the screen show? Use
+      <code>t('errors.INTERNAL_ERROR')</code> for the expected text (the key is in <code>src/i18n/locales/en/errors.json</code>).</li>
+    <li><span class="task-level">Challenge</span> Run <code>npm run build</code> and look at <code>dist/</code>. Then run <code>npm run doctor</code>.
+      Explain in two sentences why <code>build</code> can fail when every Jest test passes.</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>Tests pass one by one, but in a full run the second test renders an empty screen. What do you check first?</summary>
+    <p>Un-awaited <code>render</code>, <code>fireEvent</code> or <code>cleanup</code>. In RNTL 14 they return promises; a forgotten
+    <code>await</code> leaves an <code>act()</code> scope open and the next test’s effects never run.</p></details>
+  <details><summary>What is real and what is fake in a journey test?</summary>
+    <p>Real: routes, layouts, providers, screens, hooks, <code>httpClient</code>, TanStack Query, i18n. Fake: the network
+    (<code>fetch</code> and <code>XMLHttpRequest</code> via <code>mockApi</code>) and native modules (mocked by <code>jest-expo</code> or in the test file).</p></details>
+  <details><summary>Why does the import test spy on <code>FormData.prototype.append</code> instead of reading the request body?</summary>
+    <p>Jest runs on Node, whose <code>FormData</code> turns React Native’s <code>{ uri, name, type }</code> part into text. The app’s
+    own boundary is the <code>append</code> call, so that is what the test checks.</p></details>
+  <details><summary>Why install packages with <code>npx expo install</code>?</summary>
+    <p>It installs the version that matches the project’s Expo SDK. Plain <code>npm install</code> may choose a newer version
+    that the SDK does not support.</p></details>
+  <details><summary>The Android build fails with <code>undefined symbol: std::__ndk1::…</code>. What is the cause on this machine?</summary>
+    <p>A space in the Android SDK path made CMake call clang by its 8.3 short name without <code>++</code>, so clang linked as C
+    and skipped libc++. A junction to a path without spaces fixed it.</p></details>
+  <details><summary>All Jest tests pass. May you report “the camera upload works”?</summary>
+    <p>No. Jest uses mocked native modules. The camera, upload and display are proven only by running the manual
+    checklist on a device with evidence; until then, report them as not run.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>Done = <code>typecheck</code>, <code>lint</code>, <code>format:check</code>, <code>test</code>, <code>build</code> pass, plus device checks run or reported as not run.</li>
+    <li>Jest + <code>jest-expo</code> runs React Native code on Node; RNTL 14 must be awaited everywhere.</li>
+    <li>Journey tests render the real route tree with <code>renderApp</code> and a fake backend from <code>mockApi</code>, and assert on
+      what reached the backend.</li>
+    <li>Query by label text for icon buttons, spy on <code>FormData.append</code>, create mocks inside <code>jest.mock</code> factories.</li>
+    <li><code>npx expo install</code>, <code>npm run build</code> and <code>npm run doctor</code> keep packages compatible.</li>
+    <li>On Windows, the dev build needed a space-free SDK path and long-path-capable CMake/ninja; several device checks are still open.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

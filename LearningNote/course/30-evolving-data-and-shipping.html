@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>30 · Changing live data and shipping quality — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="30-evolving-data-and-shipping">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part D · Advanced full-stack · Lesson 30</p>
+  <h1>Changing live data and shipping quality</h1>
+  <p class="meta"><span class="badge advanced">Advanced</span><span>⏱ about 50 minutes</span><span>Needs Lessons 07, 10, 18 and 29</span></p>
+  <p class="lead">Writing a feature on an empty database is easy. Real apps already have users, rows and backup files
+  that must keep working after your change. And “it works on my machine” is not the finish line: the app must be
+  small, fast, correct in a real browser, and documented. This lesson covers both halves of growing up as a developer.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>How to add a required field to a table that already has rows, without breaking anything.</li>
+    <li>How to write a data migration (backfill) that never overwrites user data.</li>
+    <li>Why PATCH must treat “absent” and “empty” differently.</li>
+    <li>How to keep a closed list (word classes) in one place, and ask “what does this field reveal?”.</li>
+    <li>How code splitting and vendor chunks make the WebApp smaller and better cached.</li>
+    <li>What “done” means in this project: every check, a journey test, a real browser, true documentation.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="nullable">1. A new column on a table with rows: nullable first</h2>
+<p>The <em>word class</em> (noun, verb, …) became required for every word. But the <code>vocabularies</code> table already had
+rows with no word class. If the migration said <code>NOT NULL</code>, PostgreSQL would refuse it: existing rows would break the
+rule the moment it is added.</p>
+
+<div class="analogy">
+  A school adds “blood type” to its student form. New students must fill it in. But you cannot expel every current
+  student because their old form has an empty box. The <em>form</em> (the API) is strict for new entries; the
+  <em>filing cabinet</em> (the database) accepts old cards with the box empty.
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/prisma/migrations/20261207120000_add_word_class_and_ipa/migration.sql">Backend/prisma/migrations/20261207120000_add_word_class_and_ipa/migration.sql</a> · lines 1–5</figcaption>
+<pre><code class="language-sql">-- AlterTable
+-- Both columns are nullable so rows created before this migration stay valid (no backfill).
+-- The API requires word_class on create/update; the database does not.
+ALTER TABLE "vocabularies" ADD COLUMN "word_class" VARCHAR(20),
+ADD COLUMN "ipa" VARCHAR(100);</code></pre>
+  <div class="explain"><p>The <strong>schema fits the data that exists</strong>; the <strong>API is stricter</strong> for new data. Old
+  rows show no word class until someone edits them. The rule “required on create” lives in the Zod schema (section 3).</p></div>
+</figure>
+
+<div class="callout note">
+  <span class="callout-title">The general recipe</span>
+  To make a column required on a live database: (1) add it nullable, (2) backfill old rows, (3) require it in the API,
+  (4) only when every row has a value, consider adding <code>NOT NULL</code> in a later migration. This project stopped at
+  step 3 on purpose: user-created words before the change have no safe default.
+</div>
+
+<h2 id="backfill">2. A backfill that never overwrites</h2>
+<p>A <strong>data migration</strong> changes rows, not the table structure. It runs once, on databases you do not control
+(every developer’s, every future install). It must be safe whatever data it finds. This one gives the 13 sample words
+from <code>npm run db:seed</code> their word class and IPA:</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/prisma/migrations/20261207130000_backfill_sample_word_class_and_ipa/migration.sql">Backend/prisma/migrations/20261207130000_backfill_sample_word_class_and_ipa/migration.sql</a> · lines 4–32</figcaption>
+<pre><code class="language-sql">-- Data-only and safe to run anywhere:
+-- - rows are matched on word AND Vietnamese meaning, so a word you added yourself is not touched
+--   unless it is identical to a sample word;
+-- - only rows with both columns still empty are updated, so nothing a user entered is overwritten;
+-- - on a clean install the table is empty and this updates nothing;
+-- - updated_at is left alone: this is not a user edit.
+-- Keep the values in step with SEED_WORDS in prisma/seed.ts.
+UPDATE "vocabularies" AS v
+SET "word_class" = s."word_class", "ipa" = s."ipa"
+FROM (
+  VALUES
+    ('apple', 'quả táo', 'noun', '/ˈæp.əl/'),
+    ('borrow', 'mượn, vay', 'verb', '/ˈbɒr.əʊ/'),
+    ...
+    ('bank', 'ngân hàng', 'noun', '/bæŋk/'),
+    ('bank', 'bờ (sông, hồ)', 'noun', '/bæŋk/')
+) AS s("word", "vietnamese_meaning", "word_class", "ipa")
+WHERE v."word" = s."word"
+  AND v."vietnamese_meaning" = s."vietnamese_meaning"
+  AND v."word_class" IS NULL
+  AND v."ipa" IS NULL;</code></pre>
+  <div class="explain">
+    <p><code>UPDATE … FROM (VALUES …)</code> joins the table with an inline list of rows. Each line of the <code>WHERE</code> is a
+    safety guard: match on word <strong>and</strong> meaning (your own “run” with another meaning is not touched), and only
+    where <strong>both</strong> columns are still empty (anything you typed is never overwritten).</p>
+  </div>
+</figure>
+
+<h2 id="patch">3. PATCH: “not sent” is a value too</h2>
+<p>A PATCH request changes only the fields it carries. For an optional field like <code>ipa</code>, there are three
+different intentions:</p>
+<table>
+  <tr><th>Request body</th><th>Meaning</th><th>Result</th></tr>
+  <tr><td><code>{ "englishMeaning": "…" }</code></td><td>“I did not touch the IPA”</td><td><code>ipa</code> unchanged</td></tr>
+  <tr><td><code>{ "ipa": "" }</code> or <code>{ "ipa": null }</code></td><td>“Clear the IPA”</td><td><code>ipa</code> becomes <code>NULL</code></td></tr>
+  <tr><td><code>{ "ipa": "/bæŋk/" }</code></td><td>“Set the IPA”</td><td><code>ipa</code> = <code>/bæŋk/</code></td></tr>
+</table>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/vocabulary/vocabulary.schemas.ts">Backend/src/modules/vocabulary/vocabulary.schemas.ts</a> · lines 30–57</figcaption>
+<pre><code class="language-ts">export const ipa = z
+  .string()
+  .trim()
+  .max(VOCABULARY_LIMITS.ipaMax)
+  .nullish()
+  .transform((value) =&gt; (value === undefined || value === null || value === '' ? null : value));
+...
+export const updateVocabularyBodySchema = z
+  .object({
+    ...vocabularyTextFields,
+    wordClass,
+    // Unlike create, an absent `ipa` must stay absent (not become null) or PATCH would clear it.
+    ipa: z
+      .string()
+      .trim()
+      .max(VOCABULARY_LIMITS.ipaMax)
+      .nullable()
+      .transform((value) =&gt; (value === '' ? null : value)),
+  })
+  .partial()
+  // `partial()` omits absent keys from the output (JSON cannot carry `undefined`).
+  .refine((value) =&gt; Object.keys(value).length &gt; 0, {
+    error: 'Provide at least one of: word, vietnameseMeaning, englishMeaning, wordClass, ipa',
+  });</code></pre>
+  <div class="explain"><p>On <strong>create</strong>, an absent IPA means “none” → <code>null</code>. On <strong>update</strong>, the
+  create schema’s transform would turn “absent” into <code>null</code>, and every edit of another field would silently erase
+  the IPA. So the update schema uses its own <code>ipa</code> rule, and <code>.partial()</code> keeps absent keys absent.</p></div>
+</figure>
+
+<h2 id="closed-list">4. One list, and what a field reveals</h2>
+<h3>A closed list lives in one place per project</h3>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/config/constants.ts">Backend/src/config/constants.ts</a> · lines 34–52</figcaption>
+<pre><code class="language-ts">export const WORD_CLASSES = [
+  'noun',
+  'verb',
+  ...
+  'phrasal_verb',
+  'idiom',
+] as const;
+export type WordClass = (typeof WORD_CLASSES)[number];
+
+/** Narrows a stored string: rows written by a newer/older app may hold a value not in the list. */
+export function toWordClass(value: string | null): WordClass | null {
+  return WORD_CLASSES.find((wordClass) =&gt; wordClass === value) ?? null;
+}</code></pre>
+  <div class="explain">
+    <p><code>as const</code> makes the array a list of literal types, and <code>(typeof WORD_CLASSES)[number]</code> turns it into the
+    union <code>'noun' | 'verb' | …</code> (Lesson 04). The Zod enum (<code>z.enum(WORD_CLASSES)</code>), the type and the backup schema
+    all derive from it. <code>toWordClass</code> protects the other direction: a database string is narrowed, never trusted.</p>
+    <p>The WebApp and the MobileApp each keep a mirrored copy in their own <code>config/constants.ts</code>, because the three
+    projects share no code (AGENTS.md). Each client then has one list, used by its form select, its schema and the shared
+    <a href="../../WebApp/src/shared/components/WordClassTag.tsx">WordClassTag</a> component.</p>
+  </div>
+</figure>
+
+<h3>Ask: what does this field give away?</h3>
+<p>The review question shows the word class as a clue — but not the IPA, because the pronunciation would reveal the
+word. This is the same idea as Lesson 24’s “hide data by construction”: the question type simply has no field for it.</p>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/review/review.mapper.ts">Backend/src/modules/review/review.mapper.ts</a> · lines 9–21</figcaption>
+<pre><code class="language-ts">/**
+ * A question in a review session. There is deliberately NO `word` field: the English word stays
+ * hidden until the session is submitted, by construction rather than by UI discipline.
+ */
+export interface ReviewQuestionDto {
+  id: string;
+  vietnameseMeaning: string;
+  englishMeaning: string;
+  /** A clue that does not give the word away. `ipa` is deliberately not sent (it would). */
+  wordClass: WordClass | null;
+  image: string | null;
+  isNew: boolean;
+}</code></pre>
+</figure>
+
+<div class="callout tip">
+  <span class="callout-title">Old backups keep importing</span>
+  The backup format stayed at version 1: <code>wordClass</code> and <code>ipa</code> are optional on import
+  (<a href="../../Backend/src/modules/backup/backupSchema.v1.ts">backupSchema.v1.ts</a> line 69), so a file exported before this
+  change still imports, with empty word classes (Lesson 29).
+</div>
+
+<h2 id="splitting">5. Shipping: a smaller, better-cached WebApp</h2>
+<p>Before Phase 9, the production build was <strong>one 1.94 MB JavaScript file</strong>: every page and every library. A
+visitor downloaded the Settings page code just to see Home, and any one-line change forced everyone to download it all
+again. Two techniques fixed it: <strong>route-level code splitting</strong> and <strong>vendor chunks</strong>. After the change,
+the entry file was about 17 KB and each page 1–7 KB.</p>
+
+<div class="example">
+  <div class="example-title">Example — the idea behind <code>React.lazy</code></div>
+<pre><code class="language-tsx">import { lazy, Suspense } from 'react';
+
+// The import() call is a split point: SettingsPage becomes its own file,
+// downloaded only the first time it renders.
+const SettingsPage = lazy(() =&gt; import('./SettingsPage.tsx'));
+
+function App() {
+  return (
+    &lt;Suspense fallback={&lt;p&gt;Loading…&lt;/p&gt;}&gt;
+      &lt;SettingsPage /&gt;
+    &lt;/Suspense&gt;
+  );
+}</code></pre>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/app/lazyPage.ts">WebApp/src/app/lazyPage.ts</a> · lines 3–15, used in <a href="../../WebApp/src/app/AppRoutes.tsx">AppRoutes.tsx</a> line 16</figcaption>
+<pre><code class="language-ts">/**
+ * `React.lazy` for our named page exports (`export function HomePage`), so every route is its
+ * own chunk and the first load only downloads the page that is opened.
+ *
+ * `load` must be an inline `() =&gt; import('…')`: that literal import is what tells the bundler
+ * where to split.
+ */
+export function lazyPage&lt;Name extends string&gt;(
+  load: () =&gt; Promise&lt;Record&lt;Name, ComponentType&gt;&gt;,
+  name: Name,
+): LazyExoticComponent&lt;ComponentType&gt; {
+  return lazy(async () =&gt; ({ default: (await load())[name] }));
+}
+
+// AppRoutes.tsx
+const HomePage = lazyPage(() =&gt; import('@/features/home/pages/HomePage.tsx'), 'HomePage');</code></pre>
+  <div class="explain"><p><code>React.lazy</code> expects a <code>default</code> export; this project uses named exports, so the helper
+  picks the named one. The generic <code>Name</code> makes a typo in <code>'HomePage'</code> a compile error.</p></div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/vite.config.ts">WebApp/vite.config.ts</a> · lines 16–25 and 41–47</figcaption>
+<pre><code class="language-ts">const VENDOR_CHUNK_GROUPS = [
+  { name: 'react', test: packagesPattern('react|react-dom|react-router|scheduler'), priority: 40 },
+  {
+    name: 'antd',
+    test: packagesPattern('antd|@ant-design|@rc-component|rc-[^/]+|dayjs'),
+    priority: 30,
+  },
+  { name: 'refine', test: packagesPattern('@refinedev|@tanstack'), priority: 20 },
+  { name: 'vendor', test: /\/node_modules\//, priority: 10 },
+];
+...
+    build: {
+      rolldownOptions: {
+        output: {
+          // Libraries change far less often than app code, so they get their own long-cached
+          // chunks; pages are split per route by React.lazy (src/app/lazyPage.ts).
+          codeSplitting: { groups: VENDOR_CHUNK_GROUPS },</code></pre>
+  <div class="explain"><p>Built file names contain a hash of their content. If you change one translation, only the
+  files that contain it get a new name; the big <code>antd-*.js</code> keeps its name, so browsers keep their cached copy.</p></div>
+</figure>
+
+<h3>Where to put <code>Suspense</code>, and the CSS reset</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/app/AppLayout.tsx">WebApp/src/app/AppLayout.tsx</a> · lines 51–69</figcaption>
+<pre><code class="language-tsx">/**
+ * The frame around every page: Refine's sider menu (a drawer on phones), the phone header, and
+ * a Suspense boundary for lazily loaded pages, placed inside the layout so the menu stays
+ * visible while a page loads.
+ */
+export function AppLayout() {
+  const isPhone = useIsPhoneLayout();
+
+  return (
+    &lt;ThemedLayout Header={MobileHeader}&gt;
+      ...
+        &lt;Suspense fallback={&lt;PageLoading /&gt;}&gt;
+          &lt;Outlet /&gt;
+        &lt;/Suspense&gt;
+      ...
+    &lt;/ThemedLayout&gt;
+  );
+}</code></pre>
+  <div class="explain"><p>A <code>Suspense</code> boundary <em>around</em> the layout would blank the whole screen, menu included,
+  every time a page loads. Inside the layout, only the content area shows a skeleton. Separately,
+  <a href="../../WebApp/src/main.tsx">main.tsx</a> line 5 imports <code>antd/dist/reset.css</code>: without a reset, the browser’s
+  default 8px body margin drew a white frame around the app.</p></div>
+</figure>
+
+<h2 id="done">6. What “done” means here</h2>
+<p>A change is not finished when the code compiles. The project’s definition of done (in
+<a href="../../AGENTS.md">AGENTS.md</a>, section Commands):</p>
+<table>
+  <tr><th>Check</th><th>Command (in each affected project)</th><th>What it catches</th></tr>
+  <tr><td>Type check</td><td><code>npm run typecheck</code></td><td>Wrong types, missing translations (typed keys)</td></tr>
+  <tr><td>Lint (zero warnings)</td><td><code>npm run lint</code></td><td>Floating promises, unsafe <code>any</code>, bad patterns</td></tr>
+  <tr><td>Format</td><td><code>npm run format:check</code></td><td>Style drift</td></tr>
+  <tr><td>Unit and page tests</td><td><code>npm test</code></td><td>Broken rules and UI behaviour</td></tr>
+  <tr><td>Build</td><td><code>npm run build</code></td><td>Bundling problems, chunk sizes</td></tr>
+  <tr><td>Integration tests</td><td><code>npm run test:integration</code> (Backend, PostgreSQL running)</td><td>The real HTTP API on a real database</td></tr>
+  <tr><td>Device / browser check</td><td>Manual, or reported as not run</td><td>Layout, real cookies, real camera</td></tr>
+</table>
+
+<h3>The journey test</h3>
+<p>Each feature has its own tests. One more test proves the features <em>fit together</em>, using only HTTP, like the
+WebApp does:</p>
+<figure class="code">
+  <figcaption><a href="../../Backend/tests/integration/journey.int.test.ts">Backend/tests/integration/journey.int.test.ts</a> · lines 13–19 and the test names</figcaption>
+<pre><code class="language-ts">/**
+ * One user journey across every module, through HTTP only (as the WebApp uses the API):
+ * add words with an image → change settings → review → statistics → export → wipe → import.
+ * The per-feature files test each rule; this file proves the features fit together.
+ * The steps share state on purpose and run in order.
+ */
+describe('user journey across all features', () =&gt; {
+  it('1. adds words (one with an image) and finds them by search', ...
+  it('2. changes the group size, which regroups the review options', ...
+  it('3. reviews a group without seeing the words, and statistics update once', ...
+  it('4. shows the review on the dashboard and in Most Mistaken', ...
+  it('5. exports, survives a full wipe, and imports everything back', ...
+  it('6. treats a second import of the same file as duplicates only', ...</code></pre>
+</figure>
+
+<h3>Real browsers, and documentation that stays true</h3>
+<ul>
+  <li><strong>jsdom is not a browser.</strong> It has no layout. A headless browser with phone emulation found that Refine’s
+    floating menu button covered the first card of every page on phones; the fix is the phone-only header in
+    <a href="../../WebApp/src/app/AppLayout.tsx">AppLayout.tsx</a> (lines 17–40). The cause was found by reading Refine’s source in
+    <code>node_modules</code> (Lesson 36).</li>
+  <li><strong>Docs are part of the change.</strong> AGENTS.md requires the feature docs (<code>AI/Features/*.md</code>) to be updated
+    in the same change as a rule change, and the <a href="../README.md">learning notes</a> to be updated when a change
+    teaches something new (a technique, a non-obvious bug, a workaround).</li>
+</ul>
+
+<h2 id="mistakes">Common mistakes</h2>
+<table>
+  <tr><th>Trap or symptom</th><th>What goes wrong</th><th>What this project did</th></tr>
+  <tr><td>New column <code>NOT NULL</code> on a table with rows</td><td>The migration fails on any existing database</td><td>Nullable column, required by the API for new words</td></tr>
+  <tr><td>Treating “absent” and “empty” the same on PATCH</td><td>Editing a meaning erases the IPA</td><td>Absent stays absent; <code>""</code> clears</td></tr>
+  <tr><td>Backfilling by word only</td><td>A user’s own word with another meaning is overwritten</td><td>Match word + meaning, only where both columns are <code>NULL</code></td></tr>
+  <tr><td>Sending IPA in review questions</td><td>The pronunciation gives the answer away</td><td>Questions carry the word class only</td></tr>
+  <tr><td>Build warned about a 1.94 MB file</td><td>Everything in one bundle</td><td>Lazy pages + vendor chunks</td></tr>
+  <tr><td>After splitting, one page test failed only in the full run</td><td><code>findBy*</code> waits 1 s by default; the page module now loads lazily</td><td><code>configure({ asyncUtilTimeout: 5_000 })</code> in <a href="../../WebApp/src/test/setup.ts">setup.ts</a></td></tr>
+  <tr><td>A white 8px frame around the app</td><td>No CSS reset</td><td>Import <code>antd/dist/reset.css</code></td></tr>
+  <tr><td>A doc link pointed to a missing heading</td><td>Anchors change when headings change</td><td>A link-check script over all Markdown files</td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> Add a word with the IPA left blank, then edit only its meaning. In DevTools →
+      Network, is <code>ipa</code> in the PATCH body? Now clear the IPA field and save. What does the body contain?</li>
+    <li><span class="task-level">Easy</span> In <code>WebApp</code>, run <code>npm run build</code> and look at the list of files in
+      <code>dist/assets</code>. Find the <code>antd</code>, <code>react</code> and page chunks and note their sizes.</li>
+    <li><span class="task-level">Medium</span> Change one English translation text and build again. Which file names changed,
+      and which stayed the same (and stay cached in users’ browsers)?</li>
+    <li><span class="task-level">Medium</span> Read the backfill migration. Write down what would happen if you removed
+      <code>AND v."ipa" IS NULL</code> and a user had already typed an IPA for “apple”.</li>
+    <li><span class="task-level">Challenge</span> Run the whole definition of done for <code>Backend</code> (typecheck, lint,
+      format:check, test, build, test:integration). Time each step. Which one is slowest, and why do you think it is still
+      worth running before every commit?</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>Why is <code>word_class</code> nullable in the database although the API requires it?</summary>
+    <p>Rows created before the change have no word class. A <code>NOT NULL</code> column would fail the migration on every
+    existing database. The API enforces the rule for new and edited words.</p></details>
+  <details><summary>Why does the update schema define <code>ipa</code> differently from the create schema?</summary>
+    <p>The create rule turns “absent” into <code>null</code>. On PATCH that would clear the IPA whenever another field is edited.
+    The update rule keeps absent keys absent and turns only <code>""</code> into <code>null</code>.</p></details>
+  <details><summary>Why is the IPA not part of a review question?</summary>
+    <p>It reveals the answer: the pronunciation tells you the word. The question DTO has no field for it, so it cannot be
+    sent by mistake.</p></details>
+  <details><summary>What do vendor chunks gain you if the total download size is the same on the first visit?</summary>
+    <p>Caching. Libraries change rarely, so their file names (content hashes) stay the same across deployments, and
+    returning users download only the small app chunks that changed.</p></details>
+  <details><summary>All unit tests pass. Why run the journey test too?</summary>
+    <p>Unit and feature tests check each rule alone. The journey proves the features work together over HTTP — for example,
+    that a review’s statistics survive an export, a wipe and an import.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>Fit the schema to the data that exists (nullable first); make the API strict for new data.</li>
+    <li>Data migrations run on data you do not control: match narrowly, never overwrite, leave <code>updated_at</code> alone.</li>
+    <li>In PATCH, “not sent” is a value. Keep closed lists in one place and ask what each field reveals.</li>
+    <li>Split by route with <code>React.lazy</code>, group libraries into cached vendor chunks, put <code>Suspense</code> inside the layout.</li>
+    <li>Done = typecheck, lint, format, tests, build, integration and journey tests, a real browser check, and true docs.</li>
+    <li>More detail: <a href="../phase-09-shipping-quality.md">phase-09-shipping-quality.md</a> and
+      <a href="../phase-09b-word-class-and-ipa.md">phase-09b-word-class-and-ipa.md</a>.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

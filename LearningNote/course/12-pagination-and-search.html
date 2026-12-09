@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>12 · Pagination, sorting and search — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="12-pagination-and-search">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part B · Backend · Lesson 12</p>
+  <h1>Pagination, sorting and search</h1>
+  <p class="meta"><span class="badge intermediate">Intermediate</span><span>⏱ about 40 minutes</span><span>Needs: Lessons 06, 07, 09, 10</span></p>
+  <p class="lead">A list endpoint looks simple: “give me the words”. With 5,000 words it must answer in pages, in a stable
+  order, and find “ngân” when the user types “NGÂN”. This lesson follows <code>GET /api/v1/vocabularies?page=2&amp;q=bank</code>
+  from the query string to SQL and back to the search box in the browser.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>Why APIs paginate, and how a 1-based <code>page</code> becomes SQL <code>OFFSET</code>/<code>LIMIT</code> (Prisma <code>skip</code>/<code>take</code>).</li>
+    <li>Why every sorted list needs a <strong>tie-breaker</strong> to be deterministic.</li>
+    <li>How to let clients choose a sort field safely (a <strong>whitelist</strong>).</li>
+    <li>Case-insensitive search with <code>ILIKE</code>, and why <code>%</code> and <code>_</code> must be escaped.</li>
+    <li>How the WebApp debounces typing, keeps the search in the URL, and highlights matches.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="why">1. Why paginate?</h2>
+<p>Sending every row at once is slow for the database, the network and the browser. <strong>Pagination</strong> splits a
+list into pages. The client asks for one page; the server also says how many rows exist in total, so the client can
+draw “page 2 of 7”.</p>
+
+<div class="analogy">
+  A library catalogue. You do not carry home every card in the drawer; you look at 20 cards, and a label on the drawer
+  says “143 cards”. If the cards are not kept in a fixed order, the next 20 you look at may repeat some or skip others.
+</div>
+
+<p>English Helper uses <strong>1-based pages</strong>: <code>?page=1&amp;pageSize=20</code> is the first 20 rows. The answer carries
+the numbers in <code>meta</code>:</p>
+<pre><code class="language-json">{
+  "data": [ { "id": "…", "word": "bank", … }, … ],
+  "meta": { "page": 2, "pageSize": 20, "total": 41 }
+}</code></pre>
+
+<h2 id="skip-take">2. From page number to SQL</h2>
+<p>SQL skips rows with <code>OFFSET</code> and limits the count with <code>LIMIT</code>. Page 3 with 20 per page means “skip 40,
+take 20”.</p>
+
+<div class="example">
+  <div class="example-title">Example — the arithmetic, in Node</div>
+<pre><code class="language-js">function toSkipTake(page, pageSize) {
+  return { skip: (page - 1) * pageSize, take: pageSize };
+}
+console.log(toSkipTake(1, 20)); // { skip: 0, take: 20 }
+console.log(toSkipTake(3, 20)); // { skip: 40, take: 20 }
+
+const all = Array.from({ length: 45 }, (_, i) =&gt; `word${i + 1}`);
+const { skip, take } = toSkipTake(3, 20);
+console.log(all.slice(skip, skip + take)); // word41 … word45 (the last page is short)</code></pre>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/shared/http/pagination.ts">Backend/src/shared/http/pagination.ts</a> · lines 5–23</figcaption>
+<pre><code class="language-ts">/** `?page=1&amp;pageSize=20` (1-based). Query values arrive as strings, hence `coerce`. */
+export const paginationQueryShape = {
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(MAX_PAGE_SIZE).default(DEFAULT_PAGE_SIZE),
+};
+
+export interface PageRequest {
+  page: number;
+  pageSize: number;
+}
+
+export interface PageMeta extends PageRequest {
+  total: number;
+}
+
+/** Translates a 1-based page into Prisma's `skip`/`take`. */
+export function toSkipTake({ page, pageSize }: PageRequest): { skip: number; take: number } {
+  return { skip: (page - 1) * pageSize, take: pageSize };
+}</code></pre>
+  <div class="explain">
+    <p>Query strings are text, so <code>z.coerce.number()</code> converts <code>"3"</code> to <code>3</code>. The limits matter:
+    <code>pageSize</code> is capped at <code>MAX_PAGE_SIZE</code> (100), so nobody can ask for a million rows in one request.
+    A missing value gets a default.</p>
+  </div>
+</figure>
+
+<p>The service calls <code>toSkipTake</code> and builds the <code>meta</code>; the repository runs two queries — the page and
+the total count — inside one transaction, so both see the same snapshot of the data:</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/vocabulary/vocabulary.service.ts">Backend/src/modules/vocabulary/vocabulary.service.ts</a> · lines 65–73</figcaption>
+<pre><code class="language-ts">    async list(userId, { q, page, pageSize, sortBy, sortOrder }) {
+      const { items, total } = await repository.list(userId, {
+        search: q,
+        sortBy,
+        sortOrder,
+        ...toSkipTake({ page, pageSize }),
+      });
+      return { items, meta: { page, pageSize, total } };
+    },</code></pre>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/vocabulary/vocabulary.repository.ts">Backend/src/modules/vocabulary/vocabulary.repository.ts</a> · lines 57–65</figcaption>
+<pre><code class="language-ts">    async list(userId, { search, sortBy, sortOrder, skip, take }) {
+      const where: Prisma.VocabularyWhereInput = { userId, ...buildSearchFilter(search) };
+      // One snapshot for rows and total, so pagination meta matches the page content.
+      const [items, total] = await prisma.$transaction([
+        prisma.vocabulary.findMany({ where, orderBy: buildOrderBy(sortBy, sortOrder), skip, take }),
+        prisma.vocabulary.count({ where }),
+      ]);
+      return { items, total };
+    },</code></pre>
+  <div class="explain"><p>The same <code>where</code> object is used for the rows and for the count, so “total” always means
+  “total matching this search, for this user”. <code>userId</code> is always part of it: a user only ever pages through their
+  own words (Lesson 26).</p></div>
+</figure>
+
+<h2 id="order">3. Sorting: stable order and a whitelist</h2>
+<p>Pagination only works if the order is <strong>deterministic</strong>. If 30 words share the same <code>createdAt</code>
+(for example after an import), the database may return them in a different order each time. Page 1 and page 2 could
+then show the same word twice and miss another one. The fix is a <strong>tie-breaker</strong>: a last sort key that is
+unique. Here that is <code>id</code>.</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/vocabulary/vocabulary.repository.ts">Backend/src/modules/vocabulary/vocabulary.repository.ts</a> · lines 136–146</figcaption>
+<pre><code class="language-ts">/** Requested order + `id` as the final tie-breaker (deterministic pages); nulls sort last. */
+function buildOrderBy(
+  sortBy: VocabularyListParams['sortBy'],
+  sortOrder: VocabularyListParams['sortOrder'],
+): Prisma.VocabularyOrderByWithRelationInput[] {
+  const primary: Prisma.VocabularyOrderByWithRelationInput =
+    sortBy === 'lastReviewedAt'
+      ? { lastReviewedAt: { sort: sortOrder, nulls: 'last' } }
+      : { [sortBy]: sortOrder };
+  return [primary, { id: sortOrder }];
+}</code></pre>
+  <div class="explain"><p>Words never reviewed have <code>lastReviewedAt = null</code>; <code>nulls: 'last'</code> keeps them at the
+  end in both directions. The returned array means SQL <code>ORDER BY last_reviewed_at …, id …</code>.</p></div>
+</figure>
+
+<p>Which fields may a client sort by? Never “whatever the client sends”: an unknown column would crash the query, and
+some columns should not be sortable. The schema accepts only a fixed list:</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/config/constants.ts">Backend/src/config/constants.ts</a> · lines 61–68 · and <a href="../../Backend/src/modules/vocabulary/vocabulary.schemas.ts">vocabulary.schemas.ts</a> · lines 59–70</figcaption>
+<pre><code class="language-ts">/** Fields GET /vocabularies may sort by; `id` is always appended as the tie-breaker. */
+export const VOCABULARY_SORT_FIELDS = [
+  'createdAt',
+  'updatedAt',
+  'word',
+  'incorrectCount',
+  'lastReviewedAt',
+] as const;
+
+export const listVocabularyQuerySchema = z.object({
+  // Whitespace-only search means "no search".
+  q: z
+    .string()
+    .trim()
+    .max(SEARCH_QUERY_MAX_LENGTH)
+    .optional()
+    .transform((value) =&gt; (value === '' ? undefined : value)),
+  ...paginationQueryShape,
+  sortBy: z.enum(VOCABULARY_SORT_FIELDS).default('createdAt'),
+  sortOrder: z.enum(['asc', 'desc']).default('desc'),
+});</code></pre>
+  <div class="explain"><p><code>?sortBy=password</code> fails validation with <code>400 VALIDATION_FAILED</code> before any SQL
+  runs. The default is “newest first”. Note the <code>q</code> rule: after trimming, an empty string becomes
+  <code>undefined</code> — a blank search means <em>no</em> search, not “match the empty text”.</p></div>
+</figure>
+
+<h2 id="search">4. Case-insensitive search with ILIKE</h2>
+<p>In SQL, <code>LIKE</code> matches a pattern: <code>%</code> means “any characters”, <code>_</code> means “exactly one
+character”. PostgreSQL’s <code>ILIKE</code> does the same, ignoring case.</p>
+
+<div class="example">
+  <div class="example-title">Example — try in <code>npm run db:studio</code> or psql</div>
+<pre><code class="language-sql">SELECT word FROM vocabularies WHERE word ILIKE '%ban%';   -- bank, banana, Urban …
+SELECT word FROM vocabularies WHERE word ILIKE 'b_nk';    -- bank, bunk (one character in the middle)</code></pre>
+</div>
+
+<p>Prisma writes this for you with <code>contains</code> and <code>mode: 'insensitive'</code>. The project searches five
+fields with one term:</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/vocabulary/vocabulary.repository.ts">Backend/src/modules/vocabulary/vocabulary.repository.ts</a> · lines 117–134</figcaption>
+<pre><code class="language-ts">/**
+ * Case-insensitive substring match (ILIKE) on the word, either meaning, IPA or word class. PostgreSQL's
+ * case folding handles Vietnamese ("NGÂN" finds "ngân"). Wildcards in user input are escaped.
+ */
+function buildSearchFilter(search: string | undefined): Prisma.VocabularyWhereInput | undefined {
+  if (search === undefined) return undefined;
+  const contains = escapeLikePattern(search);
+  return {
+    OR: [
+      { word: { contains, mode: 'insensitive' } },
+      { vietnameseMeaning: { contains, mode: 'insensitive' } },
+      { englishMeaning: { contains, mode: 'insensitive' } },
+      { ipa: { contains, mode: 'insensitive' } },
+      // Matches the stored English key ("noun"), not the translated label.
+      { wordClass: { contains, mode: 'insensitive' } },
+    ],
+  };
+}</code></pre>
+  <div class="explain"><p><code>OR</code> means “a row matches if any of these fields contains the term”. With no search,
+  the function returns <code>undefined</code> and the spread <code>...buildSearchFilter(search)</code> adds nothing to
+  <code>where</code>.</p></div>
+</figure>
+
+<h3>Escaping <code>%</code> and <code>_</code></h3>
+<p>Prisma wraps the term as <code>%term%</code> but does <strong>not</strong> escape <code>%</code> or <code>_</code> inside it. So a
+user who searches <code>50%</code> really sends the pattern <code>%50%%</code> — which also matches “50 apples”. User input
+must be matched <em>literally</em>.</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/shared/db/escapeLikePattern.ts">Backend/src/shared/db/escapeLikePattern.ts</a> · lines 1–10</figcaption>
+<pre><code class="language-ts">/**
+ * Escapes LIKE/ILIKE wildcards so user input is matched literally.
+ *
+ * Why: Prisma's `contains` wraps the value in `%…%` but does NOT escape `%` or `_` inside it
+ * (verified with Prisma 7.10.1: searching "50%" also matched "50 xyz"). PostgreSQL's default
+ * LIKE escape character is the backslash, so the backslash itself is escaped first.
+ */
+export function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, (character) =&gt; `\\${character}`);
+}</code></pre>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/shared/db/escapeLikePattern.test.ts">Backend/src/shared/db/escapeLikePattern.test.ts</a> · lines 5–16</figcaption>
+<pre><code class="language-ts">describe('escapeLikePattern', () =&gt; {
+  it.each([
+    ['plain text', 'plain text'],
+    ['50%', '50\\%'],
+    ['a_b', 'a\\_b'],
+    ['back\\slash', 'back\\\\slash'],
+    ['%_\\', '\\%\\_\\\\'],
+    ['ngân hàng', 'ngân hàng'],
+  ])('escapes %j as %j', (input, expected) =&gt; {
+    expect(escapeLikePattern(input)).toBe(expected);
+  });
+});</code></pre>
+  <div class="explain"><p>In JavaScript source, <code>'\\%'</code> is the two characters <code>\%</code>. The table tests every
+  special character, plus normal Vietnamese text that must stay unchanged. The integration test in
+  <a href="../../Backend/tests/integration/vocabulary.int.test.ts">vocabulary.int.test.ts</a> (lines 419–423) proves the same
+  thing against the real database: <code>50%</code> and <code>a_b</code> find exactly one word, <code>m%y</code> finds none.</p></div>
+</figure>
+
+<div class="callout note">
+  <span class="callout-title">Is this SQL injection?</span>
+  No. Prisma sends the value as a <em>parameter</em>, so the user cannot change the SQL statement itself. Wildcards are a
+  different, smaller problem: the statement is safe, but the <em>pattern</em> means something the user did not intend.
+  Both are about the same habit: never assume a library treats user input as plain text — test the special characters.
+</div>
+
+<h2 id="client">5. The client side: debounce, URL, highlight</h2>
+<p>The Search page sends the term as <code>q</code>. Three details make it pleasant and cheap.</p>
+
+<h3>Debounce: one request per pause, not per key</h3>
+<p>Typing “environment” changes the input 11 times. <strong>Debouncing</strong> waits until the value has stopped changing
+for a moment (300 ms here, <code>SEARCH_DEBOUNCE_MS</code>) before using it.</p>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/shared/hooks/useDebouncedValue.ts">WebApp/src/shared/hooks/useDebouncedValue.ts</a> · lines 3–20</figcaption>
+<pre><code class="language-ts">/**
+ * Returns `value` only after it has stopped changing for `delayMs`.
+ * Used by search so typing "environment" sends one request, not eleven.
+ */
+export function useDebouncedValue&lt;T&gt;(value: T, delayMs: number): T {
+  const [debounced, setDebounced] = useState(value);
+
+  useEffect(() =&gt; {
+    const timer = setTimeout(() =&gt; {
+      setDebounced(value);
+    }, delayMs);
+    return () =&gt; {
+      clearTimeout(timer);
+    };
+  }, [value, delayMs]);
+
+  return debounced;
+}</code></pre>
+  <div class="explain"><p>Each new keystroke runs the cleanup first, which cancels the previous timer. Only the last
+  timer survives long enough to fire. <code>useState</code> and <code>useEffect</code> are explained in Lessons 16–17.</p></div>
+</figure>
+
+<h3>The term lives in the URL — with a guard</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/search/pages/SearchPage.tsx">WebApp/src/features/search/pages/SearchPage.tsx</a> · lines 34–63</figcaption>
+<pre><code class="language-tsx">  const [searchParams, setSearchParams] = useSearchParams();
+  const [input, setInput] = useState(() =&gt; searchParams.get(QUERY_PARAM) ?? '');
+  const term = useDebouncedValue(input.trim(), SEARCH_DEBOUNCE_MS);
+
+  // Write the settled term to the URL (replace: typing must not flood the history). The ref
+  // guard matters: React Router gives `setSearchParams` a new identity after every URL change,
+  // so without it this effect would re-run and rewrite the URL in a loop. Returning to this page
+  // (e.g. Back from a word) remounts it and re-reads ?q=… above.
+  const lastWrittenTerm = useRef(term);
+  useEffect(() =&gt; {
+    if (term === lastWrittenTerm.current) return;
+    lastWrittenTerm.current = term;
+    setSearchParams(term === '' ? {} : { [QUERY_PARAM]: term }, { replace: true });
+  }, [term, setSearchParams]);
+  ...
+  const { query, result } = useList&lt;Vocabulary&gt;({
+    resource: VOCABULARY_RESOURCE,
+    filters: [{ field: 'q', operator: 'contains', value: term }],
+    sorters: [{ field: 'word', order: 'asc' }],
+    pagination: { currentPage: page, pageSize: DEFAULT_PAGE_SIZE },
+    queryOptions: { enabled: term !== '' },
+    errorNotification: false,
+  });</code></pre>
+  <div class="explain">
+    <p>Keeping <code>?q=bank</code> in the URL means reload and the Back button keep the search. <code>{ replace: true }</code>
+    stops each search from adding a history entry. <code>enabled: term !== ''</code> means no request at all while the box is
+    empty. Refine’s <code>useList</code> hands the filter, sorter and page to the project’s data provider, which turns them
+    into <code>?q=…&amp;sortBy=word&amp;sortOrder=asc&amp;page=…&amp;pageSize=…</code>
+    (<a href="../../WebApp/src/app/dataProvider.ts">dataProvider.ts</a>, <code>getList</code> at line 32; Lesson 20).</p>
+  </div>
+</figure>
+
+<div class="callout warn">
+  <span class="callout-title">A real problem from this project</span>
+  Typing in Search made the URL rewrite itself in a loop. React Router gives <code>setSearchParams</code> a new identity
+  after each URL change, so the effect ran again and wrote the URL again. The <code>lastWrittenTerm</code> ref guard stops
+  that. <strong>Lesson:</strong> an effect that writes something it depends on needs a guard.
+</div>
+
+<h3>Highlighting why a row matched</h3>
+<p>The results show the term in <code>&lt;mark&gt;</code>. The splitting is a small pure function that mirrors the backend’s
+case-insensitive substring rule, so what is highlighted is <em>why</em> the row matched:</p>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/shared/utils/highlight.ts">WebApp/src/shared/utils/highlight.ts</a> · lines 14–30</figcaption>
+<pre><code class="language-ts">export function splitHighlights(text: string, query: string): HighlightSegment[] {
+  const needle = query.trim().toLocaleLowerCase();
+  const haystack = text.toLocaleLowerCase();
+  if (needle === '' || haystack.length !== text.length) return [{ text, match: false }];
+
+  const segments: HighlightSegment[] = [];
+  let cursor = 0;
+  let index = haystack.indexOf(needle);
+  while (index !== -1) {
+    if (index &gt; cursor) segments.push({ text: text.slice(cursor, index), match: false });
+    segments.push({ text: text.slice(index, index + needle.length), match: true });
+    cursor = index + needle.length;
+    index = haystack.indexOf(needle, cursor);
+  }
+  if (cursor &lt; text.length) segments.push({ text: text.slice(cursor), match: false });
+  return segments.length &gt; 0 ? segments : [{ text, match: false }];
+}</code></pre>
+  <div class="explain"><p><code>"Ngân hàng"</code> with query <code>"NGÂN"</code> gives
+  <code>[{ text: 'Ngân', match: true }, { text: ' hàng', match: false }]</code>. The component
+  <a href="../../WebApp/src/shared/components/HighlightedText.tsx">HighlightedText.tsx</a> renders matching segments as
+  <code>&lt;mark&gt;</code>, which screen readers also understand. The length check skips the rare characters whose lower-case
+  form has a different length, rather than highlighting the wrong letters.</p></div>
+</figure>
+
+<h2 id="mistakes">Common mistakes</h2>
+<table>
+  <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+  <tr><td>Sorting only by a non-unique field</td><td>Rows repeat or disappear between pages</td><td>Always append a unique tie-breaker (<code>id</code>)</td></tr>
+  <tr><td>Passing the client’s <code>sortBy</code> straight to the database</td><td>Crashes on unknown fields; exposes columns</td><td><code>z.enum(VOCABULARY_SORT_FIELDS)</code> whitelist</td></tr>
+  <tr><td>No upper limit on <code>pageSize</code></td><td>One request can load the whole table</td><td><code>.max(MAX_PAGE_SIZE)</code></td></tr>
+  <tr><td>Counting with a different filter than the page</td><td>“Page 3 of 5” but page 3 is empty</td><td>Reuse the same <code>where</code>; run both in one transaction</td></tr>
+  <tr><td>Assuming the ORM escapes <code>%</code> and <code>_</code></td><td>Searching <code>50%</code> also matched “50 apples”</td><td><code>escapeLikePattern</code>, with a test for each special character</td></tr>
+  <tr><td>One request per keystroke</td><td>Wasted requests; results flicker out of order</td><td>Debounce the term</td></tr>
+  <tr><td>An effect that writes the URL it reads</td><td>Infinite URL rewrite loop</td><td>A ref guard (<code>lastWrittenTerm</code>)</td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> While signed in, open the WebApp’s Network tab, go to the Vocabulary list and
+      change page. Which query parameters are sent? Compare <code>meta</code> in the response with the pager.</li>
+    <li><span class="task-level">Easy</span> Search for <code>50%</code> and then <code>a_b</code>. Read
+      <code>escapeLikePattern.ts</code> and its test again. Which test row covers each search?</li>
+    <li><span class="task-level">Medium</span> In the browser, call the API with <code>?sortBy=password</code> (for example by
+      opening this URL in a new tab of the same browser, so the session cookie goes along:
+      <code>http://localhost:3000/api/v1/vocabularies?sortBy=password</code>). What does
+      <code>details.issues</code> say? Why would you get <code>401</code> instead in a private window?</li>
+    <li><span class="task-level">Medium</span> Type quickly in the Search box and watch the Network tab. How many
+      <code>vocabularies</code> requests do you see? Change <code>SEARCH_DEBOUNCE_MS</code> in
+      <code>WebApp/src/config/constants.ts</code> to <code>0</code> and try again. Restore it.</li>
+    <li><span class="task-level">Challenge</span> In <code>vocabulary.repository.ts</code>, remove the
+      <code>escapeLikePattern(...)</code> call (use <code>search</code> directly). Run <code>npm run test:integration</code> in
+      <code>Backend</code> (PowerShell). Which test fails, and what does its name tell you? Restore the code.</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>What are <code>skip</code> and <code>take</code> for <code>page=4</code>, <code>pageSize=25</code>?</summary>
+    <p><code>skip = (4 − 1) × 25 = 75</code>, <code>take = 25</code>.</p></details>
+  <details><summary>Why does <code>buildOrderBy</code> always add <code>{ id: sortOrder }</code>?</summary>
+    <p>So rows with equal values in the chosen field still have one fixed order. Without a unique last key, pages can
+    overlap or skip rows.</p></details>
+  <details><summary>What does the API do with <code>?q=%20%20</code> (two spaces)?</summary>
+    <p>The schema trims it to <code>""</code> and turns that into <code>undefined</code>: no search filter, the normal list is
+    returned. The integration test “treats a blank search as no filter” checks this.</p></details>
+  <details><summary>Why must the backslash be escaped first in <code>escapeLikePattern</code>?</summary>
+    <p>The backslash is PostgreSQL’s LIKE escape character. A user’s own backslash must become <code>\\</code>, otherwise it
+    would escape the next character instead of being matched literally. The single regex handles all three characters in
+    one pass, so nothing is escaped twice.</p></details>
+  <details><summary>Why are the rows and the total counted inside one <code>$transaction</code>?</summary>
+    <p>Both queries then see the same snapshot. If another request added or deleted a word between them, the total
+    could disagree with the page.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>Pages are 1-based; <code>toSkipTake</code> converts them to <code>skip</code>/<code>take</code>. <code>pageSize</code> has a
+      maximum. The response carries <code>meta: { page, pageSize, total }</code>.</li>
+    <li>Sort fields come from a whitelist; <code>id</code> is always the final tie-breaker.</li>
+    <li>Search is a case-insensitive <code>contains</code> (ILIKE) over five fields, with <code>%</code>, <code>_</code> and
+      <code>\</code> escaped. A blank term means no search.</li>
+    <li>The WebApp debounces typing, keeps <code>?q=</code> in the URL with a ref guard, and highlights matches with the
+      same rule as the backend.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

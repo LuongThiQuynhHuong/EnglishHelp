@@ -16,18 +16,18 @@
 | Knowledge | Code example | Look for |
 |---|---|---|
 | Database bound to your machine only | [docker-compose.yml:20](../Backend/docker-compose.yml#L20) | `127.0.0.1:5432` |
-| Schema | [schema.prisma:22](../Backend/prisma/schema.prisma#L22) | `model Vocabulary`, `uuid(7)`, `Timestamptz(3)` |
+| Schema | [schema.prisma:60](../Backend/prisma/schema.prisma#L60) | `model Vocabulary`, `uuid(7)`, `Timestamptz(3)` |
 | Hand-written CHECK constraints | [migration.sql:58](../Backend/prisma/migrations/20261201161501_init/migration.sql#L58) | `vocabularies_counts_consistent_check` |
 | Prisma CLI reads `.env` | [prisma.config.ts:19](../Backend/prisma.config.ts#L19) | `process.loadEnvFile` |
-| Composition root | [server.ts:30](../Backend/src/server.ts#L30) | The only place that reads `env` and builds real dependencies |
-| App factory | [app.ts:70](../Backend/src/app.ts#L70) | `createApp(dependencies)`; middleware order |
-| Request ids in logs | [app.ts:87](../Backend/src/app.ts#L87) | `pinoHttp` + `genReqId` |
-| Validated env | [envSchema.ts:26](../Backend/src/config/envSchema.ts#L26), [env.ts:13](../Backend/src/config/env.ts#L13) | Defaults, "both or neither" rule, fail-fast exit |
+| Composition root | [server.ts:31](../Backend/src/server.ts#L31) | The only place that reads `env` and builds real dependencies |
+| App factory | [app.ts:88](../Backend/src/app.ts#L88) | `createApp(dependencies)`; middleware order |
+| Request ids in logs | [app.ts:108](../Backend/src/app.ts#L108) | `pinoHttp` + `genReqId` |
+| Validated env | [envSchema.ts:29](../Backend/src/config/envSchema.ts#L29), [env.ts:13](../Backend/src/config/env.ts#L13) | Defaults, "both or neither" rule, fail-fast exit |
 | Error codes → status | [errorCodes.ts:6](../Backend/src/shared/errors/errorCodes.ts#L6) → [AppError.ts:11](../Backend/src/shared/errors/AppError.ts#L11) → [toAppError.ts:9](../Backend/src/shared/errors/toAppError.ts#L9) → [errorHandler.ts:13](../Backend/src/middleware/errorHandler.ts#L13) | One error shape for everything |
 | "Database down" detection | [databaseErrors.ts:24](../Backend/src/shared/errors/databaseErrors.ts#L24) | Matching structured fields, not message text |
 | Fail fast when PostgreSQL is unreachable | [prisma.ts:15](../Backend/src/lib/prisma.ts#L15) | `connectionTimeoutMillis` |
-| Test harness | [testContext.ts:37](../Backend/tests/integration/support/testContext.ts#L37), [testContext.ts:69](../Backend/tests/integration/support/testContext.ts#L69) | Real app + test DB + temp image folder; `resetDatabase` |
-| Guards against wiping real data | [testDatabaseUrl.ts:25](../Backend/tests/integration/support/testDatabaseUrl.ts#L25), [seed.ts:105](../Backend/prisma/seed.ts#L105) | Tests need `*_test`; the seed refuses `*_test` |
+| Test harness | [testContext.ts:75](../Backend/tests/integration/support/testContext.ts#L75), [testContext.ts:116](../Backend/tests/integration/support/testContext.ts#L116) | Real app + test DB + temp image folder; `resetDatabase` |
+| Guards against wiping real data | [testDatabaseUrl.ts:25](../Backend/tests/integration/support/testDatabaseUrl.ts#L25), [seed.ts:140](../Backend/prisma/seed.ts#L140) | Tests need `*_test`; the seed refuses `*_test` |
 
 ## Problems we hit, and how we solved them
 | Symptom | Cause | Fix | Lesson |

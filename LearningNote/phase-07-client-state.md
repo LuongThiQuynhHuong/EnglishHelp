@@ -26,9 +26,9 @@
 | Router state, validated | [startRequest.ts:27](../WebApp/src/features/review/startRequest.ts#L27), [HomePage.tsx:131](../WebApp/src/features/home/pages/HomePage.tsx#L131), [ReviewSessionPage.tsx:46](../WebApp/src/features/review/pages/ReviewSessionPage.tsx#L46) | Quick Start → session page starts it |
 | UUID in non-secure contexts | [submissionId.ts:8](../WebApp/src/features/review/state/submissionId.ts#L8) | `getRandomValues` fallback |
 | Client-side quantity rules | [setupRules.ts:31](../WebApp/src/features/review/setupRules.ts#L31) | Backend re-validates |
-| Neutral alt text | [QuestionCard.tsx:40](../WebApp/src/features/review/components/QuestionCard.tsx#L40) | Why not "Picture for apple" |
+| Neutral alt text | [QuestionCard.tsx:48](../WebApp/src/features/review/components/QuestionCard.tsx#L48) | Why not "Picture for apple" |
 | Statistics in one snapshot | [statistics.repository.ts:31](../Backend/src/modules/statistics/statistics.repository.ts#L31) | Counts and lists in one transaction |
-| Simulating the Back button in a test | [ReviewFlow.test.tsx:361](../WebApp/src/features/review/pages/ReviewFlow.test.tsx#L361) | `router.navigate(-1)` |
+| Simulating the Back button in a test | [ReviewFlow.test.tsx:375](../WebApp/src/features/review/pages/ReviewFlow.test.tsx#L375) | `router.navigate(-1)` |
 
 ## Problems we hit, and how we solved them
 | Symptom | Cause | Fix | Lesson |
@@ -38,8 +38,8 @@
 | Clicking "Leave" landed on `/review` instead of Home | Resetting the session while the blocked navigation was pending made the session page redirect first | Reset leftover sessions when the setup page mounts, once ([ReviewSetupPage.tsx:38](../WebApp/src/features/review/pages/ReviewSetupPage.tsx#L38)) | Two navigations in one tick race; let one owner decide |
 | That reset also fired right after pressing "Start" | The effect reacted to the session becoming active | Check only the state *at mount* (a ref) | "On mount" and "on change" are different effects |
 | A test file showed `Â·` instead of `·` | A PowerShell `Get-Content`/`Set-Content` round trip re-encoded UTF-8 as ANSI and added a BOM | Rewrote the file; edits now use UTF-8-aware tools | Know your tools' default encodings, especially on Windows |
-| `getByRole('button', { name: 'Submit' })` found nothing | The icon's label is part of the accessible name ("send Submit") | Match `/Submit$/` ([ReviewFlow.test.tsx:108](../WebApp/src/features/review/pages/ReviewFlow.test.tsx#L108)) | Accessible names include icons |
-| The score "33.3" was not found | antd `Statistic` renders "33" and ".3" in separate elements | Assert on the statistic's `textContent` ([ReviewFlow.test.tsx:278](../WebApp/src/features/review/pages/ReviewFlow.test.tsx#L278)) | Query what the user sees, not how it's split in the DOM |
+| `getByRole('button', { name: 'Submit' })` found nothing | The icon's label is part of the accessible name ("send Submit") | Match `/Submit$/` ([ReviewFlow.test.tsx:112](../WebApp/src/features/review/pages/ReviewFlow.test.tsx#L112)) | Accessible names include icons |
+| The score "33.3" was not found | antd `Statistic` renders "33" and ".3" in separate elements | Assert on the statistic's `textContent` ([ReviewFlow.test.tsx:288](../WebApp/src/features/review/pages/ReviewFlow.test.tsx#L288)) | Query what the user sees, not how it's split in the DOM |
 | The results said 0% although "Apple" was right | The test's fake backend compared case-sensitively; the real one doesn't | Made the fake match the real rules | A fake must behave like the real thing, or tests lie |
 | Vietnamese plural keys broke the "same keys" rule | Vietnamese has no plural forms, but `vi` is typed as `en` | `vi` repeats the `_other` text under `_one` | Make the type system and the language rules agree explicitly |
 

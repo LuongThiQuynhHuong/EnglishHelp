@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>07 · Prisma: schema, migrations and queries — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="07-prisma-schema-and-migrations">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part B · Backend · Lesson 07</p>
+  <h1>Prisma: schema, migrations and queries</h1>
+  <p class="meta"><span class="badge beginner">Beginner</span><span>⏱ about 50 minutes</span><span>Needs: Lessons 04 and 06</span></p>
+  <p class="lead">Writing SQL strings by hand in TypeScript is error-prone: a typo in a column name only fails at
+  runtime. <strong>Prisma</strong> lets you describe your tables once, generates a fully typed client from that
+  description, and keeps the database in step through versioned <strong>migrations</strong>.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>What an ORM is and what Prisma gives you.</li>
+    <li>How to read <code>schema.prisma</code>: models, fields, attributes and relations.</li>
+    <li>What a migration is, and the difference between <code>migrate dev</code> and <code>migrate deploy</code>.</li>
+    <li>The everyday queries: <code>findMany</code>, <code>findFirst</code>, <code>create</code>, <code>update</code>, <code>delete</code>, <code>count</code>.</li>
+    <li>When to use <code>$transaction</code>, <code>$queryRaw</code> and hand-written SQL in a migration.</li>
+    <li>Two traps this project hit: <code>@updatedAt</code> and an unreachable database.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="orm">1. What an ORM does</h2>
+<p>An <strong>ORM</strong> (Object–Relational Mapper) sits between your code and the database. You call functions with
+objects; it writes the SQL and turns the rows back into objects.</p>
+
+<div class="compare">
+  <div class="bad"><div class="label">Raw SQL string: no help from TypeScript</div>
+<pre><code class="language-ts">const rows = await db.query(
+  'SELECT * FROM vocabularies WHERE wrod = $1',
+  ['apple'],
+);
+// typo "wrod" → fails only when this line runs
+// rows is "any": no autocompletion</code></pre></div>
+  <div class="good"><div class="label">Prisma: checked while you type</div>
+<pre><code class="language-ts">const words = await prisma.vocabulary.findMany({
+  where: { word: 'apple' },
+});
+// "wrod" would be a compile error
+// words is Vocabulary[]: every field is typed</code></pre></div>
+</div>
+
+<div class="analogy">
+  Prisma is a translator who also knows the dictionary. You say “find the words where word is apple” in TypeScript; it
+  translates to SQL, and it refuses to translate a word that does not exist in the dictionary (your schema).
+</div>
+
+<p>Prisma has three parts you will use:</p>
+<table>
+  <tr><th>Part</th><th>What it is</th><th>In this project</th></tr>
+  <tr><td>Schema</td><td>One file describing models (tables)</td><td><a href="../../Backend/prisma/schema.prisma">Backend/prisma/schema.prisma</a></td></tr>
+  <tr><td>Migrate</td><td>Turns schema changes into versioned SQL files</td><td><a href="../../Backend/prisma/migrations/">Backend/prisma/migrations/</a></td></tr>
+  <tr><td>Client</td><td>Generated, typed TypeScript code to query the database</td><td><code>Backend/src/generated/prisma/</code> (generated, never edited)</td></tr>
+</table>
+
+<h2 id="schema">2. Reading the schema</h2>
+<p>A <strong>model</strong> describes one table. Each line is a <strong>field</strong>: name, type, then
+<strong>attributes</strong> that start with <code>@</code>. A <code>?</code> after the type means “may be null”.</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/prisma/schema.prisma">Backend/prisma/schema.prisma</a> · lines 57–89</figcaption>
+<pre><code class="language-prisma">/// One vocabulary entry. Review counters change only through review submission or import.
+/// Invariant (DB CHECK): correct_count + incorrect_count = review_count, and
+/// last_reviewed_at IS NULL exactly when review_count = 0.
+model Vocabulary {
+  id                String    @id @default(uuid(7)) @db.Uuid
+  /// Owner. Nullable only so rows that existed before accounts survive until the first account
+  /// registers and adopts them; every query filters by user, so unowned rows are never visible.
+  userId            String?   @map("user_id") @db.Uuid
+  word              String    @db.VarChar(100)
+  vietnameseMeaning String    @map("vietnamese_meaning") @db.VarChar(500)
+  englishMeaning    String    @map("english_meaning") @db.VarChar(1000)
+  ...
+  imageKey          String?   @map("image_key") @db.VarChar(255)
+  reviewCount       Int       @default(0) @map("review_count")
+  correctCount      Int       @default(0) @map("correct_count")
+  incorrectCount    Int       @default(0) @map("incorrect_count")
+  lastReviewedAt    DateTime? @map("last_reviewed_at") @db.Timestamptz(3)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Groups, newest, recently added: WHERE user_id ORDER BY created_at, id.
+  @@index([userId, createdAt, id])
+  // Most mistaken: WHERE user_id ORDER BY incorrect_count DESC, last_reviewed_at ASC.
+  @@index([userId, incorrectCount, lastReviewedAt])
+  @@map("vocabularies")
+}</code></pre>
+  <div class="explain">
+    <p>Compare it with the SQL table in Lesson 06 — it describes the same thing.</p>
+  </div>
+</figure>
+
+<table>
+  <tr><th>Attribute</th><th>Meaning</th></tr>
+  <tr><td><code>@id</code></td><td>This field is the primary key.</td></tr>
+  <tr><td><code>@default(uuid(7))</code></td><td>Prisma generates a UUIDv7 when you create a row without an id.</td></tr>
+  <tr><td><code>@db.Uuid</code>, <code>@db.VarChar(100)</code>, <code>@db.Timestamptz(3)</code></td><td>The exact PostgreSQL column type.</td></tr>
+  <tr><td><code>@map("vietnamese_meaning")</code></td><td>Code name is <code>vietnameseMeaning</code>, column name is <code>vietnamese_meaning</code>.</td></tr>
+  <tr><td><code>@@map("vocabularies")</code></td><td>The model <code>Vocabulary</code> is stored in the table <code>vocabularies</code>.</td></tr>
+  <tr><td><code>@default(now())</code></td><td>Set to the current time when the row is created.</td></tr>
+  <tr><td><code>@updatedAt</code></td><td>Prisma sets it to “now” on every update it performs (see section 6).</td></tr>
+  <tr><td><code>@@index([…])</code></td><td>Create an index on these columns (Lesson 06).</td></tr>
+  <tr><td><code>///</code> comments</td><td>Documentation comments; they also appear in the generated types.</td></tr>
+</table>
+
+<h3>Relations</h3>
+<p>The <code>user</code> line is a <strong>relation</strong>: <code>userId</code> holds the foreign key, <code>references: [id]</code>
+points at <code>User.id</code>, and <code>onDelete: Cascade</code> becomes the <code>ON DELETE CASCADE</code> you saw in Lesson 06.
+The other side lists the words of a user:</p>
+<figure class="code">
+  <figcaption><a href="../../Backend/prisma/schema.prisma">Backend/prisma/schema.prisma</a> · lines 22–38</figcaption>
+<pre><code class="language-prisma">model User {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  email        String   @unique @db.VarChar(254)
+  ...
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  sessions         Session[]
+  vocabularies     Vocabulary[]
+  settings         AppSettings?
+  reviewSubmissions ReviewSubmission[]
+
+  @@map("users")
+}</code></pre>
+  <div class="explain"><p><code>Vocabulary[]</code> means “one user has many words”. <code>AppSettings?</code> means “at most one settings row”.
+  These list fields are not columns; they let Prisma follow the relation in queries.</p></div>
+</figure>
+
+<h3>Generator and datasource</h3>
+<figure class="code">
+  <figcaption><a href="../../Backend/prisma/schema.prisma">Backend/prisma/schema.prisma</a> · lines 6–17</figcaption>
+<pre><code class="language-prisma">generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  // NodeNext ESM: generated relative imports must end in .js, like our own source.
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+  // The connection URL comes from prisma.config.ts (CLI) and the PrismaPg adapter (runtime).
+}</code></pre>
+  <div class="explain"><p>The <strong>generator</strong> says where to write the typed client. The <strong>datasource</strong> says which database
+  engine. The URL is not here: it comes from <code>.env</code> through two other files (section 3 and section 7).</p></div>
+</figure>
+
+<h2 id="migrations">3. Migrations: versioned database changes</h2>
+<p>Your code changes over time, and so must the tables. A <strong>migration</strong> is a SQL file that moves the database
+from one version to the next. Migrations are kept in git, in order, so every database (yours, the test database, a
+colleague’s) can be brought to exactly the same shape.</p>
+
+<pre class="diagram">
+Backend/prisma/migrations/
+├── 20261201161501_init/                              tables, indexes, CHECK constraints
+├── 20261207120000_add_word_class_and_ipa/            two new nullable columns
+├── 20261207130000_backfill_sample_word_class_and_ipa/ data update for sample words
+├── 20261207140000_add_users_and_ownership/           users, sessions, user_id columns
+└── 20261208100000_add_google_sign_in/                google_sub column
+</pre>
+
+<p>PostgreSQL itself records which migrations already ran (in a table called <code>_prisma_migrations</code>), so each one runs once.</p>
+
+<table>
+  <tr><th>Command (in <code>Backend/</code>)</th><th>Runs</th><th>Use it when</th></tr>
+  <tr><td><code>npm run db:migrate</code></td><td><code>prisma migrate dev &amp;&amp; prisma generate</code></td><td>You changed <code>schema.prisma</code>. It compares schema and database, <strong>writes a new migration file</strong>, applies it and regenerates the client.</td></tr>
+  <tr><td><code>npm run db:deploy</code></td><td><code>prisma migrate deploy</code></td><td>You pulled code with new migrations. It only <strong>applies existing files</strong>; never creates new ones. Also used for the test database.</td></tr>
+  <tr><td><code>npm run db:generate</code></td><td><code>prisma generate</code></td><td>Regenerate the typed client without touching the database.</td></tr>
+  <tr><td><code>npm run db:reset</code></td><td><code>prisma migrate reset</code></td><td>Drop everything and replay all migrations. <strong>Deletes your data.</strong></td></tr>
+</table>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/prisma/migrations/20261207120000_add_word_class_and_ipa/migration.sql">Backend/prisma/migrations/20261207120000_add_word_class_and_ipa/migration.sql</a> · lines 1–5</figcaption>
+<pre><code class="language-sql">-- AlterTable
+-- Both columns are nullable so rows created before this migration stay valid (no backfill).
+-- The API requires word_class on create/update; the database does not.
+ALTER TABLE "vocabularies" ADD COLUMN "word_class" VARCHAR(20),
+ADD COLUMN "ipa" VARCHAR(100);</code></pre>
+  <div class="explain"><p>A generated migration is plain SQL you can read — and you should read it before committing. The comment
+  was added by hand to explain a decision (Lesson 30 covers why “nullable first” matters).</p></div>
+</figure>
+
+<h3>Hand-written SQL in a migration</h3>
+<p>Prisma’s schema language cannot express <code>CHECK</code> constraints. So the project edits the generated migration and
+appends SQL by hand — the three statistics rules from Lesson 06 live at the bottom of the init migration
+(<a href="../../Backend/prisma/migrations/20261201161501_init/migration.sql">migration.sql</a>, lines 47–61). The schema
+file points to them in a comment so nobody forgets they exist.</p>
+
+<h3>The CLI configuration</h3>
+<figure class="code">
+  <figcaption><a href="../../Backend/prisma.config.ts">Backend/prisma.config.ts</a> · lines 17–31</figcaption>
+<pre><code class="language-ts">const envFile = fileURLToPath(new URL('.env', import.meta.url));
+if (existsSync(envFile)) {
+  process.loadEnvFile(envFile);
+}
+
+export default defineConfig({
+  schema: 'prisma/schema.prisma',
+  migrations: {
+    path: 'prisma/migrations',
+    seed: 'tsx prisma/seed.ts',
+  },
+  datasource: {
+    url: process.env.DATABASE_URL,
+  },
+});</code></pre>
+  <div class="explain"><p>Prisma 7 no longer reads <code>.env</code> by itself, so this file loads it with Node’s built-in
+  <code>process.loadEnvFile</code>. That loader never overrides a variable that is already set: the test setup sets
+  <code>DATABASE_URL</code> to the <em>test</em> database before running <code>migrate deploy</code>, and that value wins.</p></div>
+</figure>
+
+<h2 id="queries">4. Everyday queries with the client</h2>
+<div class="example">
+  <div class="example-title">Example — the query shapes you will use most</div>
+<pre><code class="language-ts">// Read many: filter, sort, paginate
+const page = await prisma.vocabulary.findMany({
+  where: { userId, word: { contains: 'app', mode: 'insensitive' } },
+  orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+  skip: 20,          // skip the first 20 rows (page 2 of 20)
+  take: 20,          // return at most 20
+});
+
+// Read one (or null)
+const one = await prisma.vocabulary.findFirst({ where: { id, userId } });
+
+// Count
+const total = await prisma.vocabulary.count({ where: { userId } });
+
+// Create: returns the new row, with id, defaults and timestamps filled in
+const created = await prisma.vocabulary.create({
+  data: { userId, word: 'apple', vietnameseMeaning: 'quả táo', englishMeaning: 'a fruit' },
+});
+
+// Update / delete: throw error code P2025 when no row matches
+await prisma.vocabulary.update({ where: { id, userId }, data: { word: 'Apple' } });
+await prisma.vocabulary.delete({ where: { id, userId } });</code></pre>
+</div>
+
+<h3>In this project: the vocabulary repository</h3>
+<p>Only <strong>repositories</strong> talk to Prisma (Lesson 09). Here is the real one, method by method.</p>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/vocabulary/vocabulary.repository.ts">Backend/src/modules/vocabulary/vocabulary.repository.ts</a> · lines 55–91</figcaption>
+<pre><code class="language-ts">export function createVocabularyRepository(prisma: PrismaClient): VocabularyRepository {
+  return {
+    async list(userId, { search, sortBy, sortOrder, skip, take }) {
+      const where: Prisma.VocabularyWhereInput = { userId, ...buildSearchFilter(search) };
+      // One snapshot for rows and total, so pagination meta matches the page content.
+      const [items, total] = await prisma.$transaction([
+        prisma.vocabulary.findMany({ where, orderBy: buildOrderBy(sortBy, sortOrder), skip, take }),
+        prisma.vocabulary.count({ where }),
+      ]);
+      return { items, total };
+    },
+
+    findById(userId, id) {
+      return prisma.vocabulary.findFirst({ where: { id, userId } });
+    },
+
+    create(userId, input) {
+      return prisma.vocabulary.create({ data: { ...input, userId } });
+    },
+
+    async update(userId, id, input) {
+      try {
+        return await prisma.vocabulary.update({ where: { id, userId }, data: input });
+      } catch (error) {
+        if (isRecordNotFoundError(error)) return null;
+        throw error;
+      }
+    },
+    ...</code></pre>
+  <div class="explain">
+    <ul>
+      <li><strong>Every</strong> <code>where</code> contains <code>userId</code>, so a user can never read or change another user’s word.</li>
+      <li><code>Prisma.VocabularyWhereInput</code> is a generated type: a wrong field name in <code>where</code> is a compile error.</li>
+      <li><code>findFirst</code> returns <code>null</code> when nothing matches. <code>update</code> and <code>delete</code> throw instead, so the repository
+        catches Prisma’s “record not found” error (code <code>P2025</code>, checked in
+        <a href="../../Backend/src/shared/errors/databaseErrors.ts">databaseErrors.ts</a>, line 39) and returns <code>null</code> too. The service then decides it is a 404.</li>
+    </ul>
+  </div>
+</figure>
+
+<h2 id="transactions">5. Transactions and raw SQL</h2>
+<p><code>prisma.$transaction</code> has two forms:</p>
+<ul>
+  <li><strong>An array</strong> of queries: they run in one transaction. <code>list</code> above uses it so the rows and the total come
+    from the same moment; otherwise a word added between the two queries could make “page 3 of 2” appear.</li>
+  <li><strong>A function</strong> <code>async (tx) =&gt; { … }</code>: everything that uses <code>tx</code> commits together, and a thrown error rolls it all back.</li>
+</ul>
+
+<p>When Prisma’s API cannot express something, use tagged-template raw SQL: <code>$queryRaw</code> (returns rows) and
+<code>$executeRaw</code> (returns the number of changed rows). Values written as <code>${…}</code> are sent as
+<strong>parameters</strong>, never pasted into the SQL text, so they cannot cause SQL injection.</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/vocabulary/vocabulary.repository.ts">Backend/src/modules/vocabulary/vocabulary.repository.ts</a> · lines 93–105</figcaption>
+<pre><code class="language-ts">    replaceImageKey(userId, id, imageKey) {
+      // Row lock (FOR UPDATE) so two concurrent uploads for the same word are serialized and
+      // each sees the key it really replaced; otherwise one replaced file could be orphaned.
+      return prisma.$transaction(async (tx) =&gt; {
+        const rows = await tx.$queryRaw&lt;{ image_key: string | null }[]&gt;`
+          SELECT image_key FROM vocabularies
+          WHERE id = ${id}::uuid AND user_id = ${userId}::uuid FOR UPDATE`;
+        const current = rows[0];
+        if (current === undefined) return null;
+        const record = await tx.vocabulary.update({ where: { id, userId }, data: { imageKey } });
+        return { record, previousKey: current.image_key };
+      });
+    },</code></pre>
+  <div class="explain"><p>Prisma has no “lock this row” option, so the first step is raw SQL with <code>FOR UPDATE</code>. Raw SQL
+  uses the real column names (<code>image_key</code>, <code>user_id</code>), not the code names. The second step uses the normal
+  client, through <code>tx</code>, so both run in the same transaction. Row locks are explained in Lesson 25.</p></div>
+</figure>
+
+<div class="callout warn">
+  <span class="callout-title">Never build SQL by joining strings</span>
+  <code>$queryRawUnsafe('… WHERE word = \'' + input + '\'')</code> lets a user type SQL into your query. Always use the
+  tagged template <code>$queryRaw`… ${input}`</code>, which sends <code>input</code> as a parameter.
+</div>
+
+<h2 id="updatedat">6. The <code>@updatedAt</code> trap</h2>
+<p><code>@updatedAt</code> is convenient: Prisma sets it on every update it performs. But what does “updated” mean?
+In English Helper, <code>updatedAt</code> means “the content was last edited”. Answering a review question changes the
+counters of a word, yet the user did not <em>edit</em> it.</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/review/review.repository.ts">Backend/src/modules/review/review.repository.ts</a> · lines 98–110</figcaption>
+<pre><code class="language-ts">          // Relative increments (never read-modify-write). Raw SQL so `updated_at` keeps
+          // meaning "content last edited": reviewing a word is not editing it.
+          const answeredIds = [...outcome.correctIds, ...outcome.incorrectIds];
+          if (answeredIds.length &gt; 0) {
+            await tx.$executeRaw`
+              UPDATE vocabularies SET
+                review_count = review_count + 1,
+                correct_count = correct_count
+                  + CASE WHEN id = ANY(${outcome.correctIds}::uuid[]) THEN 1 ELSE 0 END,
+                incorrect_count = incorrect_count
+                  + CASE WHEN id = ANY(${outcome.correctIds}::uuid[]) THEN 0 ELSE 1 END,
+                last_reviewed_at = ${now}
+              WHERE id = ANY(${answeredIds}::uuid[]) AND user_id = ${userId}::uuid`;
+          }</code></pre>
+  <div class="explain"><p>Using <code>prisma.vocabulary.update</code> here would also bump <code>updated_at</code>. Raw SQL leaves it alone, and
+  <code>review_count = review_count + 1</code> is the relative update from Lesson 06, safe even if two reviews run at once.</p></div>
+</figure>
+
+<h2 id="client">7. Creating the client, and failing fast</h2>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/lib/prisma.ts">Backend/src/lib/prisma.ts</a> · lines 8–23</figcaption>
+<pre><code class="language-ts">/**
+ * Creates a Prisma client over the `pg` driver adapter (required by Prisma 7).
+ *
+ * A factory instead of a module-level singleton: the composition root (`server.ts`) creates
+ * exactly one client for the process, while integration tests create clients for the test
+ * database or for a deliberately unreachable one. Only repositories use the client.
+ */
+export function createPrismaClient(databaseUrl: string): PrismaClient {
+  const adapter = new PrismaPg({
+    connectionString: databaseUrl,
+    // Without a timeout a request would hang while PostgreSQL is unreachable; failing fast
+    // lets /health and the WebApp show "database unavailable" with Retry.
+    connectionTimeoutMillis: DB_CONNECT_TIMEOUT_MS,
+  });
+  return new PrismaClient({ adapter });
+}</code></pre>
+  <div class="explain"><p>Prisma 7 talks to PostgreSQL through a <strong>driver adapter</strong> (here the <code>pg</code> driver). The
+  <code>connectionTimeoutMillis</code> (5 seconds, from <a href="../../Backend/src/config/constants.ts">constants.ts</a>) makes a request fail
+  quickly when the database is down, instead of hanging. The function takes the URL as a parameter instead of reading
+  <code>process.env</code>, so tests can point it at the test database (Lesson 08 explains this pattern).</p></div>
+</figure>
+
+<h2 id="mistakes">Common mistakes and real problems from this project</h2>
+<table>
+  <tr><th>Symptom / mistake</th><th>Cause</th><th>Fix / lesson</th></tr>
+  <tr><td>Reviewing a word changed its “last edited” date</td><td><code>@updatedAt</code> bumps on every Prisma update</td><td>Raw SQL for the counters. ORM conveniences can change meaning; decide what a column means.</td></tr>
+  <tr><td>With the database stopped, the API answered 500 instead of 503</td><td>Prisma 7 with the pg adapter reports “unreachable” in a new shape (<code>meta.driverAdapterError.cause.kind</code>)</td><td>Captured the real error by stopping the database, then matched those fields (Lesson 11). Never guess an error’s shape.</td></tr>
+  <tr><td>Would an import keep the original <code>updatedAt</code>?</td><td>Prisma’s <code>@updatedAt</code> might overwrite it</td><td>Proved with a round-trip test (Lesson 29). Don’t assume library behaviour.</td></tr>
+  <tr><td>Types do not know a new column</td><td>The client was not regenerated</td><td><code>npm run db:migrate</code> (which also generates) or <code>npm run db:generate</code></td></tr>
+  <tr><td>Editing an old migration that already ran</td><td>Other databases already applied the old version</td><td>Never edit an applied migration; add a new one</td></tr>
+  <tr><td><code>update</code> throws when the id does not exist</td><td>Prisma throws <code>P2025</code> instead of returning null</td><td>Catch it with <code>isRecordNotFoundError</code>, as the repository does</td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> Open <a href="../../Backend/prisma/schema.prisma">schema.prisma</a>. For the <code>Session</code> model, write down: the table name, which field is unique, and what happens to sessions when their user is deleted.</li>
+    <li><span class="task-level">Easy</span> Run <code>npm run db:studio</code>, open <code>Vocabulary</code>, and find a word you created. Compare its <code>createdAt</code> and <code>updatedAt</code>. Edit its meaning in the WebApp and look again.</li>
+    <li><span class="task-level">Medium</span> Review a word in the WebApp. Did its <code>updatedAt</code> change? Did <code>reviewCount</code>? Explain with section 6.</li>
+    <li><span class="task-level">Medium</span> Open the folder of every migration in <code>prisma/migrations/</code>. Which ones were partly written by hand? (Hint: look for comments that explain decisions.)</li>
+    <li><span class="task-level">Challenge</span> In <code>vocabulary.repository.ts</code>, misspell <code>userId</code> as <code>userID</code> inside <code>findById</code>’s <code>where</code>. Run <code>npm run typecheck</code>. Read the error, then undo the change.</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>What is the difference between <code>migrate dev</code> and <code>migrate deploy</code>?</summary>
+    <p><code>migrate dev</code> compares the schema with the database, writes a new migration file and applies it (development only).
+    <code>migrate deploy</code> only applies migration files that already exist and have not run yet (test database, production).</p></details>
+  <details><summary>The model field is <code>vietnameseMeaning</code>. What is the column name, and where is that decided?</summary>
+    <p><code>vietnamese_meaning</code>, decided by <code>@map("vietnamese_meaning")</code>. Raw SQL must use the column name.</p></details>
+  <details><summary>Why does <code>list</code> run <code>findMany</code> and <code>count</code> inside <code>$transaction([...])</code>?</summary>
+    <p>So both read the same snapshot. Otherwise a row added or deleted between the two queries could make the total disagree
+    with the page content.</p></details>
+  <details><summary>Is <code>tx.$queryRaw`… WHERE id = ${id}::uuid`</code> safe against SQL injection? Why?</summary>
+    <p>Yes. In the tagged template, <code>${id}</code> becomes a query parameter sent separately from the SQL text, so it can
+    never be read as SQL.</p></details>
+  <details><summary>Where do the <code>CHECK</code> constraints live, and why there?</summary>
+    <p>In hand-written SQL at the end of the init migration, because Prisma’s schema language cannot express them.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li><code>schema.prisma</code> describes models; attributes like <code>@id</code>, <code>@default</code>, <code>@map</code>, <code>@db.*</code> and <code>@relation</code> map them to PostgreSQL.</li>
+    <li>Migrations are versioned SQL files in git: <code>db:migrate</code> creates and applies, <code>db:deploy</code> only applies.</li>
+    <li>The generated client gives typed queries: <code>findMany</code>, <code>findFirst</code>, <code>create</code>, <code>update</code>, <code>delete</code>, <code>count</code>.</li>
+    <li><code>$transaction</code> groups queries; <code>$queryRaw</code>/<code>$executeRaw</code> handle what Prisma cannot express, safely parameterised.</li>
+    <li>Know what conveniences do: <code>@updatedAt</code> would have changed the meaning of a column.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

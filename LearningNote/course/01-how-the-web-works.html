@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>01 · How the web works — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="01-how-the-web-works">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part A · Foundations · Lesson 01</p>
+  <h1>How the web works</h1>
+  <p class="meta"><span class="badge beginner">Beginner</span><span>⏱ about 30 minutes</span><span>No coding experience needed</span></p>
+  <p class="lead">Before React, Express or PostgreSQL, you need one mental picture: a <strong>client</strong> asks, a
+  <strong>server</strong> answers, and they talk in <strong>HTTP</strong> messages that carry <strong>JSON</strong>.
+  Everything else in this course plugs into that picture.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>What a client, a server, a URL and a port are.</li>
+    <li>What an HTTP request and response contain: method, path, headers, body, status code.</li>
+    <li>What JSON is and why APIs use it.</li>
+    <li>What a REST API is, and how English Helper’s API is shaped.</li>
+    <li>How one click (“save a word”) travels through every layer of this project.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="client-server">1. Clients and servers</h2>
+<p>A <strong>server</strong> is a program that waits for requests and answers them. A <strong>client</strong> is a program
+that sends requests. In English Helper:</p>
+<table>
+  <tr><th>Program</th><th>Role</th><th>Where it runs</th><th>Address in development</th></tr>
+  <tr><td>Backend (Express on Node.js)</td><td>Server</td><td>Your PC</td><td><code>http://127.0.0.1:3000</code></td></tr>
+  <tr><td>WebApp (React)</td><td>Client</td><td>Your browser</td><td><code>http://localhost:5173</code></td></tr>
+  <tr><td>MobileApp (React Native)</td><td>Client</td><td>Phone or emulator</td><td>—</td></tr>
+  <tr><td>PostgreSQL</td><td>Server (for the backend)</td><td>Docker on your PC</td><td><code>127.0.0.1:5432</code></td></tr>
+</table>
+<p>Notice that the backend is a <em>server</em> for the WebApp, but a <em>client</em> of PostgreSQL. “Client” and
+“server” are roles in a conversation, not kinds of computers.</p>
+
+<div class="analogy">
+  A restaurant. You (the client) give an order to the waiter. The kitchen (the server) prepares it and sends back a
+  plate. You never walk into the kitchen; you only see the menu (the API) and what comes back. The kitchen itself
+  orders ingredients from a supplier (the database).
+</div>
+
+<h3>URL, host and port</h3>
+<p>A <strong>URL</strong> says where to send a request:</p>
+<pre class="diagram">
+  http://127.0.0.1:3000/api/v1/vocabularies?page=2&amp;q=apple
+  └─┬─┘  └───┬───┘ └─┬┘└────────┬────────┘└──────┬─────┘
+ scheme    host   port       path          query string
+</pre>
+<ul>
+  <li><strong>Host</strong>: which machine. <code>127.0.0.1</code> and <code>localhost</code> both mean “this computer”.</li>
+  <li><strong>Port</strong>: which program on that machine. One PC runs the API on 3000 and the WebApp on 5173 at the same time.</li>
+  <li><strong>Path</strong>: which resource. <strong>Query string</strong>: options such as the page number or a search term.</li>
+</ul>
+
+<h2 id="http">2. HTTP: the language of the web</h2>
+<p>The client and server exchange plain-text messages. A <strong>request</strong> has a method, a path, headers and
+sometimes a body. A <strong>response</strong> has a status code, headers and usually a body.</p>
+
+<div class="example">
+  <div class="example-title">Example — one request and its response, as they travel over the network</div>
+<pre><code class="language-text">POST /api/v1/vocabularies HTTP/1.1
+Host: 127.0.0.1:3000
+Content-Type: application/json
+Cookie: eh_session=...
+
+{"word":"apple","wordClass":"noun","vietnameseMeaning":"quả táo","englishMeaning":"a round fruit"}
+
+---------------------------------------------------------------
+
+HTTP/1.1 201 Created
+Content-Type: application/json
+X-Request-Id: 6f1c...
+
+{"data":{"id":"0193...","word":"apple","wordClass":"noun", ... }}</code></pre>
+  <div class="explain">
+    <p>Top part: the <strong>request</strong>. Line 1 is the method and path, then headers (<code>Name: value</code>), an
+    empty line, then the body. Bottom part: the <strong>response</strong>: status line, headers, empty line, body.</p>
+  </div>
+</div>
+
+<h3>Methods say what you want to do</h3>
+<table>
+  <tr><th>Method</th><th>Meaning</th><th>In English Helper</th></tr>
+  <tr><td><code>GET</code></td><td>Read. Never changes data.</td><td><code>GET /vocabularies</code> lists words</td></tr>
+  <tr><td><code>POST</code></td><td>Create something / run an action</td><td><code>POST /vocabularies</code> adds a word</td></tr>
+  <tr><td><code>PATCH</code></td><td>Change some fields of one thing</td><td><code>PATCH /vocabularies/:id</code> edits a word</td></tr>
+  <tr><td><code>PUT</code></td><td>Replace one thing completely</td><td><code>PUT /vocabularies/:id/image</code> sets the image</td></tr>
+  <tr><td><code>DELETE</code></td><td>Remove</td><td><code>DELETE /vocabularies/:id</code></td></tr>
+</table>
+
+<h3>Status codes say how it went</h3>
+<table>
+  <tr><th>Range</th><th>Meaning</th><th>Examples you will meet in this project</th></tr>
+  <tr><td>2xx</td><td>Success</td><td><code>200 OK</code>, <code>201 Created</code>, <code>204 No Content</code> (deleted, nothing to return)</td></tr>
+  <tr><td>4xx</td><td>The <em>client</em> made a mistake</td><td><code>400</code> invalid input, <code>401</code> not signed in, <code>404</code> not found, <code>422</code> a business rule said no</td></tr>
+  <tr><td>5xx</td><td>The <em>server</em> has a problem</td><td><code>500</code> a bug, <code>503</code> the database is down</td></tr>
+</table>
+
+<div class="callout tip">
+  <span class="callout-title">Quick rule</span>
+  4xx = “fix your request”. 5xx = “not your fault, try again later”. That is why the WebApp shows a <em>Retry</em>
+  button for 503 but a field error for 400.
+</div>
+
+<h2 id="json">3. JSON: data as text</h2>
+<p><strong>JSON</strong> (JavaScript Object Notation) writes data as text that every language can read. It has
+objects <code>{ }</code>, arrays <code>[ ]</code>, strings in double quotes, numbers, <code>true</code>/<code>false</code> and <code>null</code>.</p>
+
+<div class="example">
+  <div class="example-title">Example — try this in your browser console (F12 → Console)</div>
+<pre><code class="language-js">const word = { word: 'apple', reviewCount: 3, tags: ['fruit'], image: null };
+
+const text = JSON.stringify(word);   // object → text, to send over HTTP
+console.log(text);                   // {"word":"apple","reviewCount":3,"tags":["fruit"],"image":null}
+
+const back = JSON.parse(text);       // text → object, after receiving
+console.log(back.reviewCount + 1);   // 4</code></pre>
+  <div class="explain"><p>HTTP only carries text. <code>JSON.stringify</code> and <code>JSON.parse</code> are the bridge between
+  JavaScript objects and that text. Dates become strings too — that is why the API sends dates as ISO text such as
+  <code>"2026-12-09T08:30:00.000Z"</code>.</p></div>
+</div>
+
+<h2 id="rest">4. REST APIs and this project’s API</h2>
+<p>An <strong>API</strong> (Application Programming Interface) is the menu a server offers. A <strong>REST</strong> API
+organises that menu around <em>resources</em> (nouns in the path) and uses HTTP methods as the verbs. All of English
+Helper’s endpoints start with <code>/api/v1</code> (the <code>v1</code> lets a future, incompatible version live next to it).</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/vocabulary/vocabulary.routes.ts">Backend/src/modules/vocabulary/vocabulary.routes.ts</a> · lines 9–22</figcaption>
+<pre><code class="language-ts">export function createVocabularyRouter(
+  controller: VocabularyController,
+  imageUpload: RequestHandler,
+): Router {
+  const router = Router();
+  router.get('/', controller.list);
+  router.post('/', controller.create);
+  router.get('/:id', controller.get);
+  router.patch('/:id', controller.update);
+  router.delete('/:id', controller.remove);
+  router.put('/:id/image', imageUpload, controller.setImage);
+  router.delete('/:id/image', controller.removeImage);
+  return router;
+}</code></pre>
+  <div class="explain">
+    <p>Read it as a menu: <em>method + path → function that handles it</em>. <code>:id</code> is a placeholder: for
+    <code>GET /vocabularies/0193abc</code>, the handler receives <code>id = "0193abc"</code>. This router is mounted under
+    <code>/api/v1/vocabularies</code> in <a href="../../Backend/src/app.ts">app.ts</a> (line 188). You will write routers like this in Lesson 08.</p>
+  </div>
+</figure>
+
+<h3>One shape for every answer</h3>
+<p>A good API answers in a predictable shape, so clients can handle every response the same way. This project uses
+an <strong>envelope</strong>: success is <code>{ "data": ... }</code>, failure is <code>{ "error": { "code", "message" } }</code>.</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/shared/http/response.ts">Backend/src/shared/http/response.ts</a> · lines 5–24</figcaption>
+<pre><code class="language-ts">/** Success envelope: `{ data, meta? }` (Backend/AI/Rules/api.md). */
+export interface SuccessBody&lt;T&gt; {
+  data: T;
+  meta?: Record&lt;string, unknown&gt;;
+}
+
+/** Error envelope: `{ error: { code, message, details? } }`. */
+export interface ErrorBody {
+  error: { code: string; message: string; details?: Record&lt;string, unknown&gt; };
+}
+
+export function sendData(
+  res: Response,
+  data: unknown,
+  options: { status?: number; meta?: Record&lt;string, unknown&gt; } = {},
+): void {
+  const body: SuccessBody&lt;unknown&gt; =
+    options.meta === undefined ? { data } : { data, meta: options.meta };
+  res.status(options.status ?? 200).json(body);
+}</code></pre>
+  <div class="explain">
+    <p>Every successful handler calls <code>sendData</code>, so no endpoint can “forget” the envelope.
+    <code>res.status(...).json(body)</code> sets the status code, turns the object into JSON text and sends it.
+    Don’t worry about <code>interface</code> and <code>&lt;T&gt;</code> yet — Lesson 04 explains them.</p>
+  </div>
+</figure>
+
+<div class="callout note">
+  <span class="callout-title">Why error <em>codes</em> instead of messages?</span>
+  The backend answers <code>"code": "VOCABULARY_NOT_FOUND"</code>, never a sentence for the user. The WebApp and the
+  MobileApp translate the code into English or Vietnamese themselves. The full list lives in
+  <a href="../../Backend/src/shared/errors/errorCodes.ts">errorCodes.ts</a>. Lesson 11 shows how errors flow.
+</div>
+
+<h3>The smallest endpoint: <code>/health</code></h3>
+<p>Clients first ask “are you there, and is the database up?”. Here is the whole endpoint:</p>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/health/health.routes.ts">Backend/src/modules/health/health.routes.ts</a> · lines 8–25</figcaption>
+<pre><code class="language-ts">/**
+ * GET /health → 200 { data: { status: 'ok', database: 'up', time } }
+ *             → 503 { error: { code: 'DATABASE_UNAVAILABLE', details: { report } } }
+ */
+export function createHealthRouter(healthService: HealthService): Router {
+  const router = Router();
+
+  router.get('/', async (_req, res) =&gt; {
+    const report = await healthService.check();
+    if (report.database === 'down') {
+      throw new AppError('DATABASE_UNAVAILABLE', 'Database is unavailable', { ...report });
+    }
+    sendData(res, report);
+  });
+
+  return router;
+}</code></pre>
+  <div class="explain">
+    <p>The comment at the top is the contract: what the client gets when things are fine (200) and when the
+    database is down (503). The WebApp calls this once at start-up and shows a “not available” screen with Retry if
+    it fails (<a href="../../WebApp/src/app/BackendStatusGate.tsx">BackendStatusGate.tsx</a>).</p>
+  </div>
+</figure>
+
+<h2 id="client-side">5. The client side: sending a request</h2>
+<p>Browsers have a built-in function, <code>fetch</code>, that sends HTTP requests. The WebApp calls it in exactly one
+place, so every request gets the same headers, cookies and error handling.</p>
+
+<div class="example">
+  <div class="example-title">Example — the simplest fetch (run it in the console of http://localhost:5173 while the backend runs)</div>
+<pre><code class="language-js">const response = await fetch('http://127.0.0.1:3000/api/v1/health');
+console.log(response.status);          // 200 (or 503 if the database is stopped)
+const body = await response.json();    // parse the JSON text
+console.log(body.data.database);       // "up"</code></pre>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/shared/api/httpClient.ts">WebApp/src/shared/api/httpClient.ts</a> · lines 96–118 (simplified view of <code>send</code>)</figcaption>
+<pre><code class="language-ts">  const url = buildUrl(path, query);
+  // For FormData the browser must set Content-Type itself (it adds the multipart boundary).
+  const isMultipart = body instanceof FormData;
+
+  try {
+    const response = await fetch(url, {
+      method,
+      signal,
+      // The session is an HttpOnly cookie; the WebApp and the API are different origins, so the
+      // browser sends it only when asked to (the API allows it via CORS credentials).
+      credentials: 'include',
+      headers: {
+        Accept: 'application/json',
+        ...(body !== undefined &amp;&amp; !isMultipart &amp;&amp; { 'Content-Type': 'application/json' }),
+      },
+      body: body === undefined ? undefined : isMultipart ? body : JSON.stringify(body),
+    });
+    ...
+  } catch (error) {
+    ...
+    throw new ApiError({ kind: 'network', message: `Cannot reach ${url}`, cause: error });
+  }</code></pre>
+  <div class="explain">
+    <p>You can already recognise the HTTP pieces: <strong>method</strong>, <strong>headers</strong>
+    (<code>Content-Type: application/json</code>), and a <strong>body</strong> made with <code>JSON.stringify</code>.
+    <code>credentials: 'include'</code> asks the browser to send the sign-in cookie (Lesson 26). If the server cannot be
+    reached at all, <code>fetch</code> throws, and the code turns that into one error type the UI understands.</p>
+  </div>
+</figure>
+
+<h2 id="big-picture">6. The big picture: saving one word</h2>
+<p>Here is what happens when you press <em>Save</em> on the “Add word” page. Each box is a lesson later in the course.</p>
+
+<div class="flow vertical">
+  <div class="step">VocabularyForm <small>React component checks the fields (Lessons 15–16, 20)</small></div>
+  <div class="arrow">▼</div>
+  <div class="step">dataProvider → apiRequest <small>builds <code>POST /api/v1/vocabularies</code> (Lesson 19)</small></div>
+  <div class="arrow">▼ HTTP + JSON</div>
+  <div class="step">Express middleware <small>security headers, CORS, logging, JSON parsing, “who is signed in?” (Lessons 08, 26)</small></div>
+  <div class="arrow">▼</div>
+  <div class="step">Route → controller → Zod validation <small>(Lessons 09–10)</small></div>
+  <div class="arrow">▼</div>
+  <div class="step">Service → repository → Prisma <small>business rules, then database access (Lessons 07, 09)</small></div>
+  <div class="arrow">▼ SQL</div>
+  <div class="step">PostgreSQL <small>stores the row; constraints protect it (Lesson 06)</small></div>
+  <div class="arrow">▲ back up: row → JSON → <code>201 { data }</code> → “apple was added”</div>
+</div>
+
+<div class="callout tip">
+  <span class="callout-title">Keep this picture</span>
+  When something breaks, ask “which box failed?”. A red request in the browser’s Network tab means the server
+  answered with an error (look at the code). No response at all means the backend is not running or not reachable.
+  The longer written version of this walk-through is in <a href="../big-picture.md">big-picture.md</a>.
+</div>
+
+<h2 id="mistakes">Common beginner mistakes</h2>
+<table>
+  <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+  <tr><td>Using <code>GET</code> to change data</td><td>Browsers, caches and crawlers repeat GETs freely, so data changes by accident</td><td>GET only reads; use POST/PATCH/DELETE for changes</td></tr>
+  <tr><td>Forgetting <code>Content-Type: application/json</code></td><td>The server does not parse the body; it looks empty</td><td>Send the header (the project’s <code>httpClient</code> does it for you)</td></tr>
+  <tr><td>Treating every non-200 the same</td><td>A user sees “try again later” for their own typo</td><td>Handle 4xx (fix input) and 5xx (retry) differently</td></tr>
+  <tr><td>Sending user-facing sentences from the API</td><td>The app cannot show them in Vietnamese</td><td>Send stable codes; clients translate them</td></tr>
+  <tr><td>Thinking <code>localhost</code> is always your PC</td><td>On a phone, <code>localhost</code> is the phone itself</td><td>Lesson 33 explains <code>adb reverse</code> and LAN addresses</td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> Start the backend (<code>npm run dev</code> in <code>Backend/</code>; Lesson 05 has the full setup) and open
+      <code>http://127.0.0.1:3000/api/v1/health</code> in the browser. Which fields are in <code>data</code>?</li>
+    <li><span class="task-level">Easy</span> Open the WebApp, press F12 → <strong>Network</strong>, then add a word. Click the
+      <code>vocabularies</code> request. Find the method, the status code, the <code>Content-Type</code> header, the request
+      body (Payload tab) and the response body.</li>
+    <li><span class="task-level">Medium</span> In the same response, find the <code>X-Request-Id</code> header. Now look in the
+      terminal running the backend: find the log line with the same id.</li>
+    <li><span class="task-level">Medium</span> Stop the database (<code>npm run db:down</code> in <code>Backend/</code>) and reload the health
+      URL. What status code and error code do you get? Start it again with <code>npm run db:up</code>.</li>
+    <li><span class="task-level">Challenge</span> From a terminal, call the health endpoint with curl:
+<pre><code class="language-bash">curl -i http://127.0.0.1:3000/api/v1/health</code></pre>
+      The <code>-i</code> flag prints the headers. Which security headers do you see that you did not set yourself?
+      (They come from <code>helmet</code>, Lesson 08.)</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>The backend is a server. Is it ever a client?</summary>
+    <p>Yes. It is a client of PostgreSQL (it sends SQL and waits for answers) and, for Google sign-in, a client of
+    Google’s key server. “Client” and “server” are roles in one conversation.</p></details>
+  <details><summary>Which method and path would you use to change only the English meaning of a word?</summary>
+    <p><code>PATCH /api/v1/vocabularies/:id</code> with a body such as <code>{"englishMeaning":"..."}</code>. PATCH changes
+    only the fields you send.</p></details>
+  <details><summary>The API answers <code>404 VOCABULARY_NOT_FOUND</code>. Whose “fault” is it, and should the app offer Retry?</summary>
+    <p>A 4xx means the request cannot succeed as it is (the word does not exist, maybe deleted in another tab).
+    Retrying the same request will not help; the app should say “not found” and offer to go back.</p></details>
+  <details><summary>Why does the API send <code>"code"</code> values and not ready-made messages?</summary>
+    <p>So each client can translate them into the user’s language, and so the code can stay stable while the wording
+    of messages changes.</p></details>
+  <details><summary>What does <code>JSON.stringify</code> do with a JavaScript <code>Date</code>?</summary>
+    <p>It turns it into an ISO text such as <code>"2026-12-09T08:30:00.000Z"</code>. JSON has no date type, so the receiver
+    must turn the text back into a date if it needs one.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>A client sends an HTTP <strong>request</strong> (method, path, headers, body); a server sends a
+      <strong>response</strong> (status, headers, body).</li>
+    <li>Methods are verbs (GET reads, POST creates, PATCH edits, DELETE removes). Status codes: 2xx ok, 4xx client
+      problem, 5xx server problem.</li>
+    <li>JSON is how data travels as text. English Helper wraps every answer in <code>{ data }</code> or
+      <code>{ error: { code } }</code>.</li>
+    <li>One click passes through the React form, the HTTP client, Express, validation, service, repository, Prisma and
+      PostgreSQL — and back. The rest of the course opens each box.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

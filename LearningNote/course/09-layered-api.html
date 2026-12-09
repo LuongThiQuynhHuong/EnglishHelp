@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>09 · A layered API: routes, controllers, services, repositories — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="09-layered-api">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part B · Backend · Lesson 09</p>
+  <h1>A layered API: routes, controllers, services, repositories</h1>
+  <p class="meta"><span class="badge intermediate">Intermediate</span><span>⏱ about 60 minutes</span><span>Needs: Lessons 04, 07 and 08</span></p>
+  <p class="lead">You could write a whole endpoint in one function: read the request, check it, query the database,
+  build JSON. It works for one endpoint and becomes a tangle at thirty. This project splits every feature into
+  <strong>layers</strong>, each with one job. In this lesson you follow the vocabulary feature through all of them.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>The five pieces of a feature module: routes, controller, service, repository, mapper.</li>
+    <li>What each layer is allowed to know, and why that makes code easier to change and test.</li>
+    <li>Factory functions <code>createXxx(deps)</code> as a simple alternative to classes.</li>
+    <li>Why every service and repository method takes <code>userId</code> first.</li>
+    <li>DTOs: why the API shape is not the database shape (ISO dates, image URL instead of key).</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="layers">1. The layers and their jobs</h2>
+<div class="flow">
+  <div class="step">Route <small>method + path → controller</small></div><div class="arrow">→</div>
+  <div class="step">Controller <small>HTTP only</small></div><div class="arrow">→</div>
+  <div class="step">Service <small>business rules</small></div><div class="arrow">→</div>
+  <div class="step">Repository <small>database only</small></div><div class="arrow">→</div>
+  <div class="step">Prisma / PostgreSQL</div>
+</div>
+<p>On the way back, a <strong>mapper</strong> turns the database row into the API shape (a <strong>DTO</strong>, Data Transfer Object).</p>
+
+<table>
+  <tr><th>Layer</th><th>Knows about</th><th>Never touches</th><th>File</th></tr>
+  <tr><td>Routes</td><td>Paths and methods</td><td>Logic</td><td><a href="../../Backend/src/modules/vocabulary/vocabulary.routes.ts">vocabulary.routes.ts</a></td></tr>
+  <tr><td>Controller</td><td><code>req</code>, <code>res</code>, status codes, validation, the current user</td><td>The database, business rules</td><td><a href="../../Backend/src/modules/vocabulary/vocabulary.controller.ts">vocabulary.controller.ts</a></td></tr>
+  <tr><td>Service</td><td>Rules: “not found”, image lifecycle, paging</td><td>Express types, SQL</td><td><a href="../../Backend/src/modules/vocabulary/vocabulary.service.ts">vocabulary.service.ts</a></td></tr>
+  <tr><td>Repository</td><td>Prisma queries</td><td>HTTP, error codes for users</td><td><a href="../../Backend/src/modules/vocabulary/vocabulary.repository.ts">vocabulary.repository.ts</a></td></tr>
+  <tr><td>Mapper</td><td>Row → JSON shape</td><td>Everything else</td><td><a href="../../Backend/src/modules/vocabulary/vocabulary.mapper.ts">vocabulary.mapper.ts</a></td></tr>
+</table>
+
+<div class="analogy">
+  A restaurant again. The <strong>waiter</strong> (controller) takes the order and brings the plate, but never cooks. The
+  <strong>chef</strong> (service) decides how a dish is made and refuses impossible orders. The <strong>storeroom keeper</strong>
+  (repository) fetches ingredients and knows where everything is shelved. The <strong>plating</strong> (mapper) makes the dish
+  look the way the menu promised. You can replace the storeroom (a new database) without retraining the waiters.
+</div>
+
+<h3>Why bother?</h3>
+<ul>
+  <li><strong>Change in one place.</strong> Switching from local files to cloud storage, or from Prisma to another tool, touches one layer.</li>
+  <li><strong>Test without servers.</strong> A service gets a fake repository in a unit test: no HTTP, no database (Lesson 14).</li>
+  <li><strong>Read quickly.</strong> A bug in a status code? Look in the controller. Wrong data? Look in the service or repository.</li>
+</ul>
+
+<h2 id="factories">2. Factory functions instead of classes</h2>
+<p>Each layer is built by a function that <strong>receives its dependencies</strong> and returns an object of methods.
+It is the same dependency-injection idea as <code>createApp</code> in Lesson 08, applied to every layer.</p>
+
+<div class="example">
+  <div class="example-title">Example — a factory with an interface (runs in any TypeScript file)</div>
+<pre><code class="language-ts">interface Greeter {
+  greet(name: string): string;
+}
+
+// The dependency (how to get the time) is passed in, not created inside.
+function createGreeter(deps: { now: () =&gt; Date }): Greeter {
+  return {
+    greet(name) {
+      const hour = deps.now().getHours();
+      return `${hour &lt; 12 ? 'Good morning' : 'Hello'}, ${name}`;
+    },
+  };
+}
+
+const real = createGreeter({ now: () =&gt; new Date() });
+const forTest = createGreeter({ now: () =&gt; new Date('2026-01-01T08:00:00') });
+console.log(forTest.greet('Huong'));   // always "Good morning, Huong"</code></pre>
+  <div class="explain"><p>The <code>interface</code> says what the object can do; the factory decides how. Because the clock is injected,
+  a test can fix the time. No <code>class</code>, no <code>this</code>, no <code>new</code>.</p></div>
+</div>
+
+<p>In the project, <a href="../../Backend/src/app.ts">app.ts</a> wires the vocabulary layers together, from the bottom up:</p>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/app.ts">Backend/src/app.ts</a> · lines 181–198</figcaption>
+<pre><code class="language-ts">  const vocabularyRepository = createVocabularyRepository(prisma);
+  const vocabularyService = createVocabularyService({
+    repository: vocabularyRepository,
+    imageStorage,
+    maxImageBytes: config.imageMaxBytes,
+    logger,
+  });
+  router.use(
+    '/vocabularies',
+    createVocabularyRouter(
+      createVocabularyController(vocabularyService),
+      createFileUploadMiddleware({
+        field: IMAGE_UPLOAD_FIELD,
+        maxBytes: config.imageMaxBytes,
+        tooLargeCode: 'IMAGE_TOO_LARGE',
+      }),
+    ),
+  );</code></pre>
+  <div class="explain"><p>Read it as a stack of boxes: Prisma goes into the repository, the repository into the service, the service
+  into the controller, the controller into the router. Each layer only knows the one directly below it.</p></div>
+</figure>
+
+<h2 id="controller">3. The controller: HTTP only</h2>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/vocabulary/vocabulary.controller.ts">Backend/src/modules/vocabulary/vocabulary.controller.ts</a> · lines 29–63</figcaption>
+<pre><code class="language-ts">/** HTTP only: validated input → service → DTO in the response envelope. */
+export function createVocabularyController(service: VocabularyService): VocabularyController {
+  return {
+    list: withValidation({ query: listVocabularyQuerySchema }, async ({ query }, req, res) =&gt; {
+      const { items, meta } = await service.list(getUserId(res), query);
+      const imageBaseUrl = getImageBaseUrl(req);
+      sendData(
+        res,
+        items.map((item) =&gt; toVocabularyDto(item, imageBaseUrl)),
+        { meta: { ...meta } },
+      );
+    }),
+
+    get: withValidation({ params: vocabularyIdParamsSchema }, async ({ params }, req, res) =&gt; {
+      const record = await service.get(getUserId(res), params.id);
+      sendData(res, toVocabularyDto(record, getImageBaseUrl(req)));
+    }),
+
+    create: withValidation({ body: createVocabularyBodySchema }, async ({ body }, req, res) =&gt; {
+      const record = await service.create(getUserId(res), body);
+      sendData(res, toVocabularyDto(record, getImageBaseUrl(req)), { status: 201 });
+    }),
+    ...
+    remove: withValidation({ params: vocabularyIdParamsSchema }, async ({ params }, _req, res) =&gt; {
+      await service.delete(getUserId(res), params.id);
+      res.status(204).end();
+    }),</code></pre>
+  <div class="explain">
+    <p>Every handler follows the same four steps:</p>
+    <ol>
+      <li><code>withValidation</code> checks the input and hands over typed values (Lesson 10).</li>
+      <li><code>getUserId(res)</code> asks who is signed in.</li>
+      <li>One call to the service.</li>
+      <li>The mapper builds the DTO, <code>sendData</code> wraps it in <code>{ data }</code> with the right status (<code>201</code> for create, <code>204</code> for delete).</li>
+    </ol>
+    <p>There is no <code>if</code> about business rules here, and no <code>try/catch</code>: errors flow to the central error handler (Lesson 08).</p>
+  </div>
+</figure>
+
+<h3>Who is signed in? <code>getUserId</code></h3>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/shared/http/currentUser.ts">Backend/src/shared/http/currentUser.ts</a> · lines 9–30</figcaption>
+<pre><code class="language-ts">const LOCALS_KEY = 'currentUser';
+
+/** Called only by the `requireAuth` middleware. */
+export function setCurrentUser(res: Response, user: CurrentUser): void {
+  res.locals[LOCALS_KEY] = user;
+}
+
+/**
+ * The signed-in user. Only valid on routes mounted behind `requireAuth`; reaching it without one
+ * is a wiring bug, not a client error, so it throws a plain Error (becomes a 500).
+ */
+export function getCurrentUser(res: Response): CurrentUser {
+  const user = res.locals[LOCALS_KEY] as CurrentUser | undefined;
+  if (user === undefined) {
+    throw new Error('getCurrentUser called on a route without requireAuth');
+  }
+  return user;
+}
+
+export function getUserId(res: Response): string {
+  return getCurrentUser(res).id;
+}</code></pre>
+  <div class="explain"><p><code>res.locals</code> is Express’s per-request storage. The <code>requireAuth</code> middleware (Lesson 26) stores the user
+  there; controllers read it back. If a route was mounted without <code>requireAuth</code>, this throws loudly instead of
+  silently treating the request as “nobody”.</p></div>
+</figure>
+
+<h2 id="service">4. The service: business rules</h2>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/vocabulary/vocabulary.service.ts">Backend/src/modules/vocabulary/vocabulary.service.ts</a> · lines 21–40</figcaption>
+<pre><code class="language-ts">/** Every operation acts on the given user's words only (first parameter). */
+export interface VocabularyService {
+  list(
+    userId: string,
+    query: ListVocabularyQuery,
+  ): Promise&lt;{ items: VocabularyRecord[]; meta: PageMeta }&gt;;
+  get(userId: string, id: string): Promise&lt;VocabularyRecord&gt;;
+  create(userId: string, input: CreateVocabularyInput): Promise&lt;VocabularyRecord&gt;;
+  update(userId: string, id: string, input: UpdateVocabularyInput): Promise&lt;VocabularyRecord&gt;;
+  delete(userId: string, id: string): Promise&lt;void&gt;;
+  setImage(userId: string, id: string, upload: ImageUpload): Promise&lt;VocabularyRecord&gt;;
+  removeImage(userId: string, id: string): Promise&lt;VocabularyRecord&gt;;
+}
+
+interface VocabularyServiceDeps {
+  repository: VocabularyRepository;
+  imageStorage: ImageStorage;
+  maxImageBytes: number;
+  logger: Pick&lt;Logger, 'warn'&gt;;
+}</code></pre>
+  <div class="explain"><p>The interface is the contract. Notice what is missing: no <code>Request</code>, no <code>Response</code>. A service can be
+  called from a controller, a script or a test the same way.</p></div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/vocabulary/vocabulary.service.ts">Backend/src/modules/vocabulary/vocabulary.service.ts</a> · lines 64–90 and 127–134</figcaption>
+<pre><code class="language-ts">  return {
+    async list(userId, { q, page, pageSize, sortBy, sortOrder }) {
+      const { items, total } = await repository.list(userId, {
+        search: q,
+        sortBy,
+        sortOrder,
+        ...toSkipTake({ page, pageSize }),
+      });
+      return { items, meta: { page, pageSize, total } };
+    },
+
+    async get(userId, id) {
+      return orNotFound(await repository.findById(userId, id), id);
+    },
+
+    create(userId, input) {
+      return repository.create(userId, input);
+    },
+
+    async update(userId, id, input) {
+      return orNotFound(await repository.update(userId, id, input), id);
+    },
+
+    async delete(userId, id) {
+      const deleted = orNotFound(await repository.delete(userId, id), id);
+      await removeFileQuietly(deleted.imageKey);
+    },
+    ...
+function notFound(id: string): AppError {
+  return new AppError('VOCABULARY_NOT_FOUND', `Vocabulary ${id} not found`, { id });
+}
+
+function orNotFound(record: VocabularyRecord | null, id: string): VocabularyRecord {
+  if (record === null) throw notFound(id);
+  return record;
+}</code></pre>
+  <div class="explain">
+    <ul>
+      <li>The repository says “no row” with <code>null</code>; the <strong>service</strong> decides that means <code>VOCABULARY_NOT_FOUND</code> (a 404).</li>
+      <li><code>list</code> turns “page 3, 20 per page” into “skip 40, take 20” — a rule about paging, not about HTTP or SQL (Lesson 12).</li>
+      <li><code>delete</code> also removes the image file. Coordinating the database and the disk is business logic, so it lives here (Lesson 13).</li>
+      <li>For simple CRUD the service is thin, and that is fine. The review service (Lesson 24) is where it gets thick.</li>
+    </ul>
+  </div>
+</figure>
+
+<h2 id="repository">5. The repository: the only door to the database</h2>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/vocabulary/vocabulary.repository.ts">Backend/src/modules/vocabulary/vocabulary.repository.ts</a> · lines 23–41</figcaption>
+<pre><code class="language-ts">/**
+ * Every method is scoped to one user: a word that belongs to someone else behaves exactly like a
+ * word that does not exist (null / not found), so ids cannot be probed across accounts.
+ */
+export interface VocabularyRepository {
+  list(
+    userId: string,
+    params: VocabularyListParams,
+  ): Promise&lt;{ items: VocabularyRecord[]; total: number }&gt;;
+  findById(userId: string, id: string): Promise&lt;VocabularyRecord | null&gt;;
+  create(userId: string, input: CreateVocabularyInput): Promise&lt;VocabularyRecord&gt;;
+  /** Returns null when the user has no word with this id. */
+  update(
+    userId: string,
+    id: string,
+    input: UpdateVocabularyInput,
+  ): Promise&lt;VocabularyRecord | null&gt;;
+  /** Returns the deleted row (its imageKey is needed for file cleanup), or null if missing. */
+  delete(userId: string, id: string): Promise&lt;VocabularyRecord | null&gt;;</code></pre>
+  <div class="explain"><p>You read the implementation in Lesson 07. The key design choice is in the comment: someone else’s word
+  looks exactly like a missing word. A user cannot even learn that an id exists in another account.</p></div>
+</figure>
+
+<div class="callout tip">
+  <span class="callout-title">Make the safe thing the only shape</span>
+  <code>userId</code> is the <strong>first parameter of every method</strong>, in the service and the repository. You cannot call
+  <code>findById</code> without deciding whose word you mean, so “forgot to filter by user” cannot happen silently. An
+  integration test signs in as two users and proves neither can see the other’s data
+  (<a href="../../Backend/tests/integration/isolation.int.test.ts">isolation.int.test.ts</a>).
+</div>
+
+<h2 id="mapper">6. The mapper: row → DTO</h2>
+<p>The database row and the JSON the API sends are different on purpose. The <strong>mapper</strong> is the one place that
+converts.</p>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/vocabulary/vocabulary.mapper.ts">Backend/src/modules/vocabulary/vocabulary.mapper.ts</a> · lines 6–41</figcaption>
+<pre><code class="language-ts">/** The API representation of a vocabulary (Backend/AI/Features/vocabulary.md). */
+export interface VocabularyDto {
+  id: string;
+  word: string;
+  vietnameseMeaning: string;
+  englishMeaning: string;
+  /** Null only for words created before word classes existed. */
+  wordClass: WordClass | null;
+  ipa: string | null;
+  /** Absolute URL of the image, or null. The storage key itself stays internal. */
+  image: string | null;
+  createdAt: string;
+  updatedAt: string;
+  reviewCount: number;
+  correctCount: number;
+  incorrectCount: number;
+  lastReviewedAt: string | null;
+}
+
+export function toVocabularyDto(record: VocabularyRecord, imageBaseUrl: string): VocabularyDto {
+  return {
+    id: record.id,
+    word: record.word,
+    vietnameseMeaning: record.vietnameseMeaning,
+    englishMeaning: record.englishMeaning,
+    wordClass: toWordClass(record.wordClass),
+    ipa: record.ipa,
+    image: toImageUrl(imageBaseUrl, record.imageKey),
+    createdAt: record.createdAt.toISOString(),
+    updatedAt: record.updatedAt.toISOString(),
+    reviewCount: record.reviewCount,
+    correctCount: record.correctCount,
+    incorrectCount: record.incorrectCount,
+    lastReviewedAt: record.lastReviewedAt?.toISOString() ?? null,
+  };
+}</code></pre>
+</figure>
+
+<table>
+  <tr><th>Row (database)</th><th>DTO (API)</th><th>Why</th></tr>
+  <tr><td><code>userId</code></td><td>— (not sent)</td><td>The client already knows who it is; internal data stays internal</td></tr>
+  <tr><td><code>imageKey: "0193….png"</code></td><td><code>image: "http://127.0.0.1:3000/api/v1/images/0193….png"</code></td><td>Clients need a URL they can load; the storage key is an internal detail</td></tr>
+  <tr><td><code>createdAt: Date</code></td><td><code>"2026-12-09T08:30:00.000Z"</code></td><td>JSON has no date type; ISO text is unambiguous</td></tr>
+  <tr><td><code>wordClass: string | null</code></td><td><code>WordClass | null</code></td><td><code>toWordClass</code> turns an unknown stored value into <code>null</code> instead of passing it on</td></tr>
+</table>
+
+<p>The image URL is built from the request itself (<a href="../../Backend/src/shared/http/requestUrl.ts">requestUrl.ts</a>, lines 13–21),
+so it works whether the client used <code>localhost</code>, <code>127.0.0.1</code>, a LAN IP or HTTPS.</p>
+
+<div class="callout note">
+  <span class="callout-title">Why not send the Prisma row directly?</span>
+  Then the API would change every time the database changes, and internal fields would leak. With a mapper, renaming a
+  column or adding an internal field is invisible to the WebApp and the MobileApp.
+</div>
+
+<h2 id="mistakes">Common mistakes</h2>
+<table>
+  <tr><th>Mistake</th><th>What goes wrong</th><th>Do this instead</th></tr>
+  <tr><td>Calling Prisma from a controller</td><td>Database logic spreads across HTTP code; hard to test and to change</td><td>Controller → service → repository</td></tr>
+  <tr><td>Throwing HTTP status numbers from the repository</td><td>The database layer starts deciding HTTP behaviour</td><td>Return <code>null</code>; the service throws an <code>AppError</code> with a code</td></tr>
+  <tr><td>Passing <code>req</code> into a service</td><td>The service can only run inside Express</td><td>Pass plain values (<code>userId</code>, validated input)</td></tr>
+  <tr><td>Forgetting <code>userId</code> in one query</td><td>One user reads or edits another’s data</td><td><code>userId</code> as the first parameter everywhere, plus a two-account test</td></tr>
+  <tr><td>Returning the database row as JSON</td><td>Leaks internal fields; API breaks when the schema changes</td><td>A mapper and a DTO type</td></tr>
+  <tr><td>An old service test stopped compiling after the service gained dependencies</td><td>Every test built the service by hand</td><td>A <code>serviceWith(...)</code> helper with defaults (<a href="../../Backend/src/modules/vocabulary/vocabulary.service.test.ts">vocabulary.service.test.ts</a>)</td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> For <code>PATCH /api/v1/vocabularies/:id</code>, write the chain of function names from the route to Prisma and back (route → … → mapper).</li>
+    <li><span class="task-level">Easy</span> Open the <a href="../../Backend/src/modules/settings/">settings module</a>. Which layers does it have, and which does it skip? Read the comment above <code>createSettingsRouter</code> in <a href="../../Backend/src/modules/settings/settings.routes.ts">settings.routes.ts</a>: when is it fine to skip a layer?</li>
+    <li><span class="task-level">Medium</span> Ask for a word id that does not exist: <code>GET /api/v1/vocabularies/00000000-0000-7000-8000-000000000000</code> (signed in, e.g. from the browser). Which layer returns <code>null</code>, and which turns it into <code>404</code>?</li>
+    <li><span class="task-level">Medium</span> Add a field <code>reviewed: boolean</code> to the DTO that is <code>true</code> when <code>reviewCount &gt; 0</code>. Which single file must change? Run <code>npm run typecheck</code>, then undo it.</li>
+    <li><span class="task-level">Challenge</span> Read <a href="../../Backend/src/modules/vocabulary/vocabulary.service.test.ts">vocabulary.service.test.ts</a>. How does it test the service without a database? Find <code>fakeRepository</code> and <code>serviceWith</code>: what do they pass as <code>repository</code>, <code>imageStorage</code> and <code>logger</code>?</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>Which layer decides that a missing word is a <code>404 VOCABULARY_NOT_FOUND</code>?</summary>
+    <p>The service (<code>orNotFound</code>). The repository only reports <code>null</code>; the controller never checks.</p></details>
+  <details><summary>Why do services and repositories avoid Express types like <code>Request</code>?</summary>
+    <p>So they can be used and tested without HTTP: from tests, scripts or another entry point.</p></details>
+  <details><summary>What does a factory function like <code>createVocabularyService(deps)</code> give you over creating the dependencies inside?</summary>
+    <p>The caller chooses the dependencies. Production passes real ones; tests pass fakes. The service never knows the difference.</p></details>
+  <details><summary>Why does the DTO contain an <code>image</code> URL and not the <code>imageKey</code>?</summary>
+    <p>Clients need something they can load directly. The key is a storage detail that may change; the URL is built from the
+    request so it matches the address the client used.</p></details>
+  <details><summary>Why is <code>userId</code> the first parameter of every method?</summary>
+    <p>It makes the safe call the only possible call shape: every query is scoped to one user, and forgetting it is a compile error.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>Route → controller (HTTP) → service (rules) → repository (database), and a mapper for the response.</li>
+    <li>Each layer only knows the one below it and receives it through a factory function.</li>
+    <li>Controllers follow one recipe: validate, get the user, call the service, map and send.</li>
+    <li>Repositories return <code>null</code>; services turn that into coded errors.</li>
+    <li><code>userId</code> first everywhere, and DTOs that hide internal fields and use ISO dates and URLs.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

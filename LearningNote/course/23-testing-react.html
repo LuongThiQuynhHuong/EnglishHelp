@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>23 · Testing React the way users use it — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="23-testing-react">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part C · Frontend: React WebApp · Lesson 23</p>
+  <h1>Testing React the way users use it</h1>
+  <p class="meta"><span class="badge intermediate">Intermediate</span><span>⏱ about 60 minutes</span><span>Needs Lessons 14–22</span></p>
+  <p class="lead">A user does not know that your form uses <code>useForm</code> or that a list comes from TanStack Query.
+  They see a button labelled “Save”, click it, and expect a message. The best React tests do exactly that: find
+  things by what a person sees, act like a person, and check what a person would notice. In this project only one thing
+  is fake: <code>fetch</code>.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>What Vitest, jsdom and React Testing Library each do.</li>
+    <li>How to find elements by role, label and text, and the difference between <code>getBy</code>, <code>queryBy</code> and <code>findBy</code>.</li>
+    <li>How to simulate a user with <code>userEvent</code> and wait for async updates with <code>waitFor</code>.</li>
+    <li>How this project renders the <em>whole app</em> with a fake backend (<code>mockApi</code> + <code>renderApp</code>).</li>
+    <li>What <code>setup.ts</code> fixes, and how to debug “passes alone, fails together”.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="tools">1. The tools: Vitest, jsdom, Testing Library</h2>
+<table>
+  <tr><th>Tool</th><th>Job</th><th>You already know it from</th></tr>
+  <tr><td><strong>Vitest</strong></td><td>Runs test files: <code>describe</code>, <code>it</code>, <code>expect</code>, mocks</td><td>Backend unit tests (Lesson 14)</td></tr>
+  <tr><td><strong>jsdom</strong></td><td>A fake browser in Node: a DOM, <code>window</code>, <code>localStorage</code>… but no layout, no real screen</td><td>—</td></tr>
+  <tr><td><strong>React Testing Library</strong></td><td>Renders components into jsdom and finds elements the way users do</td><td>—</td></tr>
+  <tr><td><strong>user-event</strong></td><td>Types and clicks like a real person (focus, key by key, Enter)</td><td>—</td></tr>
+</table>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/vite.config.ts">WebApp/vite.config.ts</a> · lines 58–75</figcaption>
+<pre><code class="language-ts">    test: {
+      environment: 'jsdom',
+      include: ['src/**/*.test.{ts,tsx}'],
+      setupFiles: ['./src/test/setup.ts'],
+      // Page tests render the whole app and type into forms key by key; under parallel load the
+      // first one in a file (cold antd/Refine) can take several seconds. 5s default is too tight.
+      testTimeout: 15_000,
+      restoreMocks: true,
+      // Undo vi.stubGlobal (e.g. the fake `fetch` from src/test/mockApi.ts) after every test.
+      unstubGlobals: true,
+      server: {
+        deps: {
+          // Process Refine through Vite like app code. Otherwise Node loads a second copy of
+          // react-router for Refine's router bindings, and they cannot see the test's &lt;Router&gt;.
+          inline: [/@refinedev\//],
+        },
+      },
+    },</code></pre>
+  <div class="explain">
+    <p><code>environment: 'jsdom'</code> gives every test a fake browser. <code>setupFiles</code> runs before each test file.
+    <code>restoreMocks</code> and <code>unstubGlobals</code> undo fakes after every test, so tests do not leak into each other.
+    The <code>server.deps.inline</code> line fixes a real bug, explained in section 6.</p>
+  </div>
+</figure>
+
+<h2 id="queries">2. Finding elements like a user</h2>
+<p>Testing Library gives <em>queries</em>. Prefer them in this order, because it is the order a person (or a screen
+reader) uses:</p>
+<ol>
+  <li><code>getByRole('button', { name: 'Save' })</code> — a button whose accessible name is “Save”. Best choice.</li>
+  <li><code>getByLabelText('Word')</code> — the input labelled “Word”.</li>
+  <li><code>getByText('Question 1 of 3')</code> — visible text.</li>
+  <li>CSS selectors and test ids — last resort; users cannot see them.</li>
+</ol>
+<p>A bonus: if <code>getByRole('button', { name: 'Save' })</code> cannot find your button, a screen reader probably
+cannot either. Your tests check accessibility for free (Lesson 22).</p>
+
+<h3>getBy, queryBy, findBy</h3>
+<table>
+  <tr><th>Query</th><th>Not found</th><th>Waits?</th><th>Use it to…</th></tr>
+  <tr><td><code>getBy…</code></td><td>Throws an error</td><td>No</td><td>Get something that must be there <em>now</em></td></tr>
+  <tr><td><code>queryBy…</code></td><td>Returns <code>null</code></td><td>No</td><td>Prove something is <strong>not</strong> there</td></tr>
+  <tr><td><code>findBy…</code></td><td>Rejects after a timeout</td><td>Yes (returns a Promise)</td><td>Wait for something that appears after data loads</td></tr>
+</table>
+
+<div class="example">
+  <div class="example-title">Example — a tiny component and its test</div>
+<pre><code class="language-tsx">function Greeting() {
+  const [name, setName] = useState('');
+  return (
+    &lt;&gt;
+      &lt;label&gt;Name &lt;input value={name} onChange={(e) =&gt; setName(e.target.value)} /&gt;&lt;/label&gt;
+      {name !== '' &amp;&amp; &lt;p&gt;Hello, {name}!&lt;/p&gt;}
+    &lt;/&gt;
+  );
+}
+
+it('greets the typed name', async () =&gt; {
+  const user = userEvent.setup();
+  render(&lt;Greeting /&gt;);
+  expect(screen.queryByText(/Hello/)).toBeNull();          // not there yet
+  await user.type(screen.getByLabelText('Name'), 'Ann');   // type like a person
+  expect(screen.getByText('Hello, Ann!')).toBeTruthy();    // what the user sees
+});</code></pre>
+  <div class="explain"><p>No <code>useState</code> is inspected, no internal function is called. If you refactor the component
+  to <code>useReducer</code>, the test still passes — because the user sees no difference.</p></div>
+</div>
+
+<div class="analogy">
+  A restaurant inspector. A good inspector orders food like a guest and judges the plate. A bad one reads the chef’s
+  recipe and checks the order of steps. Change the recipe and the bad inspection fails, although the food is the same.
+</div>
+
+<h2 id="async">3. Async UIs: user events and waiting</h2>
+<p>Almost everything in a real app is asynchronous: data loads, pages are lazy-loaded (Lesson 18), navigation is a
+React transition. Two tools handle it:</p>
+<ul>
+  <li><code>await screen.findByText(...)</code> — wait until an element appears.</li>
+  <li><code>await waitFor(() =&gt; { expect(...) })</code> — retry an assertion until it passes or times out. Use it for
+  things that are not elements, such as the current URL.</li>
+</ul>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/pages/ReviewFlow.test.tsx">WebApp/src/features/review/pages/ReviewFlow.test.tsx</a> · lines 101–112</figcaption>
+<pre><code class="language-tsx">/** From the setup page: choose Random (10 words) and start. */
+async function startRandomSession() {
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('radio', { name: /Random/ }));
+  await user.click(screen.getByRole('button', { name: /Start review/ }));
+  await screen.findByText('Question 1 of 3');
+  return user;
+}
+
+const answerBox = () =&gt; screen.getByRole('textbox', { name: 'Type the English word' });
+// The button's accessible name also contains its icon's label.
+const submitButton = () =&gt; screen.getByRole('button', { name: /Submit$/ });</code></pre>
+  <div class="explain">
+    <p>Small helpers with user words (“start a random session”, “the answer box”) make each test read like a story.
+    Note <code>/Submit$/</code>: the icon inside the antd button adds its own label to the accessible name (“send Submit”),
+    so an exact match on <code>'Submit'</code> failed. A regular expression that matches the end fixes it.</p>
+  </div>
+</figure>
+
+<h2 id="whole-app">4. Fake only fetch, render the whole app</h2>
+<p>Many projects mock hooks or modules. This project goes the other way: page tests render the <strong>real app</strong> —
+providers, Refine, router, layout, pages — and replace only <code>fetch</code> with a fake backend. So the real
+<code>httpClient</code>, data provider and Refine hooks are all tested together.</p>
+
+<div class="flow">
+  <div class="step">Test<small>clicks, types</small></div><div class="arrow">→</div>
+  <div class="step">Real app<small>AppShell, pages, Refine</small></div><div class="arrow">→</div>
+  <div class="step">Real httpClient</div><div class="arrow">→</div>
+  <div class="step">Fake fetch<small>mockApi handlers</small></div>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/test/mockApi.ts">WebApp/src/test/mockApi.ts</a> · lines 39–94</figcaption>
+<pre><code class="language-ts">/**
+ * Replaces `fetch` with a fake backend. Handlers are tried in order; the first one returning a
+ * response wins; the default session (above) comes last. Unmatched requests get a 404
+ * ROUTE_NOT_FOUND envelope, like the real API.
+ * Tests therefore exercise the real httpClient, data provider and Refine hooks.
+ * (Globals are restored after each test via `unstubGlobals` in vite.config.ts.)
+ */
+export function mockApi(...handlers: MockHandler[]) {
+  const calls: MockRequest[] = [];
+
+  const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) =&gt; {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const request: MockRequest = {
+      method: init?.method ?? 'GET',
+      path: url.pathname.startsWith(API_PREFIX)
+        ? url.pathname.slice(API_PREFIX.length)
+        : url.pathname,
+      ...
+    };
+    calls.push(request);
+
+    for (const handler of [...handlers, ...defaultSession]) {
+      const response = handler(request);
+      if (response === 'network-error') {
+        return Promise.reject(new TypeError('Failed to fetch'));
+      }
+      ...
+    }
+    ...
+  });
+
+  vi.stubGlobal('fetch', fetchMock);
+  return { calls, fetchMock };
+}
+
+/** Matches one method + path (exact string or RegExp) and returns a fixed response. */
+export function route(
+  method: string,
+  path: string | RegExp,
+  response: MockResponse | ((request: MockRequest) =&gt; MockResponse),
+): MockHandler {</code></pre>
+  <div class="explain">
+    <p>A test lists the routes it needs: <code>mockApi(healthy, route('GET', '/review/options', ok(options)))</code>.
+    <code>calls</code> records every request, so a test can check what was sent. <code>'network-error'</code> simulates
+    the backend being unreachable, exactly like a real failed <code>fetch</code>.</p>
+  </div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/test/renderApp.tsx">WebApp/src/test/renderApp.tsx</a> · lines 23–46</figcaption>
+<pre><code class="language-tsx">/**
+ * Renders the full app (providers, gate, layout, routes) at `path`, in a memory DATA router
+ * like the real one in App.tsx (so `useBlocker` works). Mock the API first.
+ * The returned `router` can simulate the browser Back button: `router.navigate(-1)`.
+ */
+export function renderApp(path = '/', { strict = false }: { strict?: boolean } = {}) {
+  const router = createMemoryRouter(
+    [
+      {
+        path: '*',
+        element: (
+          &lt;&gt;
+            &lt;AppShell /&gt;
+            &lt;LocationSpy onChange={recordLocation} /&gt;
+          &lt;/&gt;
+        ),
+      },
+    ],
+    { initialEntries: [path] },
+  );
+  const app = &lt;RouterProvider router={router} /&gt;;
+  // StrictMode runs every effect twice in development (mount, cleanup, mount), like main.tsx.
+  return { ...render(strict ? &lt;StrictMode&gt;{app}&lt;/StrictMode&gt; : app), router };
+}</code></pre>
+  <div class="explain">
+    <p>A <em>memory</em> router keeps the URL in memory instead of the address bar. It is a <em>data</em> router, like the
+    real one, so <code>useBlocker</code> works (Lesson 21). <code>LocationSpy</code> records the current path for
+    assertions. <code>strict: true</code> reproduces bugs that only happen when effects run twice (Lesson 17).</p>
+  </div>
+</figure>
+
+<h2 id="examples">5. Real tests, read slowly</h2>
+<h3>A whole review, from start to results</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/pages/ReviewFlow.test.tsx">WebApp/src/features/review/pages/ReviewFlow.test.tsx</a> · lines 244–274</figcaption>
+<pre><code class="language-tsx">  it('answers, skips, revisits a skipped question, confirms and shows the results', async () =&gt; {
+    const { calls } = mockApi(healthy, optionsRoute, selectionRoute, submissionRoute);
+    renderApp('/review');
+    const user = await startRandomSession();
+
+    await user.type(answerBox(), ' Apple {Enter}');
+    expect(await screen.findByText('Question 2 of 3')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Skip' }));
+    expect(await screen.findByText('Question 3 of 3')).toBeTruthy();
+    expect(screen.getByText('New')).toBeTruthy(); // cat is a New word
+    expect(screen.getByText('1 answered · 1 skipped')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Question 2: skipped' }));
+    expect(await screen.findByText('Question 2 of 3')).toBeTruthy();
+    await user.type(answerBox(), 'bunk');
+
+    await user.click(submitButton());
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/1 question is not answered/)).toBeTruthy();
+    expect(submissions(calls)).toHaveLength(0);
+    await user.click(within(dialog).getByRole('button', { name: 'Submit' }));
+
+    expect(await screen.findByRole('heading', { level: 2, name: 'Results' })).toBeTruthy();
+    expect(submissions(calls)[0]?.body).toMatchObject({
+      answers: [
+        { vocabularyId: ID.apple, answer: ' Apple ' },
+        { vocabularyId: ID.bank, answer: 'bunk' },
+        { vocabularyId: ID.cat, answer: null },
+      ],
+    });</code></pre>
+  <div class="explain">
+    <ul>
+      <li><code>{Enter}</code> inside <code>user.type</code> presses Enter, like a person.</li>
+      <li><code>'Question 2: skipped'</code> is the translated <code>aria-label</code> of a navigator chip (Lesson 22).</li>
+      <li><code>within(dialog)</code> limits the search to the dialog, so the “Submit” <em>inside</em> it is found, not the page button.</li>
+      <li><code>submissions(calls)</code> has length 0 before confirming: nothing was sent too early.</li>
+      <li><code>toMatchObject</code> checks only the parts that matter, so harmless extra fields do not break the test.</li>
+    </ul>
+  </div>
+</figure>
+
+<h3>A failure, then a retry with the same id</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/pages/ReviewFlow.test.tsx">WebApp/src/features/review/pages/ReviewFlow.test.tsx</a> · lines 311–343</figcaption>
+<pre><code class="language-tsx">  it('keeps the session after a failed submit and retries with the same submissionId', async () =&gt; {
+    let failing = true;
+    const { calls } = mockApi(
+      healthy,
+      optionsRoute,
+      selectionRoute,
+      (request) =&gt;
+        request.path === '/review/submissions' &amp;&amp; failing ? 'network-error' : undefined,
+      submissionRoute,
+    );
+    renderApp('/review');
+    const user = await startRandomSession();
+    await user.type(answerBox(), 'apple');
+    await user.click(submitButton());
+    await confirmInDialog(user, 'Submit');
+
+    expect(
+      await screen.findByText(
+        'Your answers have not been submitted yet. You can safely try again.',
+      ),
+    ).toBeTruthy();
+    expect(answerBox()).toHaveProperty('value', 'apple');
+
+    failing = false;
+    await user.click(screen.getByRole('button', { name: /Retry/ }));
+
+    expect(await screen.findByRole('heading', { level: 2, name: 'Results' })).toBeTruthy();
+    const [first, second] = submissions(calls).map(
+      (call) =&gt; (call.body as { submissionId: string }).submissionId,
+    );
+    expect(first).toBeDefined();
+    expect(second).toBe(first);
+  });</code></pre>
+  <div class="explain"><p>A handler placed <em>before</em> <code>submissionRoute</code> fails the first call; flipping
+  <code>failing</code> lets the retry through. The last line proves the rule from Lesson 21: a retry reuses the
+  <code>submissionId</code>.</p></div>
+</figure>
+
+<h3>The browser Back button</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/pages/ReviewFlow.test.tsx">WebApp/src/features/review/pages/ReviewFlow.test.tsx</a> · lines 370–379</figcaption>
+<pre><code class="language-tsx">  it('asks before leaving with the browser Back button', async () =&gt; {
+    mockApi(healthy, optionsRoute, selectionRoute);
+    const { router } = renderApp('/review');
+    await startRandomSession();
+
+    await router.navigate(-1);
+
+    expect(await screen.findByRole('dialog', { name: 'Leave this review?' })).toBeTruthy();
+    expect(currentLocation.pathname).toBe('/review/session');
+  });</code></pre>
+</figure>
+
+<h3>Language: save first, then switch</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/settings/pages/SettingsPage.test.tsx">WebApp/src/features/settings/pages/SettingsPage.test.tsx</a> · lines 51–61</figcaption>
+<pre><code class="language-tsx">  it('saves the language on the backend and then switches the UI', async () =&gt; {
+    const { calls } = mockApi(healthy, settingsRoute(), patchRoute);
+    renderApp('/settings');
+
+    await user.click(await screen.findByRole('combobox', { name: /language of the whole app/ }));
+    await user.click(await screen.findByText('Vietnamese'));
+
+    expect(await screen.findByRole('heading', { level: 2, name: 'Cài đặt' })).toBeTruthy();
+    expect(writes(calls, '/settings').map((call) =&gt; call.body)).toEqual([{ language: 'vi' }]);
+    expect(document.documentElement.lang).toBe('vi');
+  });</code></pre>
+  <div class="explain"><p>The test checks three effects a user (or a screen reader) would notice: the heading is now
+  Vietnamese, the server got <code>{ language: 'vi' }</code>, and <code>&lt;html lang&gt;</code> changed.</p></div>
+</figure>
+
+<h2 id="setup">6. setup.ts: making jsdom behave</h2>
+<p>jsdom is not a full browser. <code>setup.ts</code> fills the gaps the app needs and cleans up between tests.</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/test/setup.ts">WebApp/src/test/setup.ts</a> · lines 9–62</figcaption>
+<pre><code class="language-ts">/**
+ * `findBy*` / `waitFor` wait up to 5 s instead of 1 s. Pages are lazy-loaded (src/app/lazyPage.ts),
+ * so the first render in a test file also imports the page module; under full parallel load
+ * that alone can take over a second. Passing tests are not slowed down by a longer limit.
+ */
+configure({ asyncUtilTimeout: 5_000 });
+...
+/**
+ * jsdom has no `matchMedia`; Ant Design's Grid breakpoints (used by Refine's sider to decide
+ * desktop vs. drawer) need it. This evaluates simple min/max-width queries against a fixed
+ * desktop width.
+ */
+function matchesQuery(query: string): boolean {
+  ...
+}
+
+Object.defineProperty(window, 'matchMedia', {
+  ...
+});
+
+// jsdom has no object URLs; the image picker uses them for local previews.
+Object.defineProperty(URL, 'createObjectURL', {
+  ...
+});
+...
+afterEach(async () =&gt; {
+  cleanup();
+  window.localStorage.clear();
+  await i18n.changeLanguage(DEFAULT_LANGUAGE);
+});</code></pre>
+  <div class="explain">
+    <ul>
+      <li><strong>matchMedia polyfill</strong>: antd’s layout crashed without it. The polyfill pretends to be a 1280px desktop — only what the code needs.</li>
+      <li><strong>asyncUtilTimeout</strong>: lazy pages made the first <code>findBy</code> in a file slower than 1 s under load.</li>
+      <li><strong>afterEach</strong>: unmount, clear storage, reset the language. Tests must never share state.</li>
+    </ul>
+  </div>
+</figure>
+
+<h2 id="mistakes">Real problems we hit</h2>
+<table>
+  <tr><th>Symptom</th><th>Cause</th><th>Fix and lesson</th></tr>
+  <tr><td>“useLocation() may be used only in the context of a &lt;Router&gt;” although there was a router</td><td>Vitest loaded <strong>two copies</strong> of <code>react-router</code>, one for our code and one for Refine</td><td><code>server.deps.inline: [/@refinedev\//]</code>. “Context not found” with a provider clearly present usually means duplicate packages</td></tr>
+  <tr><td>A test passed alone but failed in the full run</td><td>Timing (lazy pages, parallel load) or shared state (<code>localStorage</code>)</td><td><code>asyncUtilTimeout</code>; clear storage in <code>afterEach</code></td></tr>
+  <tr><td><code>getByRole('button', { name: 'Submit' })</code> found nothing</td><td>The icon’s label is part of the accessible name</td><td>Match <code>/Submit$/</code>; accessible names include icons</td></tr>
+  <tr><td>The score “33.3” was not found</td><td>antd <code>Statistic</code> renders “33” and “.3” in separate elements</td><td>Assert on the statistic’s <code>textContent</code> (ReviewFlow.test.tsx line 288)</td></tr>
+  <tr><td>Results said 0% although “Apple” was right</td><td>The fake backend compared case-sensitively; the real one does not</td><td>Make the fake follow the real rules (the <code>scored</code> helper lowercases). A fake that lies makes tests lie</td></tr>
+  <tr><td>Dialog tests: “found multiple elements” or “not found”</td><td>In jsdom antd renders confirm titles twice, dialogs share one <code>aria-labelledby</code>, closed modals stay in the DOM</td><td>Find dialogs through their title; assert on effects, not disappearance (SettingsPage.test.tsx lines 178–209)</td></tr>
+  <tr><td>URL assertions failed randomly</td><td>Navigation is asynchronous</td><td>Assert URLs inside <code>waitFor</code></td></tr>
+</table>
+
+<div class="callout warn">
+  <span class="callout-title">Run tests from PowerShell or the VS Code terminal</span>
+  From Git Bash on Windows, every Vitest file once failed with “Cannot read properties of undefined (reading
+  'config')”: the drive letter reached Node as <code>E:</code> in one place and <code>e:</code> in another, and two copies of
+  Vitest’s runner were loaded. When <em>everything</em> fails at once, suspect the environment (Lesson 36).
+</div>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> In <code>WebApp/</code>, run one file only:
+<pre><code class="language-bash">npx vitest run src/features/review/pages/ReviewFlow.test.tsx</code></pre>
+      Then run one test by name with <code>-t "Back button"</code>.</li>
+    <li><span class="task-level">Easy</span> In the “answers, skips…” test, change <code>'1 answered · 1 skipped'</code> to
+      <code>'2 answered · 1 skipped'</code>. Read the failure output: what does Testing Library print to help you? Undo it.</li>
+    <li><span class="task-level">Medium</span> Change <code>answer.trim().toLowerCase()</code> in the <code>scored</code> helper to
+      <code>answer.trim()</code>. Which test fails, and why does that prove the fake must behave like the real backend?</li>
+    <li><span class="task-level">Medium</span> Remove the <code>inFlight</code> check in <code>useSubmitReview.ts</code> and run the
+      “sends one submission for a double click” test. Does it still pass? What does that tell you about the other
+      layers of protection? Restore the code.</li>
+    <li><span class="task-level">Challenge</span> Write a new test in <code>ReviewFlow.test.tsx</code>: start a session, press
+      “Skip” three times, and check that the navigator shows three chips named “Question N: skipped”.</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>Which query do you use to prove that the English word is <em>not</em> shown in a question?</summary>
+    <p><code>queryByText</code>: it returns <code>null</code> instead of throwing, so you can write
+    <code>expect(screen.queryByText('apple')).toBeNull()</code> (as ReviewFlow.test.tsx does at line 240).</p></details>
+  <details><summary>Why does this project fake only <code>fetch</code> instead of mocking hooks?</summary>
+    <p>So the real httpClient, data provider, Refine hooks and pages run together. A refactor inside the app does not
+    break tests, and wiring bugs between layers are caught.</p></details>
+  <details><summary>When do you need <code>findBy</code> or <code>waitFor</code>?</summary>
+    <p>Whenever the result appears asynchronously: after data loads, after a lazy page arrives, after a navigation.
+    <code>findBy</code> waits for an element; <code>waitFor</code> retries any assertion (for example on the URL).</p></details>
+  <details><summary>A test passes alone but fails in the full run. Name two likely causes.</summary>
+    <p>Timing (lazy loading or parallel load makes something slower than the wait limit) and shared state (storage,
+    globals, a module-level variable left by an earlier test).</p></details>
+  <details><summary>Why must <code>renderApp</code> use a <em>data</em> router?</summary>
+    <p><code>useBlocker</code>, used by the leave-review guard, only works in a data router. A plain router would make
+    the leave-guard tests impossible.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>Vitest runs tests, jsdom fakes the browser, Testing Library finds elements the way users do.</li>
+    <li>Prefer <code>getByRole</code> with a name; use <code>queryBy</code> for “not there” and <code>findBy</code>/<code>waitFor</code> for async.</li>
+    <li>This project renders the whole app and fakes only <code>fetch</code> with <code>mockApi</code>; fakes must follow the real backend’s rules.</li>
+    <li><code>setup.ts</code> adds what jsdom lacks and resets shared state after each test.</li>
+    <li>“Passes alone, fails together” means timing or shared state; “context not found” with a provider present means duplicate packages.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

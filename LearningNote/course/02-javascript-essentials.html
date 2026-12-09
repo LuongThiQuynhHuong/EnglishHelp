@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>02 · JavaScript essentials — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="02-javascript-essentials">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part A · Foundations · Lesson 02</p>
+  <h1>JavaScript essentials</h1>
+  <p class="meta"><span class="badge beginner">Beginner</span><span>⏱ about 60 minutes</span><span>Needs: Lesson 01</span></p>
+  <p class="lead">The backend, the web app and the phone app are all written in JavaScript (with TypeScript on top,
+  Lesson 04). This lesson teaches the parts of the language you will read on every page of this project — and only those.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>Values and types, and when to use <code>const</code> or <code>let</code>.</li>
+    <li>Functions and arrow functions.</li>
+    <li>Objects and arrays, destructuring, spread <code>...</code> and rest.</li>
+    <li>Template literals, optional chaining <code>?.</code> and the <code>??</code> operator.</li>
+    <li>The array methods <code>map</code>, <code>filter</code>, <code>find</code> and <code>reduce</code>.</li>
+    <li>Modules (<code>import</code> / <code>export</code>) and, briefly, classes.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<div class="callout tip">
+  <span class="callout-title">Where to run the examples</span>
+  Every example box runs as it is. Open a terminal and type <code>node</code> to get a prompt, or press F12 in a
+  browser and use the <strong>Console</strong> tab. Paste, press Enter, read the output.
+</div>
+
+<h2 id="values">1. Values, types and variables</h2>
+<p>A <strong>value</strong> is a piece of data. JavaScript has a few basic kinds:</p>
+<table>
+  <tr><th>Type</th><th>Examples</th><th>Seen in this project as</th></tr>
+  <tr><td>string</td><td><code>'apple'</code>, <code>"quả táo"</code></td><td>a word, a meaning, an error code</td></tr>
+  <tr><td>number</td><td><code>3</code>, <code>33.3</code></td><td><code>reviewCount</code>, a score</td></tr>
+  <tr><td>boolean</td><td><code>true</code>, <code>false</code></td><td>“is this answer correct?”</td></tr>
+  <tr><td>null</td><td><code>null</code></td><td>“deliberately empty”, e.g. a word with no image</td></tr>
+  <tr><td>undefined</td><td><code>undefined</code></td><td>“not set at all”, e.g. a field that was not sent</td></tr>
+  <tr><td>object / array</td><td><code>{ word: 'apple' }</code>, <code>[1, 2, 3]</code></td><td>a vocabulary record, a list of words</td></tr>
+</table>
+
+<p>You store values in <strong>variables</strong>. Use <code>const</code> by default; use <code>let</code> only when you
+must assign a new value later. Never use the old <code>var</code>.</p>
+
+<div class="example">
+  <div class="example-title">Example — const and let</div>
+<pre><code class="language-js">const word = 'apple';
+// word = 'pear';          // TypeError: Assignment to constant variable.
+
+let attempts = 0;
+attempts = attempts + 1;   // fine: let can be re-assigned
+console.log(attempts);     // 1
+
+const card = { word: 'apple', reviewCount: 0 };
+card.reviewCount = 1;      // allowed! const stops re-assigning the variable,
+console.log(card);         // not changing the object inside it</code></pre>
+  <div class="explain"><p><code>const</code> means “this name always points to the same value”. The object itself can
+  still change. That is why this project also avoids changing objects in place (section 3).</p></div>
+</div>
+
+<h3>Equality: always use <code>===</code></h3>
+<div class="compare">
+  <div class="bad"><div class="label">Loose equality <code>==</code></div>
+<pre><code class="language-js">0 == ''        // true  (!)
+null == undefined  // true
+'1' == 1       // true</code></pre></div>
+  <div class="good"><div class="label">Strict equality <code>===</code></div>
+<pre><code class="language-js">0 === ''       // false
+null === undefined // false
+'1' === 1      // false</code></pre></div>
+</div>
+<p><code>==</code> converts values before comparing and surprises everyone. The project’s lint rules require
+<code>===</code> everywhere.</p>
+
+<h2 id="functions">2. Functions and arrow functions</h2>
+<p>A <strong>function</strong> is a named piece of work: data goes in (parameters), a result comes out
+(<code>return</code>). There are two common ways to write one:</p>
+
+<div class="example">
+  <div class="example-title">Example — the same function, two ways</div>
+<pre><code class="language-js">// 1. Function declaration
+function isSkipped(answer) {
+  return answer === null || answer.trim() === '';
+}
+
+// 2. Arrow function, stored in a const
+const isSkippedArrow = (answer) =&gt; answer === null || answer.trim() === '';
+
+console.log(isSkipped('   '));       // true
+console.log(isSkippedArrow('apple')); // false
+
+// Default parameter values
+function greet(name = 'friend') {
+  return 'Hello, ' + name;
+}
+console.log(greet());        // Hello, friend</code></pre>
+  <div class="explain"><p>An arrow function with no braces returns its expression automatically. With braces
+  <code>{ }</code> you must write <code>return</code>. Arrow functions are used a lot for small callbacks, such as the
+  function you pass to <code>map</code>.</p></div>
+</div>
+
+<h3>In this project</h3>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/review/answerNormalization.ts">Backend/src/modules/review/answerNormalization.ts</a> · lines 10–23</figcaption>
+<pre><code class="language-ts">export function normalizeAnswer(value: string): string {
+  return value.normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en');
+}
+
+/** `null`, `""` and whitespace-only answers mean the question was skipped. */
+export function isSkippedAnswer(answer: string | null): boolean {
+  return answer === null || answer.trim() === '';
+}
+
+/** Correct iff the normalized answer equals the normalized word. Skipped answers are never correct. */
+export function isCorrectAnswer(answer: string | null, word: string): boolean {
+  if (answer === null || isSkippedAnswer(answer)) return false;
+  return normalizeAnswer(answer) === normalizeAnswer(word);
+}</code></pre>
+  <div class="explain">
+    <p>This is how a review answer is checked. Three small functions, each doing one job, one calling the others.
+    <code>normalizeAnswer</code> <strong>chains</strong> string methods: each method returns a new string, and the next
+    method runs on it. The <code>: string</code> parts are TypeScript type notes (Lesson 04); ignore them for now.</p>
+    <p>Try it: <code>'  Look   After '.normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en')</code> gives
+    <code>'look after'</code>.</p>
+  </div>
+</figure>
+
+<h2 id="objects-arrays">3. Objects, arrays, destructuring and spread</h2>
+<p>An <strong>object</strong> groups named values (<em>properties</em>). An <strong>array</strong> is an ordered list.</p>
+
+<div class="example">
+  <div class="example-title">Example — objects and arrays</div>
+<pre><code class="language-js">const vocab = { word: 'apple', wordClass: 'noun', reviewCount: 3 };
+console.log(vocab.word);          // 'apple'   (dot access)
+console.log(vocab['wordClass']);  // 'noun'    (bracket access, useful when the key is in a variable)
+
+const words = ['apple', 'banana', 'cherry'];
+console.log(words[0]);            // 'apple'  (arrays start at 0)
+console.log(words.length);        // 3</code></pre>
+</div>
+
+<h3>Destructuring: unpack values into variables</h3>
+<div class="example">
+  <div class="example-title">Example — destructuring objects and arrays</div>
+<pre><code class="language-js">const vocab = { word: 'apple', wordClass: 'noun', reviewCount: 3 };
+
+const { word, reviewCount } = vocab;          // take two properties
+console.log(word, reviewCount);               // apple 3
+
+const { wordClass: kind } = vocab;            // take one and rename it
+console.log(kind);                            // noun
+
+const [first, second] = ['apple', 'banana'];  // arrays unpack by position
+console.log(second);                          // banana
+
+// Destructuring directly in the parameter list, with a default value:
+function describe({ word, ipa = '(no IPA)' }) {
+  return `${word} ${ipa}`;
+}
+console.log(describe({ word: 'apple' }));    // apple (no IPA)</code></pre>
+</div>
+
+<h3>Spread <code>...</code>: copy and extend</h3>
+<p>Spread copies the contents of an object or array into a new one. This project uses it constantly to
+<strong>create a changed copy instead of changing the original</strong> (called <em>immutability</em>). React depends on
+this: it only notices a change when it receives a new object (Lesson 16).</p>
+
+<div class="example">
+  <div class="example-title">Example — spread for objects and arrays</div>
+<pre><code class="language-js">const before = { word: 'apple', reviewCount: 3 };
+const after = { ...before, reviewCount: 4 };   // copy, then overwrite one property
+
+console.log(before.reviewCount, after.reviewCount); // 3 4  (the original is untouched)
+
+const fruits = ['apple', 'banana'];
+const more = [...fruits, 'cherry'];             // ['apple', 'banana', 'cherry']
+
+// Rest: the opposite of spread, it COLLECTS the remaining values.
+const { word, ...others } = after;
+console.log(others);                            // { reviewCount: 4 }</code></pre>
+</div>
+
+<h3>In this project</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/state/reviewSessionReducer.ts">WebApp/src/features/review/state/reviewSessionReducer.ts</a> · lines 120–133</figcaption>
+<pre><code class="language-ts">      if (current === undefined) return session;
+      return {
+        ...session,
+        answers: withoutKey(session.answers, current.id),
+        skipped: { ...session.skipped, [current.id]: true },
+        currentIndex: clampIndex(session, session.currentIndex + 1),
+      };
+    }
+  }
+}
+
+function withoutKey&lt;T&gt;(record: Readonly&lt;Record&lt;string, T&gt;&gt;, key: string): Record&lt;string, T&gt; {
+  return Object.fromEntries(Object.entries(record).filter(([entryKey]) =&gt; entryKey !== key));
+}</code></pre>
+  <div class="explain">
+    <p>This is what happens when you press <em>Skip</em> during a review. Nothing is changed in place:</p>
+    <ul>
+      <li><code>...session</code> copies every property of the old session.</li>
+      <li><code>{ ...session.skipped, [current.id]: true }</code> copies the skipped map and adds one key.
+        <code>[current.id]</code> in square brackets is a <em>computed key</em>: the key name comes from a variable.</li>
+      <li><code>withoutKey</code> builds a copy <em>without</em> one key. The obvious <code>delete obj[key]</code> would change
+        the original, so the project avoids it (a lint rule, <code>no-dynamic-delete</code>, enforces this).</li>
+    </ul>
+    <p><code>Object.entries</code> turns <code>{ a: 1, b: 2 }</code> into <code>[['a', 1], ['b', 2]]</code>, and
+    <code>Object.fromEntries</code> turns it back. In between, <code>filter</code> drops one pair.</p>
+  </div>
+</figure>
+
+<h2 id="strings">4. Template literals, <code>?.</code> and <code>??</code></h2>
+<p><strong>Template literals</strong> use backticks and let you put values inside text with <code>${ }</code>.</p>
+<div class="example">
+  <div class="example-title">Example — template literals</div>
+<pre><code class="language-js">const word = 'apple';
+const count = 3;
+console.log(`“${word}” was reviewed ${count} times`);  // “apple” was reviewed 3 times
+console.log(`2 + 2 = ${2 + 2}`);                         // any expression works</code></pre>
+</div>
+
+<p><strong>Optional chaining</strong> <code>?.</code> reads a property only if the thing before it exists; otherwise it
+gives <code>undefined</code> instead of crashing. The <strong>nullish coalescing</strong> operator <code>??</code> gives a
+fallback when the left side is <code>null</code> or <code>undefined</code>.</p>
+
+<div class="example">
+  <div class="example-title">Example — ?. and ??</div>
+<pre><code class="language-js">const response = { error: undefined };
+
+// console.log(response.error.code);    // TypeError: Cannot read properties of undefined
+console.log(response.error?.code);       // undefined  (no crash)
+
+const status = undefined;
+console.log(status ?? 200);              // 200
+
+// ?? vs || : || also replaces 0, '' and false, which is often a bug
+console.log(0 || 10);   // 10  (0 was a real value, now lost!)
+console.log(0 ?? 10);   // 0   (kept)</code></pre>
+</div>
+
+<h3>In this project</h3>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/shared/http/response.ts">Backend/src/shared/http/response.ts</a> · lines 16–35</figcaption>
+<pre><code class="language-ts">export function sendData(
+  res: Response,
+  data: unknown,
+  options: { status?: number; meta?: Record&lt;string, unknown&gt; } = {},
+): void {
+  const body: SuccessBody&lt;unknown&gt; =
+    options.meta === undefined ? { data } : { data, meta: options.meta };
+  res.status(options.status ?? 200).json(body);
+}
+
+export function sendError(res: Response, error: AppError): void {
+  const body: ErrorBody = {
+    error: {
+      code: error.code,
+      message: error.message,
+      ...(error.details !== undefined &amp;&amp; { details: error.details }),
+    },
+  };
+  res.status(error.status).json(body);
+}</code></pre>
+  <div class="explain">
+    <p>Four ideas in a few lines:</p>
+    <ul>
+      <li><code>options = {}</code> is a <strong>default parameter</strong>: callers may leave it out.</li>
+      <li><code>{ data }</code> is <strong>shorthand</strong> for <code>{ data: data }</code>.</li>
+      <li><code>a ? b : c</code> is the <strong>ternary operator</strong>: “if a then b else c”, as one expression.</li>
+      <li><code>options.status ?? 200</code>: use the given status, or 200 when none was given.</li>
+      <li><code>...(condition &amp;&amp; { details })</code> is a trick to add a property <em>only when</em> the condition is true.
+        If the condition is <code>false</code>, spreading <code>false</code> adds nothing.</li>
+    </ul>
+  </div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/shared/api/httpClient.ts">WebApp/src/shared/api/httpClient.ts</a> · lines 121–130</figcaption>
+<pre><code class="language-ts">function toApiError(response: Response, payload: unknown): ApiError {
+  const error = isErrorEnvelope(payload) ? payload.error : undefined;
+  return new ApiError({
+    kind: 'api',
+    status: response.status,
+    code: error?.code,
+    message: error?.message ?? `HTTP ${String(response.status)}`,
+    details: error?.details,
+  });
+}</code></pre>
+  <div class="explain"><p>When the server answers with an error, the body may or may not be the expected
+  <code>{ error: { ... } }</code> shape. <code>error?.message ?? `HTTP ${...}`</code> reads: “the server’s message if
+  there is one, otherwise a text such as <code>HTTP 502</code>”. One line, no crash, always a useful message.</p></div>
+</figure>
+
+<h2 id="array-methods">5. Array methods: map, filter, find, reduce</h2>
+<p>Instead of writing loops by hand, you pass a small function to an array method. Each of these returns a
+<strong>new</strong> value and leaves the original array untouched.</p>
+
+<table>
+  <tr><th>Method</th><th>Question it answers</th><th>Returns</th></tr>
+  <tr><td><code>map(fn)</code></td><td>“Turn each item into something else”</td><td>a new array, same length</td></tr>
+  <tr><td><code>filter(fn)</code></td><td>“Keep only the items where fn is true”</td><td>a new, shorter (or equal) array</td></tr>
+  <tr><td><code>find(fn)</code></td><td>“Give me the first item where fn is true”</td><td>one item, or <code>undefined</code></td></tr>
+  <tr><td><code>reduce(fn, start)</code></td><td>“Combine all items into one value”</td><td>anything (a number, an object…)</td></tr>
+</table>
+
+<div class="example">
+  <div class="example-title">Example — the four methods on a list of words</div>
+<pre><code class="language-js">const words = [
+  { word: 'apple',  incorrectCount: 2 },
+  { word: 'banana', incorrectCount: 0 },
+  { word: 'cherry', incorrectCount: 5 },
+];
+
+const names    = words.map((w) =&gt; w.word);                    // ['apple', 'banana', 'cherry']
+const mistaken = words.filter((w) =&gt; w.incorrectCount &gt; 0);   // apple and cherry
+const banana   = words.find((w) =&gt; w.word === 'banana');      // { word: 'banana', ... }
+const total    = words.reduce((sum, w) =&gt; sum + w.incorrectCount, 0); // 7
+
+console.log(names, mistaken.length, banana.incorrectCount, total);
+
+// Methods can be chained:
+console.log(words.filter((w) =&gt; w.incorrectCount &gt; 0).map((w) =&gt; w.word)); // ['apple', 'cherry']</code></pre>
+</div>
+
+<h3>In this project</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/state/reviewSessionReducer.ts">WebApp/src/features/review/state/reviewSessionReducer.ts</a> · lines 145–162</figcaption>
+<pre><code class="language-ts">export function getQuestionStatus(session: ActiveSession, vocabularyId: string): QuestionStatus {
+  if ((session.answers[vocabularyId] ?? '').trim() !== '') return 'answered';
+  return session.skipped[vocabularyId] ? 'skipped' : 'unanswered';
+}
+
+export function countQuestionStatuses(session: ActiveSession): Record&lt;QuestionStatus, number&gt; {
+  const counts: Record&lt;QuestionStatus, number&gt; = { answered: 0, skipped: 0, unanswered: 0 };
+  for (const item of session.items) counts[getQuestionStatus(session, item.id)] += 1;
+  return counts;
+}
+
+/** The submit payload in session order. Blank and skipped answers are sent as null. */
+export function toSubmittedAnswers(session: ActiveSession): SubmittedAnswer[] {
+  return session.items.map((item) =&gt; {
+    const answer = session.answers[item.id] ?? '';
+    return { vocabularyId: item.id, answer: answer.trim() === '' ? null : answer };
+  });
+}</code></pre>
+  <div class="explain">
+    <p><code>toSubmittedAnswers</code> uses <code>map</code> to turn each question into the object the API expects.
+    <code>countQuestionStatuses</code> counts with a plain <code>for...of</code> loop. A <code>reduce</code> could do the same,
+    but here the loop is easier to read — choosing the clearest tool is part of the skill.</p>
+  </div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/config/constants.ts">Backend/src/config/constants.ts</a> · lines 49–52</figcaption>
+<pre><code class="language-ts">/** Narrows a stored string: rows written by a newer/older app may hold a value not in the list. */
+export function toWordClass(value: string | null): WordClass | null {
+  return WORD_CLASSES.find((wordClass) =&gt; wordClass === value) ?? null;
+}</code></pre>
+  <div class="explain"><p><code>find</code> returns <code>undefined</code> when nothing matches; <code>?? null</code> turns that
+  into <code>null</code>. So a strange value in the database becomes “no word class” instead of a broken screen.</p></div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/shared/db/escapeLikePattern.ts">Backend/src/shared/db/escapeLikePattern.ts</a> · lines 8–10</figcaption>
+<pre><code class="language-ts">export function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, (character) =&gt; `\\${character}`);
+}</code></pre>
+  <div class="explain"><p><code>replace</code> with a <strong>regular expression</strong> (<code>/[\\%_]/g</code> = “every backslash,
+  percent or underscore”) and a function: each match is replaced by a backslash plus itself. Lesson 12 explains why
+  search needs this: without it, searching <code>50%</code> also matched “50 apples”.</p></div>
+</figure>
+
+<h2 id="modules">6. Modules: import and export</h2>
+<p>Each file is a <strong>module</strong>. Nothing inside it is visible to other files unless it is
+<code>export</code>ed. Other files <code>import</code> what they need by name.</p>
+
+<div class="example">
+  <div class="example-title">Example — two files</div>
+<pre><code class="language-js">// math.js
+export function add(a, b) { return a + b; }
+export const PI = 3.14;
+
+// main.js
+import { add, PI } from './math.js';
+console.log(add(PI, 1));  // 4.14</code></pre>
+  <div class="explain"><p>To run this in Node, save both files and run <code>node main.js</code> next to a
+  <code>package.json</code> containing <code>"type": "module"</code> (both project <code>package.json</code> files have it, Lesson 05).</p></div>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/health/health.routes.ts">Backend/src/modules/health/health.routes.ts</a> · lines 1–6</figcaption>
+<pre><code class="language-ts">import { Router } from 'express';
+
+import { AppError } from '../../shared/errors/AppError.js';
+import { sendData } from '../../shared/http/response.js';
+
+import type { HealthService } from './health.service.js';</code></pre>
+  <div class="explain">
+    <p>Three groups, in a fixed order: packages from <code>node_modules</code> (<code>'express'</code>), then project files
+    with a relative path (<code>'../../shared/...'</code>), then files of the same feature (<code>'./...'</code>).
+    The backend writes <code>.js</code> even for <code>.ts</code> files because Node runs the compiled <code>.js</code> files.
+    <code>import type</code> imports only a type, which disappears when the code runs (Lesson 04).</p>
+    <p>In the WebApp you will also see <code>import { env } from '@/config/env.ts'</code>: <code>@/</code> is a shortcut for
+    <code>WebApp/src/</code>, configured in <code>tsconfig.app.json</code>.</p>
+  </div>
+</figure>
+
+<h2 id="classes">7. Classes, briefly</h2>
+<p>A <strong>class</strong> is a template for creating objects that share behaviour. This project uses classes almost only
+for one thing: <strong>its own error types</strong>. <code>extends Error</code> means “an AppError is an Error, plus
+extra fields”.</p>
+
+<div class="example">
+  <div class="example-title">Example — a custom error class</div>
+<pre><code class="language-js">class NotFoundError extends Error {
+  constructor(what) {
+    super(`${what} was not found`);  // call the Error constructor with the message
+    this.name = 'NotFoundError';
+    this.status = 404;
+  }
+}
+
+try {
+  throw new NotFoundError('apple');
+} catch (error) {
+  console.log(error instanceof NotFoundError, error.status, error.message);
+  // true 404 apple was not found
+}</code></pre>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/shared/errors/AppError.ts">Backend/src/shared/errors/AppError.ts</a> · lines 11–24</figcaption>
+<pre><code class="language-ts">export class AppError extends Error {
+  readonly status: number;
+
+  constructor(
+    readonly code: ErrorCode,
+    message: string = code,
+    readonly details?: ErrorDetails,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+    this.name = 'AppError';
+    this.status = ERROR_STATUS[code];
+  }
+}</code></pre>
+  <div class="explain"><p>A service writes <code>throw new AppError('VOCABULARY_NOT_FOUND')</code>. The status (404) is
+  looked up from the code, so the same code always gives the same status. The WebApp has a matching class,
+  <a href="../../WebApp/src/shared/api/ApiError.ts">ApiError.ts</a>, the only error type its HTTP client throws.
+  Lesson 11 follows an error from <code>throw</code> to the screen.</p></div>
+</figure>
+
+<h2 id="mistakes">Common mistakes</h2>
+<table>
+  <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+  <tr><td>Using <code>||</code> for a default when 0 or <code>''</code> is valid</td><td><code>count || 10</code> turns a real 0 into 10</td><td>Use <code>??</code></td></tr>
+  <tr><td>Changing an object in place (<code>obj.x = 1</code>, <code>delete obj[key]</code>) in React state</td><td>The screen does not update, or another part of the app sees the change unexpectedly</td><td>Make a copy with spread, like <code>withoutKey</code></td></tr>
+  <tr><td><code>Number(null)</code> to read a missing value</td><td>Gives <code>0</code>, not <code>NaN</code>. The backup screen would have said “0 words exported” when the header was missing (Lesson 29)</td><td>Check for <code>null</code> first</td></tr>
+  <tr><td>Writing a regex escape like <code>\s</code> through a shell or a tool that eats backslashes</td><td>The pattern silently changes meaning (it happened in this project, Phase 9 notes)</td><td>Edit code in the editor; prefer code that needs no fragile escaping</td></tr>
+  <tr><td>Forgetting that arrays start at 0</td><td><code>words[1]</code> is the <em>second</em> word</td><td>The first item is <code>[0]</code>, the last is <code>[length - 1]</code></td></tr>
+  <tr><td>Arrow function with braces but no <code>return</code></td><td><code>map((x) =&gt; { x * 2 })</code> gives <code>[undefined, ...]</code></td><td>Remove the braces, or add <code>return</code></td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> In Node, create an array of three word objects with <code>word</code> and
+      <code>reviewCount</code>. Use <code>map</code> to get the list of words in upper case.</li>
+    <li><span class="task-level">Easy</span> Copy <code>normalizeAnswer</code> (without the <code>: string</code> parts) into
+      Node. Call it with <code>'  Look\tAFTER  '</code>. What comes out, and which method handled the tab?</li>
+    <li><span class="task-level">Medium</span> Write <code>withoutKey</code> in plain JavaScript and test it on
+      <code>{ a: 1, b: 2, c: 3 }</code>. Check that the original object still has three keys afterwards.</li>
+    <li><span class="task-level">Medium</span> Rewrite <code>countQuestionStatuses</code> with <code>reduce</code> instead of the
+      <code>for</code> loop. Which version do you find easier to read?</li>
+    <li><span class="task-level">Challenge</span> Write a <code>ValidationError</code> class that extends <code>Error</code> and
+      has a <code>fields</code> array. Throw it, catch it, and print <code>error.fields</code> only when
+      <code>error instanceof ValidationError</code>.</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>What is the difference between <code>null</code> and <code>undefined</code> in this project?</summary>
+    <p><code>null</code> is a deliberate “empty” value that is stored or sent (a word with no image has
+    <code>image: null</code>). <code>undefined</code> means “not present” (a field not sent in a PATCH). Lesson 30 shows why
+    the difference matters when editing a word.</p></details>
+  <details><summary>What does <code>{ ...session, currentIndex: 2 }</code> produce?</summary>
+    <p>A new object with all properties of <code>session</code>, but with <code>currentIndex</code> set to 2. The original
+    <code>session</code> is unchanged.</p></details>
+  <details><summary>What is <code>0 ?? 5</code>, and what is <code>0 || 5</code>?</summary>
+    <p><code>0 ?? 5</code> is 0 (<code>??</code> only replaces <code>null</code>/<code>undefined</code>). <code>0 || 5</code> is 5
+    (<code>||</code> replaces every “falsy” value, including 0).</p></details>
+  <details><summary>Which array method would you use to get the first word whose <code>incorrectCount</code> is above 3?</summary>
+    <p><code>find</code>. It stops at the first match and returns that item, or <code>undefined</code>.</p></details>
+  <details><summary>Why does the backend throw <code>AppError</code> instead of a plain <code>Error</code>?</summary>
+    <p>An <code>AppError</code> carries a stable <code>code</code> and the matching HTTP <code>status</code>, so the central error
+    handler can send <code>{ error: { code } }</code> with the right status. A plain <code>Error</code> becomes a 500.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>Use <code>const</code> by default, <code>let</code> when you must re-assign, and <code>===</code> to compare.</li>
+    <li>Functions take parameters and return a result; arrow functions are the short form used for callbacks.</li>
+    <li>Destructuring unpacks values; spread copies them. Copy-then-change (immutability) is the project’s habit.</li>
+    <li><code>?.</code> avoids crashes on missing values; <code>??</code> gives a fallback only for <code>null</code>/<code>undefined</code>.</li>
+    <li><code>map</code>, <code>filter</code>, <code>find</code> and <code>reduce</code> replace most hand-written loops.</li>
+    <li>Every file is a module; classes appear mainly as error types (<code>AppError</code>, <code>ApiError</code>).</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

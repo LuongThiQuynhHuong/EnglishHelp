@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>32 · Expo Router: folders are screens — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="32-expo-router-navigation">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part E · Mobile: React Native with Expo · Lesson 32</p>
+  <h1>Expo Router: folders are screens</h1>
+  <p class="meta"><span class="badge intermediate">Intermediate</span><span>⏱ about 45 minutes</span><span>Needs: Lessons 18 and 31</span></p>
+  <p class="lead">In the WebApp you listed routes in code (Lesson 18). In the MobileApp, <strong>the folder structure is
+  the route table</strong>: each file under <code>src/app/</code> is a screen. This lesson shows how files become screens,
+  how stacks and tabs nest, how the app keeps signed-out people away from signed-in screens without a single
+  <code>navigate</code> call, and how a screen can ask “are you sure?” before the user leaves.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>File-based routing: how <code>src/app/</code> files map to paths, including <code>_layout.tsx</code>, groups <code>(name)</code> and dynamic segments <code>[id]</code>.</li>
+    <li>Stack and Tabs navigators, and how they nest.</li>
+    <li>Why English Helper’s route files contain one line each.</li>
+    <li>Route guards with <code>Stack.Protected</code>, driven by the sign-in status.</li>
+    <li>Navigating with <code>router.push</code>, <code>router.replace</code>, <code>router.back</code> and reading params with <code>useLocalSearchParams</code>.</li>
+    <li>Blocking “back” during a review with <code>usePreventRemove</code> — and the bug that made the dialog reopen.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="file-routes">1. File-based routing</h2>
+<p><strong>Expo Router</strong> reads the files in <code>src/app/</code> and builds the navigation from them. Four naming rules
+cover almost everything:</p>
+<table>
+  <tr><th>File or folder</th><th>Meaning</th><th>Example in this project → path</th></tr>
+  <tr><td><code>name.tsx</code></td><td>A screen at <code>/name</code></td><td><code>(app)/review-session.tsx</code> → <code>/review-session</code></td></tr>
+  <tr><td><code>index.tsx</code></td><td>The default screen of a folder</td><td><code>(app)/(tabs)/index.tsx</code> → <code>/</code> (Home)</td></tr>
+  <tr><td><code>[param]</code></td><td>A dynamic segment</td><td><code>(app)/vocabulary/[id]/edit.tsx</code> → <code>/vocabulary/0193…/edit</code></td></tr>
+  <tr><td><code>(group)</code></td><td>A folder that groups files but does <strong>not</strong> appear in the path</td><td><code>(auth)/login.tsx</code> → <code>/login</code></td></tr>
+  <tr><td><code>_layout.tsx</code></td><td>The navigator (Stack, Tabs) that wraps the other files in its folder</td><td><code>(app)/(tabs)/_layout.tsx</code> = the tab bar</td></tr>
+</table>
+
+<pre class="diagram">
+src/app/
+├── _layout.tsx                  root: providers + route guard (Stack)
+├── (auth)/                      signed-out group — not in the URL
+│   ├── _layout.tsx              Stack without headers
+│   ├── login.tsx                /login
+│   └── register.tsx             /register
+└── (app)/                       signed-in group — not in the URL
+    ├── _layout.tsx              Stack: tabs + screens pushed over them
+    ├── (tabs)/
+    │   ├── _layout.tsx          Tabs: the bottom tab bar
+    │   ├── index.tsx            /            Home
+    │   ├── vocabulary.tsx       /vocabulary
+    │   ├── review.tsx           /review
+    │   ├── search.tsx           /search
+    │   └── settings.tsx         /settings
+    ├── vocabulary/
+    │   ├── create.tsx           /vocabulary/create
+    │   └── [id]/
+    │       ├── index.tsx        /vocabulary/:id
+    │       └── edit.tsx         /vocabulary/:id/edit
+    ├── review-session.tsx       /review-session
+    └── review-results.tsx       /review-results
+</pre>
+
+<div class="analogy">
+  A building directory. Each floor (folder with a <code>_layout.tsx</code>) has its own reception desk (the navigator),
+  and each room (file) has an address. Groups in parentheses are like wings of a floor: they organise the rooms but
+  are not part of the address you give a visitor.
+</div>
+
+<div class="compare">
+  <div>
+    <div class="label">WebApp — routes written in code (Lesson 18)</div>
+<pre><code class="language-tsx">&lt;Route path="/vocabulary/:id" element={&lt;VocabularyShowPage /&gt;} /&gt;
+&lt;Route path="/vocabulary/:id/edit" element={&lt;VocabularyEditPage /&gt;} /&gt;</code></pre>
+  </div>
+  <div>
+    <div class="label">MobileApp — routes are files</div>
+<pre><code class="language-text">src/app/(app)/vocabulary/[id]/index.tsx
+src/app/(app)/vocabulary/[id]/edit.tsx</code></pre>
+  </div>
+</div>
+
+<h2 id="thin-routes">2. Route files stay thin</h2>
+<p>A route file must <em>default-export</em> a component. English Helper keeps route files to <strong>one line</strong> that
+re-exports a screen from <code>features/</code>:</p>
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/app/(app)/(tabs)/index.tsx">MobileApp/src/app/(app)/(tabs)/index.tsx</a> · line 1</figcaption>
+<pre><code class="language-tsx">export { HomeScreen as default } from '@/features/home/screens/HomeScreen';</code></pre>
+</figure>
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/app/(app)/vocabulary/[id]/index.tsx">MobileApp/src/app/(app)/vocabulary/[id]/index.tsx</a> · line 1</figcaption>
+<pre><code class="language-tsx">export { VocabularyDetailScreen as default } from '@/features/vocabulary/screens/VocabularyDetailScreen';</code></pre>
+  <div class="explain">
+    <p>Two structures, each with one job: <code>src/app/</code> mirrors the <strong>URL structure</strong>, and
+    <code>src/features/</code> mirrors the <strong>feature structure</strong> (screens, hooks, api, components of one feature
+    together). If a screen moves to another path, only the one-line route file moves.</p>
+  </div>
+</figure>
+
+<h2 id="stacks-tabs">3. Stacks, tabs and how they nest</h2>
+<p>Two navigators do almost all the work on a phone:</p>
+<ul>
+  <li>A <strong>Stack</strong> works like a pile of cards. <code>push</code> puts a new screen on top (with a back arrow); <code>back</code>
+    removes the top card. Android’s Back button and the swipe gesture also pop the top card.</li>
+  <li><strong>Tabs</strong> show a bar at the bottom. Each tab keeps its own screen alive while you switch.</li>
+</ul>
+
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/app/(app)/(tabs)/_layout.tsx">MobileApp/src/app/(app)/(tabs)/_layout.tsx</a> · lines 10–17 and 21–51</figcaption>
+<pre><code class="language-tsx">/** The five main sections, in the WebApp menu's order (WebApp/AI/Rules/architecture.md#routes). */
+const TABS = [
+  { name: 'index', titleKey: 'navigation.home', icon: 'home' },
+  { name: 'vocabulary', titleKey: 'navigation.vocabulary', icon: 'book-open-variant' },
+  { name: 'review', titleKey: 'navigation.review', icon: 'cards' },
+  { name: 'search', titleKey: 'navigation.search', icon: 'magnify' },
+  { name: 'settings', titleKey: 'navigation.settings', icon: 'cog' },
+] as const satisfies readonly { name: string; titleKey: `navigation.${string}`; icon: IconName }[];
+...
+export default function TabsLayout() {
+  const { t } = useTranslation();
+
+  return (
+    &lt;Tabs
+      screenOptions={{
+        tabBarActiveTintColor: TAB_COLORS.active,
+        tabBarInactiveTintColor: TAB_COLORS.inactive,
+      }}
+    &gt;
+      {TABS.map((tab) =&gt; (
+        &lt;Tabs.Screen
+          key={tab.name}
+          name={tab.name}
+          options={{
+            title: t(tab.titleKey),
+            ...
+            tabBarIcon: ({ focused }) =&gt; (
+              &lt;MaterialCommunityIcons
+                name={tab.icon}
+                color={focused ? TAB_COLORS.active : TAB_COLORS.inactive}
+                size={dimensions.iconSize.md}
+              /&gt;
+            ),
+          }}
+        /&gt;
+      ))}
+    &lt;/Tabs&gt;
+  );
+}</code></pre>
+  <div class="explain">
+    <p><code>name</code> matches a file in the folder (<code>index</code> → <code>index.tsx</code>). The tab titles come from
+    <code>t()</code>, so the tab bar follows the language setting. The <code>satisfies</code> type check (Lesson 04) makes a typo in a
+    translation key prefix or an icon name a compile error.</p>
+  </div>
+</figure>
+
+<p>The signed-in group wraps those tabs in a Stack, so detail screens open <em>over</em> the tab bar:</p>
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/app/(app)/_layout.tsx">MobileApp/src/app/(app)/_layout.tsx</a> · lines 7–32</figcaption>
+<pre><code class="language-tsx">/** Opening the signed-in group (e.g. after sign-in) shows the tabs first. */
+export const unstable_settings = { anchor: '(tabs)' };
+
+/**
+ * Signed-in screens: the tab bar plus the full-screen steps pushed over it (word create, detail
+ * and edit; the review session and its results). The review session state lives here, above
+ * the tabs, so the setup, session and results screens share it.
+ */
+export default function AppLayout() {
+  const { t } = useTranslation();
+
+  return (
+    &lt;ReviewSessionProvider&gt;
+      &lt;SettingsLanguageSync /&gt;
+      &lt;Stack screenOptions={{ headerBackButtonDisplayMode: 'minimal' }}&gt;
+        &lt;Stack.Screen name="(tabs)" options={{ headerShown: false }} /&gt;
+        &lt;Stack.Screen name="vocabulary/create" options={{ title: t('vocabulary.createTitle') }} /&gt;
+        {/* Detail and edit set their title to the word once it has loaded. */}
+        &lt;Stack.Screen name="vocabulary/[id]/index" options={{ title: '' }} /&gt;
+        &lt;Stack.Screen name="vocabulary/[id]/edit" options={{ title: '' }} /&gt;
+        &lt;Stack.Screen name="review-session" options={{ title: t('review.session.title') }} /&gt;
+        &lt;Stack.Screen name="review-results" options={{ title: t('review.results.title') }} /&gt;
+      &lt;/Stack&gt;
+    &lt;/ReviewSessionProvider&gt;
+  );
+}</code></pre>
+  <div class="explain">
+    <p>A layout is also the right place for a <strong>provider whose lifetime matches a group of screens</strong>. The
+    review session context (Lesson 21) sits here, above the tabs, so the setup tab, the session screen and the
+    results screen share one state. In the WebApp the same provider wraps only the <code>/review/*</code> routes.</p>
+  </div>
+</figure>
+
+<h2 id="guard">4. The route guard: Stack.Protected</h2>
+<p>A signed-out person must only see <code>(auth)</code>; a signed-in person only <code>(app)</code>. The root layout does this
+with <strong><code>Stack.Protected</code></strong>: a screen inside it exists only while its <code>guard</code> is <code>true</code>.</p>
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/app/_layout.tsx">MobileApp/src/app/_layout.tsx</a> · lines 13–35</figcaption>
+<pre><code class="language-tsx">// Keep the native splash screen until the stored language is applied, so the first screen is
+// never shown in the wrong language.
+void SplashScreen.preventAutoHideAsync();
+
+export default function RootLayout() {
+  const [languageReady, setLanguageReady] = useState(false);
+
+  useEffect(() =&gt; {
+    void restoreLanguageHint().finally(() =&gt; {
+      setLanguageReady(true);
+      void SplashScreen.hideAsync();
+    });
+  }, []);
+
+  if (!languageReady) return null;
+
+  return (
+    &lt;AppProviders&gt;
+      &lt;StatusBar style="dark" /&gt;
+      &lt;RootNavigator /&gt;
+    &lt;/AppProviders&gt;
+  );
+}</code></pre>
+  <div class="explain">
+    <p>First a small detail: the saved language is read from AsyncStorage, which is asynchronous. Until it is known the
+    root layout renders <code>null</code> and the native <strong>splash screen</strong> stays up, so the first screen never flashes in
+    the wrong language. <code>.finally</code> makes sure the splash hides even if reading the hint fails.</p>
+  </div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/app/_layout.tsx">MobileApp/src/app/_layout.tsx</a> · lines 37–64</figcaption>
+<pre><code class="language-tsx">/**
+ * Route guard: signed-out people can only reach (auth), signed-in people only (app). When the
+ * session state changes, Expo Router moves to the first screen of the group that became
+ * available, so sign-in, sign-out and an expired session need no manual navigation.
+ */
+function RootNavigator() {
+  const { status, error, retry } = useAuth();
+
+  if (status === 'loading') return &lt;LoadingState /&gt;;
+  if (status === 'error') {
+    return (
+      &lt;Screen edges={['top', 'bottom']}&gt;
+        &lt;ErrorState error={error} onRetry={retry} /&gt;
+      &lt;/Screen&gt;
+    );
+  }
+
+  return (
+    &lt;Stack screenOptions={{ headerShown: false }}&gt;
+      &lt;Stack.Protected guard={status === 'signedIn'}&gt;
+        &lt;Stack.Screen name="(app)" /&gt;
+      &lt;/Stack.Protected&gt;
+      &lt;Stack.Protected guard={status === 'signedOut'}&gt;
+        &lt;Stack.Screen name="(auth)" /&gt;
+      &lt;/Stack.Protected&gt;
+    &lt;/Stack&gt;
+  );
+}</code></pre>
+  <div class="explain">
+    <p>The navigation is <strong>derived from state</strong>, not commanded. When <code>AuthProvider</code> learns the user signed in,
+    <code>status</code> becomes <code>'signedIn'</code>, the <code>(auth)</code> group disappears, <code>(app)</code> appears, and Expo Router shows
+    its first screen. The <code>unstable_settings = { anchor: '(tabs)' }</code> in the group layout (and <code>anchor: 'login'</code> in
+    <a href="../../MobileApp/src/app/(auth)/_layout.tsx">(auth)/_layout.tsx</a>) decides which screen that is. Sign-out and an
+    expired session (a 401, Lesson 33) work the same way. Because the signed-in screens are removed, Back cannot return
+    to them after log-out.</p>
+  </div>
+</figure>
+
+<div class="callout tip">
+  <span class="callout-title">Compare with the WebApp</span>
+  The WebApp uses Refine’s <code>&lt;Authenticated&gt;</code> with <code>redirectOnFail</code> (Lesson 27): it redirects. The
+  MobileApp removes the forbidden screens from the navigator. Both express one rule — “what you can see depends on
+  the session” — in one place.
+</div>
+
+<h2 id="navigate">5. Moving between screens</h2>
+<table>
+  <tr><th>Call</th><th>Effect on the stack</th><th>Used in this project for</th></tr>
+  <tr><td><code>router.push(path)</code></td><td>Adds a screen on top; Back returns</td><td>Opening a word’s detail, the create screen</td></tr>
+  <tr><td><code>router.replace(path)</code></td><td>Swaps the top screen; Back skips it</td><td>Create → detail after saving; session → results</td></tr>
+  <tr><td><code>router.back()</code></td><td>Removes the top screen</td><td>After deleting a word on its detail screen</td></tr>
+  <tr><td><code>&lt;Redirect href=… /&gt;</code></td><td>Replaces the screen while rendering</td><td>Session screen with no session → setup tab</td></tr>
+  <tr><td><code>&lt;Link href=…&gt;</code></td><td>A pressable link (like <code>&lt;a&gt;</code>)</td><td>Not used here: buttons call <code>router</code> directly</td></tr>
+</table>
+
+<h3>Paths live in one file</h3>
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/config/routes.ts">MobileApp/src/config/routes.ts</a> · lines 1–23</figcaption>
+<pre><code class="language-ts">/**
+ * Screen paths for Expo Router. Every navigation call uses these instead of writing a path.
+ * Route groups such as `(tabs)` do not appear in URLs, so `/` is the Home tab.
+ * File layout: src/app (MobileApp/AI/Rules/architecture.md).
+ */
+export const ROUTES = {
+  home: '/',
+  vocabulary: '/vocabulary',
+  vocabularyCreate: '/vocabulary/create',
+  search: '/search',
+  review: '/review',
+  reviewSession: '/review-session',
+  reviewResults: '/review-results',
+  settings: '/settings',
+  login: '/login',
+  register: '/register',
+} as const;
+
+/** Dynamic routes: the pattern (file name) and a builder for typed navigation. */
+export const VOCABULARY_ROUTES = {
+  detail: (id: string) =&gt; ({ pathname: '/vocabulary/[id]', params: { id } }) as const,
+  edit: (id: string) =&gt; ({ pathname: '/vocabulary/[id]/edit', params: { id } }) as const,
+} as const;</code></pre>
+  <div class="explain">
+    <p>No magic strings in screens (AGENTS.md rule 3). And because <code>experiments.typedRoutes</code> is on in
+    <a href="../../MobileApp/app.config.ts">app.config.ts</a> (line 78), Expo Router generates types for every file in
+    <code>src/app</code>: a path that has no file is a <strong>compile error</strong>.</p>
+  </div>
+</figure>
+
+<h3>Reading params</h3>
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/features/vocabulary/screens/VocabularyDetailScreen.tsx">MobileApp/src/features/vocabulary/screens/VocabularyDetailScreen.tsx</a> · lines 26–30 and 63–73</figcaption>
+<pre><code class="language-tsx">export function VocabularyDetailScreen() {
+  const { t, i18n } = useTranslation();
+  const { id } = useLocalSearchParams&lt;{ id: string }&gt;();
+  const showSnackbar = useSnackbar();
+  const query = useVocabulary(id);
+  ...
+  return (
+    &lt;Screen&gt;
+      &lt;Stack.Screen options={{ title: vocabulary.word }} /&gt;
+      &lt;View style={styles.actions}&gt;
+        &lt;Button
+          mode="contained-tonal"
+          icon="pencil-outline"
+          onPress={() =&gt; {
+            router.push(VOCABULARY_ROUTES.edit(vocabulary.id));
+          }}
+        &gt;</code></pre>
+  <div class="explain">
+    <p><code>useLocalSearchParams</code> returns the <code>[id]</code> segment of this screen’s path (the WebApp equivalent is
+    <code>useParams</code>). Rendering <code>&lt;Stack.Screen options={…} /&gt;</code> <em>inside</em> a screen changes its own header:
+    here the title becomes the word once it has loaded.</p>
+  </div>
+</figure>
+
+<h3>Params are strings from the outside world</h3>
+<p>Home’s Quick Start opens the session screen with the request in the params:</p>
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/features/home/screens/HomeScreen.tsx">MobileApp/src/features/home/screens/HomeScreen.tsx</a> · lines 135–147</figcaption>
+<pre><code class="language-tsx">        &lt;Button
+          mode="contained"
+          icon="play-circle-outline"
+          disabled={disabled}
+          onPress={() =&gt; {
+            router.push({
+              pathname: ROUTES.reviewSession,
+              params: toStartParams({ mode: 'random', quantity }),
+            });
+          }}
+        &gt;
+          {t('home.quickStart.button')}
+        &lt;/Button&gt;</code></pre>
+</figure>
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/features/review/startRequest.ts">MobileApp/src/features/review/startRequest.ts</a> · lines 7–18 and 27–33</figcaption>
+<pre><code class="language-ts">/**
+ * Starting a session from OUTSIDE the review setup (the Home Quick Start): the caller opens the
+ * session screen with the selection request as route params, and the session screen starts it.
+ * Route params are strings and can come from a deep link, so they are parsed and validated.
+ */
+const selectionRequestSchema = z.discriminatedUnion('mode', [
+  z.object({ mode: z.literal('group'), groupIndex: z.coerce.number().int().min(1) }),
+  z.object({
+    mode: z.enum(['random', 'mostMistaken', 'newest']),
+    quantity: z.coerce.number().int().min(1).max(REVIEW_MAX_QUESTIONS),
+  }),
+]);
+...
+export function readStartParams(
+  params: Record&lt;string, string | string[] | undefined&gt;,
+): SelectionRequest | undefined {
+  const parsed = selectionRequestSchema.safeParse(params);
+  return parsed.success ? parsed.data : undefined;
+}</code></pre>
+  <div class="explain">
+    <p>The app has a deep-link scheme (<code>englishhelper://</code>), so anyone can open
+    <code>englishhelper://review-session?quantity=abc</code>. Params are untrusted input, exactly like a request body on the
+    backend (Lesson 10), so Zod parses them. <code>z.coerce.number()</code> turns the string <code>"10"</code> into the number 10.</p>
+  </div>
+</figure>
+
+<h2 id="leave-guard">6. “Leave this review?”: usePreventRemove</h2>
+<p>During a review the answers are not yet submitted. Android’s Back button, the swipe gesture and the header’s back
+arrow must all ask first. React Navigation (which Expo Router is built on) offers <code>usePreventRemove(condition,
+callback)</code>: while <code>condition</code> is true, any attempt to remove the screen is stopped and the callback receives the
+blocked action.</p>
+
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/features/review/screens/ReviewSessionScreen.tsx">MobileApp/src/features/review/screens/ReviewSessionScreen.tsx</a> · lines 103–104 and 114–124</figcaption>
+<pre><code class="language-tsx">  const [pendingLeave, setPendingLeave] = useState&lt;NavigationAction | null&gt;(null);
+  const [confirmedLeave, setConfirmedLeave] = useState&lt;NavigationAction | null&gt;(null);
+  ...
+  // Back button, swipe and header back: ask first, the answers are not submitted yet.
+  usePreventRemove(confirmedLeave === null, ({ data }) =&gt; {
+    setPendingLeave(data.action);
+  });
+
+  // Leaving is confirmed: the guard is switched off in this render, and the blocked action is
+  // sent again once that has been committed. Sending it while the guard is still on would only
+  // block it again and reopen the dialog.
+  useEffect(() =&gt; {
+    if (confirmedLeave !== null) navigation.dispatch(confirmedLeave);
+  }, [confirmedLeave, navigation]);</code></pre>
+</figure>
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/features/review/screens/ReviewSessionScreen.tsx">MobileApp/src/features/review/screens/ReviewSessionScreen.tsx</a> · lines 240–254</figcaption>
+<pre><code class="language-tsx">      &lt;ConfirmDialog
+        visible={pendingLeave !== null}
+        title={t('review.session.leave.title')}
+        description={t('review.session.leave.content')}
+        confirmLabel={t('review.session.leave.ok')}
+        cancelLabel={t('review.session.leave.cancel')}
+        destructive
+        onConfirm={() =&gt; {
+          setConfirmedLeave(pendingLeave);
+          setPendingLeave(null);
+        }}
+        onDismiss={() =&gt; {
+          setPendingLeave(null);
+        }}
+      /&gt;</code></pre>
+</figure>
+
+<div class="flow">
+  <div class="step">Back pressed <small>guard on</small></div>
+  <div class="arrow">→</div>
+  <div class="step">Callback <small><code>pendingLeave = GO_BACK</code></small></div>
+  <div class="arrow">→</div>
+  <div class="step">Dialog: “Leave” <small><code>confirmedLeave = GO_BACK</code></small></div>
+  <div class="arrow">→</div>
+  <div class="step">Re-render <small>guard now off</small></div>
+  <div class="arrow">→</div>
+  <div class="step">Effect <small><code>dispatch(GO_BACK)</code> passes</small></div>
+</div>
+
+<div class="callout warn">
+  <span class="callout-title">The bug this design fixes</span>
+  The first version sent the blocked <code>GO_BACK</code> straight from the dialog’s “Leave” handler. At that moment the
+  guard was still <code>true</code> in the committed render, so the action was blocked <em>again</em> and the dialog reopened.
+  The fix stores the confirmation in state: the next render turns the guard off (<code>confirmedLeave === null</code> is now
+  false), and only then does the effect re-send the action. Lesson: a guard must be off <em>in the committed render</em>
+  before the action passes. (Source: <a href="../phase-11-mobile-app.md">phase-11-mobile-app.md</a>.)
+</div>
+
+<p>The WebApp solves the same problem with React Router’s <code>useBlocker</code> plus <code>beforeunload</code> (Lesson 21). On a
+phone there is no page reload, but there are more ways to go back: the system Back button, the swipe gesture and
+the header arrow. <code>usePreventRemove</code> catches all of them.</p>
+
+<h2 id="mistakes">Common mistakes</h2>
+<table>
+  <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+  <tr><td>Putting logic or hooks in a route file</td><td>URL structure and feature code get mixed; moving a screen means moving logic</td><td>One-line re-export; the screen lives in <code>features/</code></td></tr>
+  <tr><td>Writing <code>'/vocabulary/' + id</code> by hand</td><td>A renamed file breaks navigation at runtime</td><td><code>VOCABULARY_ROUTES.detail(id)</code>; typed routes catch the rest</td></tr>
+  <tr><td>Calling <code>router.replace('/login')</code> after sign-out</td><td>Two owners of navigation race each other</td><td>Change the auth status; <code>Stack.Protected</code> does the rest</td></tr>
+  <tr><td>Trusting route params</td><td><code>quantity=abc</code> or a missing field crashes the start</td><td>Parse with Zod (<code>readStartParams</code>)</td></tr>
+  <tr><td>Re-sending a blocked action while the guard is still on</td><td>The leave dialog reopens</td><td>Store the confirmed action, turn the guard off, dispatch in an effect</td></tr>
+  <tr><td>Forgetting a group name in a path, e.g. <code>/(tabs)/review</code></td><td>Groups are not part of URLs</td><td>Use <code>/review</code>; groups only organise files</td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> For each file, write its path: <code>(app)/(tabs)/search.tsx</code>,
+      <code>(auth)/register.tsx</code>, <code>(app)/vocabulary/[id]/edit.tsx</code>. Check your answers against the route table in
+      <a href="../../MobileApp/AI/Rules/architecture.md">architecture.md</a>.</li>
+    <li><span class="task-level">Easy</span> Swap the order of two entries in <code>TABS</code> and reload the app (or read the code
+      only, if you have no emulator yet). What changes on screen? Restore the order — it matches the WebApp menu on purpose.</li>
+    <li><span class="task-level">Medium</span> In <code>ROUTES</code>, change <code>reviewSession</code> to <code>'/review-sesion'</code> (typo) and run
+      <code>npm run typecheck</code> in <code>MobileApp/</code>. Where is the error reported? Restore it.</li>
+    <li><span class="task-level">Medium</span> Find every <code>router.replace</code> call
+      (<code>grep -rn "router.replace" MobileApp/src</code>). For each, explain why <code>push</code> would be wrong there.</li>
+    <li><span class="task-level">Challenge</span> Change <code>usePreventRemove(confirmedLeave === null, …)</code> to
+      <code>usePreventRemove(true, …)</code> and run <code>npx jest src/test/journeys/review</code> in <code>MobileApp/</code>. Which test fails
+      and why? Restore the line.</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>What URL does <code>src/app/(app)/(tabs)/index.tsx</code> have?</summary>
+    <p><code>/</code>. Groups in parentheses are not part of the URL, and <code>index</code> is the default screen of its folder.</p></details>
+  <details><summary>After a successful sign-in, which code navigates to Home?</summary>
+    <p>None directly. <code>AuthProvider</code> stores the user, <code>status</code> becomes <code>'signedIn'</code>, the
+    <code>Stack.Protected</code> guard makes <code>(app)</code> available and removes <code>(auth)</code>, and Expo Router shows the group’s
+    anchor screen, <code>(tabs)</code>.</p></details>
+  <details><summary>Why is <code>ReviewSessionProvider</code> placed in <code>(app)/_layout.tsx</code> and not in the review tab?</summary>
+    <p>The setup tab, the session screen and the results screen must share one session. The session and results
+    screens are pushed over the tabs, so the provider has to sit above both the tabs and those screens.</p></details>
+  <details><summary>Why does the session screen validate its route params with Zod?</summary>
+    <p>Params are strings and can come from a deep link typed by anyone. They are untrusted input, so they are parsed
+    and checked like a request body on the backend.</p></details>
+  <details><summary>Why did the first leave guard reopen the dialog after “Leave”?</summary>
+    <p>The blocked action was re-sent while the guard was still on in the committed render, so it was blocked again.
+    Storing the confirmed action first switches the guard off; an effect sends the action after that render.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>In Expo Router, files in <code>src/app/</code> are screens; <code>_layout.tsx</code> defines the navigator, <code>(group)</code>
+      organises without changing the URL, <code>[id]</code> is a dynamic segment.</li>
+    <li>Route files are one-line re-exports; screens live in <code>features/</code>.</li>
+    <li>Tabs inside a Stack: detail and review screens are pushed over the tab bar.</li>
+    <li><code>Stack.Protected</code> derives what is reachable from the auth status, so sign-in and sign-out need no navigation calls.</li>
+    <li>Paths come from <code>routes.ts</code> and are type-checked; params are validated.</li>
+    <li><code>usePreventRemove</code> blocks every way of leaving; the guard must be off before the confirmed action is re-sent.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

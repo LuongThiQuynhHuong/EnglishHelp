@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>22 · Translations, theme tokens and accessibility — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="22-i18n-theme-accessibility">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part C · Frontend: React WebApp · Lesson 22</p>
+  <h1>Translations, theme tokens and accessibility</h1>
+  <p class="meta"><span class="badge intermediate">Intermediate</span><span>⏱ about 45 minutes</span><span>Needs Lessons 04, 15–20</span></p>
+  <p class="lead">English Helper speaks English and Vietnamese, uses one green brand colour everywhere, and must be
+  usable by everyone, including people who use a screen reader or cannot tell colours apart. This lesson shows the
+  three systems that make that true: <strong>i18n</strong>, <strong>design tokens</strong> and <strong>accessibility checks</strong>.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>How i18next works: keys, JSON files, interpolation and plurals.</li>
+    <li>How TypeScript turns a missing Vietnamese text or a misspelled key into a compile error.</li>
+    <li>Why there is exactly one escape hatch (<code>translateDynamic</code>) and when to use it.</li>
+    <li>What design tokens are and how they feed the Ant Design theme.</li>
+    <li>How a unit test enforces colour contrast, and other accessibility rules in the code.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="i18n-basics">1. i18n basics: keys instead of sentences</h2>
+<p><strong>i18n</strong> is short for “internationalization” (i + 18 letters + n). Instead of writing a sentence in a
+component, you write a <strong>key</strong>. A library looks up the key in the current language’s file.</p>
+
+<div class="example">
+  <div class="example-title">Example — i18next in its simplest form</div>
+<pre><code class="language-ts">i18n.init({
+  lng: 'en',
+  resources: {
+    en: { translation: { greeting: 'Hello, {{name}}!', apples_one: '{{count}} apple', apples_other: '{{count}} apples' } },
+    vi: { translation: { greeting: 'Xin chào, {{name}}!', apples_one: '{{count}} quả táo', apples_other: '{{count}} quả táo' } },
+  },
+});
+
+i18n.t('greeting', { name: 'Ann' });   // "Hello, Ann!"          ← interpolation
+i18n.t('apples', { count: 1 });        // "1 apple"              ← plural: picks apples_one
+i18n.t('apples', { count: 5 });        // "5 apples"             ← picks apples_other
+await i18n.changeLanguage('vi');
+i18n.t('greeting', { name: 'Ann' });   // "Xin chào, Ann!"</code></pre>
+  <div class="explain"><p>In React you call <code>const { t } = useTranslation()</code>, and the component re-renders when the
+  language changes.</p></div>
+</div>
+
+<div class="analogy">
+  A restaurant menu with item numbers. The kitchen only knows “dish 12”. The English menu says “12 · Fried rice”, the
+  Vietnamese menu says “12 · Cơm chiên”. Change the menu, not the kitchen.
+</div>
+
+<p>The project rule (AGENTS.md, rule 4): <strong>every piece of text a person reads goes through i18n</strong> — labels,
+buttons, placeholders, <code>aria-label</code>s, <code>alt</code> text, document titles, and even the names of languages. The
+only exception is vocabulary data the user typed.</p>
+
+<h3>One JSON file per area</h3>
+<p>Translations live in <code>WebApp/src/i18n/locales/&lt;language&gt;/&lt;area&gt;.json</code> (common, vocabulary, review,
+errors…). Each area file is mounted under a key with the same name, so keys read like <code>t('vocabulary.addWord')</code>.</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/i18n/locales/en/review.json">WebApp/src/i18n/locales/en/review.json</a> · lines 53–56</figcaption>
+<pre><code class="language-json">    "confirmSubmit": {
+      "title": "Submit your answers?",
+      "unanswered_one": "{{count}} question is not answered. It will count as skipped.",
+      "unanswered_other": "{{count}} questions are not answered. They will count as skipped.",</code></pre>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/i18n/locales/vi/review.json">WebApp/src/i18n/locales/vi/review.json</a> · lines 53–56</figcaption>
+<pre><code class="language-json">    "confirmSubmit": {
+      "title": "Nộp bài?",
+      "unanswered_one": "Còn {{count}} câu chưa trả lời. Các câu này sẽ được tính là bỏ qua.",
+      "unanswered_other": "Còn {{count}} câu chưa trả lời. Các câu này sẽ được tính là bỏ qua.",</code></pre>
+  <div class="explain">
+    <p>Vietnamese has no plural forms, so it only needs <code>_other</code>. But the types (next section) demand the same
+    keys as English, so Vietnamese repeats the text under <code>_one</code>. That makes the language rule and the type rule
+    agree explicitly.</p>
+  </div>
+</figure>
+
+<h2 id="typed-keys">2. Type-safe keys: mistakes become compile errors</h2>
+<p>A misspelled key normally fails silently: the screen shows <code>navigation.hmoe</code>. A missing Vietnamese text
+shows English or the raw key. This project makes both <strong>compile errors</strong>.</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/i18n/resources.ts">WebApp/src/i18n/resources.ts</a> · lines 37–77</figcaption>
+<pre><code class="language-ts"> * `en` is the reference shape. Typing `vi` as `typeof en` makes a missing Vietnamese key a
+ * compile error; `resources.test.ts` additionally checks for extra or empty keys.
+ */
+export const en = {
+  ...enRefine,
+  common: enCommon,
+  auth: enAuth,
+  navigation: enNavigation,
+  ...
+  errors: enErrors,
+  validation: enValidation,
+};
+
+export const vi: typeof en = {
+  ...viRefine,
+  common: viCommon,
+  auth: viAuth,
+  navigation: viNavigation,
+  ...
+  errors: viErrors,
+  validation: viValidation,
+};
+
+export type TranslationResources = typeof en;
+
+export const resources: Record&lt;Language, { translation: TranslationResources }&gt; = {
+  en: { translation: en },
+  vi: { translation: vi },
+};</code></pre>
+  <div class="explain"><p><code>typeof en</code> is the TypeScript type of the English object (Lesson 04). Declaring
+  <code>vi: typeof en</code> forces the Vietnamese object to have every key English has. Forget one and
+  <code>npm run typecheck</code> fails.</p></div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/i18n/i18next.d.ts">WebApp/src/i18n/i18next.d.ts</a> · lines 1–11</figcaption>
+<pre><code class="language-ts">import type { TranslationResources } from './resources.ts';
+
+// Type-safe translation keys: `t('navigation.hmoe')` is a compile error.
+// Keys known only at runtime (Refine's built-ins, backend error codes) go through
+// `translateDynamic` in ./index.ts.
+declare module 'i18next' {
+  interface CustomTypeOptions {
+    defaultNS: 'translation';
+    resources: { translation: TranslationResources };
+  }
+}</code></pre>
+  <div class="explain"><p>This <em>module augmentation</em> tells i18next the exact shape of our resources. From then on,
+  <code>t()</code> only accepts keys that exist, and your editor autocompletes them.</p></div>
+</figure>
+
+<h3>The one escape hatch</h3>
+<p>Some keys are only known at runtime: the backend sends <code>"code": "VOCABULARY_NOT_FOUND"</code>, and Refine asks for
+its own keys. The typed <code>t</code> rejects a plain <code>string</code>, by design. Instead of casting everywhere, there is
+one documented function:</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/i18n/index.ts">WebApp/src/i18n/index.ts</a> · lines 43–50</figcaption>
+<pre><code class="language-ts">type DynamicTranslate = (key: string, options?: Record&lt;string, unknown&gt;) =&gt; string;
+
+/**
+ * Translates a key that is only known at runtime (Refine's built-in keys, backend error codes).
+ * The typed `t` rejects arbitrary strings by design; this is the single documented escape hatch.
+ */
+export const translateDynamic: DynamicTranslate = (key, options) =&gt;
+  (i18n.t as unknown as DynamicTranslate)(key, options);</code></pre>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/shared/api/errorMessages.ts">WebApp/src/shared/api/errorMessages.ts</a> · lines 5–20</figcaption>
+<pre><code class="language-ts">/**
+ * Turns any error into a translated, user-facing message.
+ *
+ * Backend codes map to `errors.&lt;CODE&gt;` (WebApp/AI/Rules/i18n.md). Unknown codes fall back to
+ * `errors.UNKNOWN`, so a new backend code never shows raw text to the user.
+ */
+export function getErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.kind === 'network') return translateDynamic('errors.NETWORK_UNAVAILABLE');
+    if (error.kind === 'invalid-response') return translateDynamic('errors.INVALID_RESPONSE');
+    if (error.code !== undefined &amp;&amp; i18n.exists(`errors.${error.code}`)) {
+      return translateDynamic(`errors.${error.code}`, error.details);
+    }
+  }
+  return translateDynamic('errors.UNKNOWN');
+}</code></pre>
+  <div class="explain"><p><code>i18n.exists</code> checks first, so an error code the WebApp has never heard of shows a
+  generic message, never raw text. This is how backend codes (Lesson 11) become sentences.</p></div>
+</figure>
+
+<h2 id="language-effects">3. Changing language: everything follows</h2>
+<p>The language is more than text. The <code>&lt;html lang&gt;</code> attribute (used by screen readers for pronunciation),
+date formats (dayjs) and Ant Design’s built-in texts must follow too. All of that is wired in one place.</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/i18n/index.ts">WebApp/src/i18n/index.ts</a> · lines 22–41</figcaption>
+<pre><code class="language-ts">void i18n.use(initReactI18next).init({
+  resources,
+  lng: readLanguageHint() ?? DEFAULT_LANGUAGE,
+  fallbackLng: DEFAULT_LANGUAGE,
+  supportedLngs: [...SUPPORTED_LANGUAGES],
+  interpolation: { escapeValue: false }, // React already escapes rendered text.
+  initAsync: false,
+});
+
+// Everything outside React that depends on the language follows i18next. Ant Design's locale
+// follows it in AppShell via ConfigProvider.
+function syncLanguageSideEffects(lng: string): void {
+  const language = toSupportedLanguage(lng);
+  document.documentElement.lang = language;
+  dayjs.locale(DAYJS_LOCALES[language]);
+  writeLanguageHint(language);
+}
+
+syncLanguageSideEffects(i18n.language);
+i18n.on('languageChanged', syncLanguageSideEffects);</code></pre>
+  <div class="explain">
+    <p>The translations are bundled JSON, so start-up is synchronous and works offline. The <em>language hint</em> in
+    <code>localStorage</code> is only a start-up guess; the real setting is stored on the backend and wins once it loads
+    (<a href="../../WebApp/src/app/SettingsLanguageSync.tsx">SettingsLanguageSync.tsx</a>).
+    <code>escapeValue: false</code> is safe because React escapes text itself.</p>
+  </div>
+</figure>
+
+<h3>Language names are translated text too</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/shared/components/LanguageOption.tsx">WebApp/src/shared/components/LanguageOption.tsx</a> · lines 7–10, 66–79</figcaption>
+<pre><code class="language-tsx">/**
+ * Flags are drawn as SVG, not emoji: Windows has no flag emoji font, so "🇬🇧" would show as the
+ * letters "GB". They are decorative (the language name is next to them), hence `aria-hidden`.
+ */
+...
+/**
+ * One entry of a language picker: the flag and the language's name in the current UI language
+ * ("Vietnamese" / "Tiếng Việt", `common.languages.*`).
+ */
+export function LanguageOption({ code }: { code: Language }) {
+  const { t } = useTranslation();
+  const Flag = FLAGS[code];
+  return (
+    &lt;span style={{ display: 'inline-flex', alignItems: 'center', gap: spacing.xs }}&gt;
+      &lt;Flag /&gt;
+      {t(`common.languages.${code}`)}
+    &lt;/span&gt;
+  );
+}</code></pre>
+  <div class="explain"><p>On the English page it says “Vietnamese”; on the Vietnamese page “Tiếng Việt”. The flag is
+  <code>aria-hidden</code> because the name already says it; a screen reader should not read “image” before every option.</p></div>
+</figure>
+
+<h2 id="tokens">4. Design tokens: one place for every visual value</h2>
+<p>A <strong>design token</strong> is a named visual value: a colour, a font size, a spacing step. Components use the
+name (<code>spacing.md</code>), never the raw value (<code>16</code>). Change the token, and the whole app changes
+consistently.</p>
+
+<div class="compare">
+  <div class="bad"><div class="label">Magic values</div>
+<pre><code class="language-tsx">&lt;div style={{ padding: 16, color: '#4A7300' }}&gt;</code></pre></div>
+  <div class="good"><div class="label">Tokens</div>
+<pre><code class="language-tsx">&lt;div style={{ padding: spacing.md, color: colors.primaryText }}&gt;</code></pre></div>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/theme/tokens.ts">WebApp/src/theme/tokens.ts</a> · lines 1–35</figcaption>
+<pre><code class="language-ts">/**
+ * Design tokens: the ONLY place where visual values are defined.
+ *
+ * Components read these through the Ant Design theme (`antdTheme.ts`, `theme.useToken()`) or
+ * import them directly for custom styles. Never write a literal color, size, spacing, radius or
+ * shadow inside a component. ...
+ */
+
+export const colors = {
+  // Brand palette (from the requirements)
+  primary: '#9ACD32',
+  secondary: '#889682',
+  white: '#FFFFFF',
+  text: '#000000',
+
+  /**
+   * Primary-colored TEXT (links, selected menu item, hover states). The brand primary is only
+   * 1.9:1 on white, so text that should "look primary" uses this darker shade (5.6:1).
+   */
+  primaryText: '#4A7300',
+  /** Tinted background for selected/active items (black text on it is 18.9:1). */
+  primarySubtle: '#EEF6E0',
+  ...
+  success: '#2E7D32',
+  warning: '#8A5300',
+  error: '#C62828',
+  info: '#1F6FB2',
+} as const;</code></pre>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/theme/antdTheme.ts">WebApp/src/theme/antdTheme.ts</a> · lines 13–17, 59–67</figcaption>
+<pre><code class="language-ts">export const antdTheme: ThemeConfig = {
+  token: {
+    colorPrimary: colors.primary,
+    colorLink: colors.primaryText,
+    colorLinkHover: colors.text,
+    ...
+  components: {
+    Button: {
+      // Primary button: black text on the brand green (11.2:1).
+      primaryColor: colors.text,
+      // Default button hover/active: keep text readable instead of light green.
+      defaultHoverColor: colors.primaryText,
+      defaultHoverBorderColor: colors.primaryText,
+      defaultActiveColor: colors.text,
+      defaultActiveBorderColor: colors.text,</code></pre>
+  <div class="explain"><p>Ant Design reads its theme from <code>ConfigProvider</code> (Lesson 20). The tokens are mapped to
+  antd’s own names here, once. The MobileApp feeds the same token idea into React Native Paper (Lesson 31).</p></div>
+</figure>
+
+<h2 id="contrast">5. Accessibility as a test: colour contrast</h2>
+<p>Text must stand out from its background. The WCAG standard measures this as a <strong>contrast ratio</strong>, from
+1:1 (invisible) to 21:1 (black on white). Normal text needs at least <strong>4.5:1</strong>; large text and UI borders
+need 3:1. The brand green <code>#9ACD32</code> with white text is only about 1.9:1: hard to read.</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/theme/contrast.ts">WebApp/src/theme/contrast.ts</a> · lines 1–23</figcaption>
+<pre><code class="language-ts">/**
+ * WCAG 2.x contrast ratio between two `#RRGGBB` colors (1 = identical, 21 = black on white).
+ * Used by tests to keep the design tokens accessible; see WebApp/AI/Rules/ui-theme.md.
+ */
+export function contrastRatio(foreground: string, background: string): number {
+  const lighter = Math.max(relativeLuminance(foreground), relativeLuminance(background));
+  const darker = Math.min(relativeLuminance(foreground), relativeLuminance(background));
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+function relativeLuminance(hex: string): number {
+  ...
+    // sRGB gamma expansion, as defined by WCAG.
+    return channel &lt;= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  ...
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}</code></pre>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/theme/contrast.test.ts">WebApp/src/theme/contrast.test.ts</a> · lines 28–57</figcaption>
+<pre><code class="language-ts">// Every color pair the UI actually uses. Adding a pair to the theme means adding it here
+// (and to the table in WebApp/AI/Rules/ui-theme.md).
+describe('design token contrast (WCAG 2.2 AA)', () =&gt; {
+  const textPairs: [name: string, fg: string, bg: string][] = [
+    ['body text on white', colors.text, colors.white],
+    ['body text on page background', colors.text, colors.background],
+    ['primary button text (black on primary)', colors.text, colors.primary],
+    ['primary-colored text on white', colors.primaryText, colors.white],
+    ...
+  ];
+
+  it.each(textPairs)('%s meets 4.5:1', (_name, fg, bg) =&gt; {
+    expect(contrastRatio(fg, bg)).toBeGreaterThanOrEqual(NORMAL_TEXT);
+  });
+
+  it('interactive borders (secondary on white) meet 3:1 for non-text UI', () =&gt; {
+    expect(contrastRatio(colors.secondary, colors.white)).toBeGreaterThanOrEqual(LARGE_TEXT_OR_UI);
+  });
+
+  it('documents why white text is never used on the primary color', () =&gt; {
+    expect(contrastRatio(colors.white, colors.primary)).toBeLessThan(NORMAL_TEXT);
+  });
+});</code></pre>
+  <div class="explain"><p>A design mistake now fails the build like a bug. <code>it.each</code> runs one test per pair, and the
+  test name says which pair broke. The last test is documentation: it proves <em>why</em> buttons use black text.</p></div>
+</figure>
+
+<h2 id="a11y">6. More accessibility rules in the code</h2>
+<table>
+  <tr><th>Rule</th><th>Why</th><th>Where</th></tr>
+  <tr><td>Status by icon + text, never colour alone</td><td>About 1 in 12 men cannot tell red from green</td><td><a href="../../WebApp/src/features/review/components/QuestionNavigator.tsx">QuestionNavigator.tsx</a></td></tr>
+  <tr><td>Every control has a translated accessible name</td><td>Screen readers read the name, not the picture</td><td><code>aria-label={t(...)}</code></td></tr>
+  <tr><td>Decorative images are hidden</td><td>No noise for screen-reader users</td><td><code>aria-hidden</code> on flags and status icons</td></tr>
+  <tr><td><code>alt</code> text must not leak the answer</td><td>A screen reader would read the answer aloud</td><td><a href="../../WebApp/src/features/review/components/QuestionCard.tsx">QuestionCard.tsx</a></td></tr>
+  <tr><td>Touch targets ≥ 40px</td><td>Fingers are bigger than mouse pointers</td><td><code>dimensions.controlHeight</code> in tokens</td></tr>
+</table>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/components/QuestionNavigator.tsx">WebApp/src/features/review/components/QuestionNavigator.tsx</a> · lines 17–26, 45–62</figcaption>
+<pre><code class="language-tsx">const STATUS_ICONS: Record&lt;QuestionStatus, ReactNode&gt; = {
+  answered: &lt;CheckOutlined aria-hidden /&gt;,
+  skipped: &lt;MinusOutlined aria-hidden /&gt;,
+  unanswered: null,
+};
+
+/**
+ * Numbered chips to jump to any question, including skipped ones. Status is shown by icon and
+ * in the accessible name, never by color alone; the current question is the primary chip.
+ */
+...
+            &lt;Button
+              // Stable: the question list never changes during a session.
+              key={number}
+              size="small"
+              type={index === currentIndex ? 'primary' : 'default'}
+              icon={STATUS_ICONS[status]}
+              disabled={disabled}
+              aria-current={index === currentIndex ? 'step' : undefined}
+              aria-label={t('review.session.navigatorItem', {
+                number,
+                status: t(`review.status.${status}`),
+              })}
+              onClick={() =&gt; {
+                onSelect(index);
+              }}
+            &gt;
+              {number}
+            &lt;/Button&gt;</code></pre>
+  <div class="explain"><p>A screen reader hears “Question 2: skipped” (from <code>navigatorItem</code>). A sighted user sees the
+  number and an icon. <code>aria-current="step"</code> marks the current question for assistive technology.</p></div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/components/QuestionCard.tsx">WebApp/src/features/review/components/QuestionCard.tsx</a> · lines 46–49</figcaption>
+<pre><code class="language-tsx">      {question.image !== null &amp;&amp; (
+        // Neutral alt text: describing the picture by its word would give the answer away.
+        &lt;VocabularyImage src={question.image} alt={t('review.session.imageAlt')} /&gt;
+      )}</code></pre>
+  <div class="explain"><p>On the detail page the alt text names the word. In a review question it must not: “Picture for
+  apple” would read the answer aloud. Accessibility and business rules meet here.</p></div>
+</figure>
+
+<h2 id="mistakes">Real problems we hit</h2>
+<table>
+  <tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr>
+  <tr><td>White text on the brand green was barely readable</td><td>Contrast 1.9:1 (needs 4.5:1)</td><td>Black text on green; a darker <code>primaryText</code> for green text; a contrast test</td></tr>
+  <tr><td><code>t(key)</code> rejected Refine’s keys</td><td>Typed <code>t()</code> accepts only known keys</td><td>One documented function, <code>translateDynamic</code></td></tr>
+  <tr><td>Vietnamese plural keys broke the “same keys” rule</td><td>Vietnamese has no plurals, but <code>vi</code> is typed as <code>en</code></td><td><code>vi</code> repeats the <code>_other</code> text under <code>_one</code></td></tr>
+  <tr><td>The English flag showed as the letters “GB”</td><td>Windows has no flag emoji font</td><td>Flags drawn as inline SVG, <code>aria-hidden</code></td></tr>
+  <tr><td>“Tiếng Việt” was cut off; language names stayed English on the Vietnamese page</td><td>A hard-coded name map and a fixed-width select</td><td>Names are translation keys (<code>common.languages.*</code>); the select grows with its content</td></tr>
+  <tr><td>A language test passed alone but failed after others</td><td><code>localStorage</code> kept the language hint from a previous test</td><td>Clear storage and reset the language after each test (<a href="../../WebApp/src/test/setup.ts">setup.ts</a>, Lesson 23)</td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> In any component, change <code>t('navigation.home')</code> to
+      <code>t('navigation.hmoe')</code> and run <code>npm run typecheck</code> in <code>WebApp/</code>. Read the error, then undo it.</li>
+    <li><span class="task-level">Easy</span> Delete one key from <code>locales/vi/common.json</code> and run the type check. Which line
+      reports it? Restore the key.</li>
+    <li><span class="task-level">Medium</span> Change <code>primaryText</code> in <code>tokens.ts</code> to <code>#9ACD32</code> and run
+      <code>npm test</code>. Which test names fail, and why? Restore it.</li>
+    <li><span class="task-level">Medium</span> Switch the app to Vietnamese, then open DevTools → Elements. What is the
+      <code>lang</code> attribute of <code>&lt;html&gt;</code>? Which function set it?</li>
+    <li><span class="task-level">Challenge</span> Add a new text “Words to review today: {{count}}” with plurals to
+      <code>home.json</code> in both languages, and show it on the Home page with <code>t('home.…', { count })</code>. Make
+      <code>typecheck</code>, <code>lint</code> and <code>test</code> pass.</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>How does the project make a missing Vietnamese text a compile error?</summary>
+    <p><code>export const vi: typeof en = …</code> in <code>resources.ts</code>: the Vietnamese object must match the English
+    object’s type, key for key.</p></details>
+  <details><summary>When is <code>translateDynamic</code> the right choice instead of <code>t</code>?</summary>
+    <p>Only when the key is known at runtime: backend error codes and Refine’s built-in keys. Everything written in
+    our components uses the typed <code>t</code>.</p></details>
+  <details><summary>What is a design token, and why must components not contain literal colours?</summary>
+    <p>A named visual value in one file. With names, a change in one place updates the whole app, and the contrast
+    test can check every pair.</p></details>
+  <details><summary>Why is the review image’s <code>alt</code> text neutral?</summary>
+    <p>A screen reader reads <code>alt</code> aloud. Naming the word would give away the answer to the question.</p></details>
+  <details><summary>Why is the brand green used for buttons with <em>black</em> text?</summary>
+    <p>White on <code>#9ACD32</code> is about 1.9:1, below the 4.5:1 minimum. Black on it passes (the theme comment says 11.2:1).</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>Every displayed text is a key in both <code>en</code> and <code>vi</code>; types make missing or misspelled keys compile errors.</li>
+    <li>Runtime keys go through one documented escape hatch, <code>translateDynamic</code>.</li>
+    <li>Language changes also update <code>&lt;html lang&gt;</code>, dates and Ant Design texts, all from one listener.</li>
+    <li>Design tokens hold every visual value; the antd theme maps them once.</li>
+    <li>Accessibility is enforced by tests (contrast) and by habits: icon + text, translated <code>aria-label</code>s, safe <code>alt</code> text.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

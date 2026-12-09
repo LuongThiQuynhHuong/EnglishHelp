@@ -18,6 +18,7 @@ EnglishHelp/            repository root (the spec calls it "EnglishHelper/")
 ├── CLAUDE.md           Claude Code specifics (imports this file)
 ├── README.md           human quickstart
 ├── LearningNote/       learning notes: one lesson per file (kept up to date with the code)
+│   └── course/         HTML course, beginner to advanced, built on the same code (open index.html)
 ├── Backend/            Express 5 + TypeScript + Prisma 7 + PostgreSQL REST API
 │   └── AI/{Rules,Features}/
 ├── WebApp/             React 19 + Vite + Refine 5 + Ant Design 5 SPA
@@ -183,6 +184,8 @@ How:
 1. Change the lesson that the code belongs to (a row in *Where to see it* or *Problems we hit*, or a bullet in *What you learn*). A new area gets a new `phase-NN-<topic>.md` file and a row in the lesson table.
 2. A symptom someone could search for also gets a row in `troubleshooting.md`; a reusable method gets an item in `debugging-techniques.md`.
 3. Write only what really happened or what the code really does, link to real files, check that the links resolve, keep each file under about 250 lines, and never put secrets or personal data in a note.
+4. A line link (`file#L<n>`) must still point at the code it names. When a change moves that code, update the link.
+5. **The HTML course** in [LearningNote/course/](LearningNote/course/index.html) quotes real code with its file and line numbers. When a change alters code that a lesson quotes, or behaviour that a lesson describes, update that lesson in the same change: search `LearningNote/course/*.html` for the changed file's path, then fix the excerpt, its line numbers and the explanation. New knowledge that a beginner needs goes into the matching lesson; a new area gets a new lesson file plus one entry in `PARTS` in [course.js](LearningNote/course/assets/course.js), which builds the menu, the previous/next links and the progress list.
 
 The full guide, with the lesson template, is in [LearningNote/README.md](LearningNote/README.md#how-to-keep-these-notes-for-people-and-ai-agents).
 

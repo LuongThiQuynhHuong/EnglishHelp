@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>19 · Fetching data: the HTTP client and TanStack Query — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="19-fetching-data-tanstack-query">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part C · Frontend: React WebApp · Lesson 19</p>
+  <h1>Fetching data: the HTTP client and TanStack Query</h1>
+  <p class="meta"><span class="badge intermediate">Intermediate</span><span>⏱ about 60 minutes</span><span>Needs: Lessons 01, 03, 16, 17</span></p>
+  <p class="lead">Almost every screen shows data that lives on the server. Loading it looks easy — one
+  <code>fetch</code> in an effect — until you need loading spinners, errors, retries, caching, and refreshing other
+  screens after a change. This lesson shows the two layers the WebApp uses: <strong>one HTTP client</strong> that turns
+  every failure into one error type, and <strong>TanStack Query</strong>, which manages server data in the UI.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>The difference between <em>server state</em> and <em>client state</em>.</li>
+    <li>How the single <code>apiRequest</code> function and <code>ApiError</code> keep error handling in one place.</li>
+    <li>How backend error codes become translated messages.</li>
+    <li>How to read data with <code>useQuery</code> and change it with <code>useMutation</code>.</li>
+    <li>How query keys, caching and invalidation keep screens up to date.</li>
+    <li>Why this app retries only once, and how every view handles loading, empty and error states.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="server-state">1. Server state is different</h2>
+<table>
+  <tr><th></th><th>Client state</th><th>Server state</th></tr>
+  <tr><td>Examples</td><td>Text in the search box, the current review question, an open dialog</td><td>The list of words, statistics, settings</td></tr>
+  <tr><td>Owner</td><td>This browser tab</td><td>PostgreSQL, via the API — another tab or the phone can change it</td></tr>
+  <tr><td>Can be stale?</td><td>No</td><td>Yes: your copy is a snapshot</td></tr>
+  <tr><td>Needs</td><td><code>useState</code>, <code>useReducer</code></td><td>Loading/error states, caching, refreshing, retrying</td></tr>
+</table>
+
+<p>A naive version with <code>useEffect</code> works for one screen:</p>
+<div class="example">
+  <div class="example-title">Example — fetching by hand (and everything it is missing)</div>
+<pre><code class="language-tsx">function Stats() {
+  const [data, setData] = useState&lt;Overview | null&gt;(null);
+  const [error, setError] = useState&lt;unknown&gt;(null);
+
+  useEffect(() =&gt; {
+    const controller = new AbortController();
+    fetch('/api/v1/statistics/overview', { signal: controller.signal })
+      .then((r) =&gt; r.json())
+      .then((body) =&gt; setData(body.data))
+      .catch(setError);
+    return () =&gt; controller.abort();
+  }, []);
+
+  if (error) return &lt;p&gt;Error&lt;/p&gt;;
+  if (!data) return &lt;p&gt;Loading…&lt;/p&gt;;
+  return &lt;p&gt;{data.totalWords} words&lt;/p&gt;;
+}
+// Missing: a cache shared with other screens, retry, refresh after a review,
+// "is it refreshing?", ignoring a 500 response that still has a body, …</code></pre>
+</div>
+
+<p>Multiply that by twenty screens and you get twenty slightly different bugs. The WebApp solves the two halves
+separately:</p>
+<div class="flow">
+  <div class="step">Component <small>useQuery / useMutation</small></div><div class="arrow">→</div>
+  <div class="step">TanStack Query <small>cache, states, retry, invalidation</small></div><div class="arrow">→</div>
+  <div class="step">feature API function <small>getStatisticsOverview()</small></div><div class="arrow">→</div>
+  <div class="step">apiRequest <small>the only fetch caller</small></div><div class="arrow">→</div>
+  <div class="step">Backend <small>/api/v1/…</small></div>
+</div>
+
+<h2 id="http-client">2. One HTTP client, one error type</h2>
+<p>You met <code>apiRequest</code> in Lesson 01. Its job: send the request with the right headers and cookie, unwrap the
+<code>{ data }</code> envelope, and turn <em>every</em> kind of failure into an <code>ApiError</code>.</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/shared/api/httpClient.ts">WebApp/src/shared/api/httpClient.ts</a> · lines 39–61</figcaption>
+<pre><code class="language-ts">export async function apiRequest&lt;T&gt;(
+  path: string,
+  { method = 'GET', query, body, signal }: RequestOptions = {},
+): Promise&lt;ApiResponse&lt;T&gt;&gt; {
+  const { url, response } = await send(path, { method, query, body, signal });
+
+  if (response.status === 204) {
+    return { data: undefined as T };
+  }
+
+  const payload: unknown = await response.json().catch(() =&gt; undefined);
+
+  if (!response.ok) throw toApiError(response, payload);
+
+  if (!isSuccessEnvelope(payload)) {
+    throw new ApiError({
+      kind: 'invalid-response',
+      status: response.status,
+      message: `Unexpected response from ${url}`,
+    });
+  }
+  return payload as ApiResponse&lt;T&gt;;
+}</code></pre>
+  <div class="explain">
+    <p>Important detail: <code>fetch</code> does <strong>not</strong> throw on 404 or 500 — it only throws when there is no
+    response at all. That is why the code checks <code>response.ok</code> itself. The payload is typed <code>unknown</code>
+    and checked with <code>isSuccessEnvelope</code> before use (Lesson 04: narrow <code>unknown</code>).</p>
+  </div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/shared/api/ApiError.ts">WebApp/src/shared/api/ApiError.ts</a> · lines 1–7 and 26–40</figcaption>
+<pre><code class="language-ts">/**
+ * Why a request failed:
+ * - `network`: the API could not be reached at all (backend stopped, wrong URL, CORS block).
+ * - `api`: the API answered with an error envelope (`code` tells what happened).
+ * - `invalid-response`: the API answered with something that is not our envelope.
+ */
+export type ApiErrorKind = 'network' | 'api' | 'invalid-response';
+...
+/** The only error type thrown by `httpClient`. UI code maps it to translated text. */
+export class ApiError extends Error {
+  readonly kind: ApiErrorKind;
+  readonly status: number | undefined;
+  readonly code: string | undefined;
+  readonly details: Record&lt;string, unknown&gt; | undefined;
+
+  constructor({ kind, message, status, code, details, cause }: ApiErrorInit) {
+    super(message, { cause });
+    this.name = 'ApiError';
+    this.kind = kind;
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }</code></pre>
+</figure>
+
+<p>A feature then wraps <code>apiRequest</code> in a small, typed function — one per endpoint:</p>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/home/api/statisticsApi.ts">WebApp/src/features/home/api/statisticsApi.ts</a> · lines 1–14</figcaption>
+<pre><code class="language-ts">import { apiRequest } from '@/shared/api/httpClient.ts';
+
+/** GET /statistics/overview (Backend/AI/Features/statistics.md). Dates are ISO strings. */
+export interface StatisticsOverview {
+  totalWords: number;
+  reviewedWords: number;
+  unreviewedWords: number;
+  mostMistaken: { id: string; word: string; incorrectCount: number; lastReviewedAt: string }[];
+  recentlyAdded: { id: string; word: string; createdAt: string }[];
+}
+
+export async function getStatisticsOverview(signal?: AbortSignal): Promise&lt;StatisticsOverview&gt; {
+  return (await apiRequest&lt;StatisticsOverview&gt;('/statistics/overview', { signal })).data;
+}</code></pre>
+  <div class="explain"><p>The interface is the client’s copy of the API contract. TypeScript trusts it — it is not checked at
+  runtime — so it must match the backend feature doc.</p></div>
+</figure>
+
+<h3>From error code to translated message</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/shared/api/errorMessages.ts">WebApp/src/shared/api/errorMessages.ts</a> · lines 5–20</figcaption>
+<pre><code class="language-ts">/**
+ * Turns any error into a translated, user-facing message.
+ *
+ * Backend codes map to `errors.&lt;CODE&gt;` (WebApp/AI/Rules/i18n.md). Unknown codes fall back to
+ * `errors.UNKNOWN`, so a new backend code never shows raw text to the user.
+ */
+export function getErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.kind === 'network') return translateDynamic('errors.NETWORK_UNAVAILABLE');
+    if (error.kind === 'invalid-response') return translateDynamic('errors.INVALID_RESPONSE');
+    if (error.code !== undefined &amp;&amp; i18n.exists(`errors.${error.code}`)) {
+      return translateDynamic(`errors.${error.code}`, error.details);
+    }
+  }
+  return translateDynamic('errors.UNKNOWN');
+}</code></pre>
+  <div class="explain"><p><code>VOCABULARY_NOT_FOUND</code> becomes the text under the key
+  <code>errors.VOCABULARY_NOT_FOUND</code> in English or Vietnamese. A code the WebApp does not know yet still shows a
+  sensible generic message — never the backend’s raw English.</p></div>
+</figure>
+
+<h2 id="usequery">3. Reading data with <code>useQuery</code></h2>
+<p><code>useQuery</code> takes a <strong>key</strong> (a name for the data) and a <strong>query function</strong> (how to
+load it). It returns the data plus flags for every state. If two components use the same key, they share one request
+and one cached result.</p>
+
+<div class="analogy">
+  A shared fridge with labelled boxes. The key is the label (“statistics / overview”). If the box is there, you take it
+  at once; if it is old, someone quietly refills it. When you cook something that makes a box outdated, you put a
+  “please refill” note on it — that is <em>invalidation</em>.
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/home/pages/HomePage.tsx">WebApp/src/features/home/pages/HomePage.tsx</a> · lines 20–48</figcaption>
+<pre><code class="language-tsx">export function HomePage() {
+  const { t } = useTranslation();
+  const query = useQuery({
+    queryKey: QUERY_KEYS.statisticsOverview,
+    queryFn: ({ signal }) =&gt; getStatisticsOverview(signal),
+  });
+  const title = t('navigation.home');
+
+  if (query.isError) {
+    return (
+      &lt;Page title={title}&gt;
+        &lt;ErrorState
+          error={query.error}
+          onRetry={() =&gt; void query.refetch()}
+          retrying={query.isFetching}
+        /&gt;
+      &lt;/Page&gt;
+    );
+  }
+
+  if (query.data === undefined) {
+    return (
+      &lt;Page title={title}&gt;
+        &lt;Skeleton active /&gt;
+      &lt;/Page&gt;
+    );
+  }
+
+  return (
+    &lt;Page title={title}&gt;
+      {query.data.totalWords === 0 ? (</code></pre>
+  <div class="explain">
+    <p>The standard shape of a data page: <strong>error</strong> → <code>ErrorState</code> with Retry; <strong>no data
+    yet</strong> → skeleton; <strong>empty</strong> → <code>EmptyState</code> with a call to action; otherwise the content.
+    TanStack Query passes an <code>AbortSignal</code>, so leaving the page cancels the request — no hand-written cleanup.</p>
+  </div>
+</figure>
+
+<table>
+  <tr><th>Flag</th><th>Meaning</th></tr>
+  <tr><td><code>isPending</code></td><td>No data yet (first load)</td></tr>
+  <tr><td><code>isFetching</code></td><td>A request is running (first load <em>or</em> a background refresh/retry)</td></tr>
+  <tr><td><code>isError</code> / <code>error</code></td><td>The last attempt failed, and why</td></tr>
+  <tr><td><code>isSuccess</code> / <code>data</code></td><td>Data is available</td></tr>
+  <tr><td><code>refetch()</code></td><td>Load again now (used by Retry buttons)</td></tr>
+</table>
+
+<h3>Query keys live in one file</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/shared/api/queryKeys.ts">WebApp/src/shared/api/queryKeys.ts</a> · lines 1–12</figcaption>
+<pre><code class="language-ts">/**
+ * TanStack Query keys for non-CRUD server state, in one place so a feature can invalidate
+ * another feature's data (e.g. a review submission refreshes the Home statistics).
+ * Vocabulary CRUD queries are keyed by Refine and invalidated with `useInvalidate`.
+ */
+export const QUERY_KEYS = {
+  /** GET /health, owned by BackendStatusGate; the only query that survives sign-out. */
+  health: ['health'],
+  reviewOptions: ['review', 'options'],
+  statisticsOverview: ['statistics', 'overview'],
+  settings: ['settings'],
+} as const;</code></pre>
+  <div class="explain"><p>Keys are arrays. Keeping them in one file means the review feature can say “statistics are
+  outdated” without guessing how the Home page named them.</p></div>
+</figure>
+
+<h2 id="mutations">4. Changing data: mutations and invalidation</h2>
+<p><code>useMutation</code> runs a change (POST, PATCH, DELETE) when <em>you</em> call <code>mutate</code>. It gives you
+<code>isPending</code> and <code>error</code> for the button, and <code>onSuccess</code>/<code>onError</code> callbacks. After a
+change, other cached data may be outdated. Two ways to fix the cache:</p>
+<table>
+  <tr><th>Method</th><th>What it does</th><th>Use when</th></tr>
+  <tr><td><code>invalidateQueries({ queryKey })</code></td><td>Marks the data stale; screens showing it refetch</td><td>The change affects data you don’t have (new statistics)</td></tr>
+  <tr><td><code>setQueryData(key, value)</code></td><td>Puts the new value in the cache directly, no request</td><td>The server already answered with the new value</td></tr>
+</table>
+
+<h3>Save, then apply: the settings</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/settings/hooks/useSettings.ts">WebApp/src/features/settings/hooks/useSettings.ts</a> · lines 7–32</figcaption>
+<pre><code class="language-ts">/** The backend settings (language, review group size), shared by the whole app. */
+export function useSettings() {
+  return useQuery({
+    queryKey: QUERY_KEYS.settings,
+    queryFn: ({ signal }) =&gt; getSettings(signal),
+  });
+}
+
+/**
+ * Saves settings. On success the cache is replaced with the server's answer, which is what
+ * switches the UI language (SettingsLanguageSync follows the cached value). On failure nothing
+ * changes locally, so the previous language and size stay in effect.
+ */
+export function useUpdateSettings() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (update: SettingsUpdate) =&gt; updateSettings(update),
+    onSuccess: (settings, update) =&gt; {
+      queryClient.setQueryData(QUERY_KEYS.settings, settings);
+      // A new group size recalculates the review groups.
+      if (update.reviewGroupSize !== undefined) {
+        void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.reviewOptions });
+      }
+    },
+  });
+}</code></pre>
+  <div class="explain">
+    <p>Both tools in ten lines. The server’s answer goes straight into the cache (<code>setQueryData</code>). A changed group
+    size makes the review options outdated, so they are invalidated. The UI language changes only <em>after</em> the server
+    accepted it, because <a href="../../WebApp/src/app/SettingsLanguageSync.tsx">SettingsLanguageSync.tsx</a> follows the
+    cached value. If saving fails, nothing changes: the screen never shows a setting the server does not have.</p>
+  </div>
+</figure>
+
+<h3>One mutation, three screens refreshed</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/hooks/useSubmitReview.ts">WebApp/src/features/review/hooks/useSubmitReview.ts</a> · lines 30–40</figcaption>
+<pre><code class="language-ts">      const result = await submitReview({
+        submissionId: state.submissionId,
+        answers: toSubmittedAnswers(state),
+      });
+      dispatch({ type: 'submitSucceeded', result });
+      // Statistics changed: refresh everything that shows them.
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.statisticsOverview });
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.reviewOptions });
+      void invalidate({ resource: VOCABULARY_RESOURCE, invalidates: ['list', 'detail'] });
+      // Replace: Back from Results must not return to a finished session.
+      void navigate(REVIEW_ROUTES.results, { replace: true });</code></pre>
+  <div class="explain"><p>Submitting a review changes counters on the Home dashboard, the review setup, and every word. The
+  first two are plain TanStack keys; the word list and detail are keyed by Refine, so Refine’s <code>useInvalidate</code> is
+  used (Lesson 20). <code>void</code> marks “start it, don’t wait” for the lint rule about floating promises.</p></div>
+</figure>
+
+<p>For a mutation that drives a button directly, see <a href="../../WebApp/src/features/review/hooks/useStartReview.ts">useStartReview.ts</a>:
+the setup page shows <code>start.isPending</code> as the button’s loading state and <code>start.error</code> in an alert.</p>
+
+<h2 id="retry">5. A retry policy that fits this app</h2>
+<p>By default TanStack Query retries a failed query <strong>three times</strong> with growing delays. For this app that
+meant the user stared at a spinner for several seconds before an error appeared (Phase 4). A 404 or a 503 will not fix
+itself in milliseconds, so retrying it only delays the honest answer.</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/app/queryRetry.ts">WebApp/src/app/queryRetry.ts</a> · lines 3–23</figcaption>
+<pre><code class="language-ts">/** Automatic retries for a failed query, network failures only (WebApp/AI/Rules/state-and-data.md). */
+export const MAX_AUTOMATIC_RETRIES = 1;
+
+/**
+ * TanStack Query's default (3 retries with backoff) would keep the user staring at a spinner for
+ * seconds before an error appears. A dropped connection deserves one quick retry; an API error
+ * (404, 422, 500, 503) will not fix itself in milliseconds, so it is shown at once and the user
+ * decides when to press Retry.
+ */
+export function shouldRetryQuery(failureCount: number, error: unknown): boolean {
+  return failureCount &lt; MAX_AUTOMATIC_RETRIES &amp;&amp; isNetworkFailure(error);
+}
+
+function isNetworkFailure(error: unknown): boolean {
+  if (error instanceof ApiError) return error.kind === 'network';
+  // Refine HttpErrors from our data provider carry the original ApiError.
+  if (typeof error === 'object' &amp;&amp; error !== null &amp;&amp; 'apiError' in error) {
+    return error.apiError instanceof ApiError &amp;&amp; error.apiError.kind === 'network';
+  }
+  return false;
+}</code></pre>
+  <div class="explain"><p>This is where the three <code>ApiError</code> kinds pay off: the decision “retry or not” is one line.
+  The policy is installed once for every query in <a href="../../WebApp/src/app/AppShell.tsx">AppShell.tsx</a> (lines 25–28):
+  <code>new QueryClient({ defaultOptions: { queries: { retry: shouldRetryQuery } } })</code>.</p></div>
+</figure>
+
+<div class="callout tip">
+  <span class="callout-title">Know your library’s defaults</span>
+  TanStack Query also refetches when the window regains focus and treats data as stale immediately. Those defaults are
+  tuned for many apps, not yours. Read them, then decide (the health check below switches some off).
+</div>
+
+<h2 id="gate">6. When the backend is down</h2>
+<p>The app never falls back to old or local data. Instead, before any page appears, one query asks
+<code>GET /health</code>. If it fails, the user sees one clear screen with Retry instead of every page failing in its
+own way.</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/app/BackendStatusGate.tsx">WebApp/src/app/BackendStatusGate.tsx</a> · lines 18–61</figcaption>
+<pre><code class="language-tsx">export function BackendStatusGate({ children }: { children: ReactNode }) {
+  const { t } = useTranslation();
+  const health = useQuery({
+    queryKey: QUERY_KEYS.health,
+    queryFn: ({ signal }) =&gt; apiRequest('/health', { signal }),
+    // Retry is the user's decision (button); no automatic retries or background refetches.
+    retry: false,
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+  });
+
+  if (health.isPending) {
+    return (
+      ...
+        &lt;Spin size="large" /&gt;
+        &lt;Typography.Text type="secondary"&gt;
+          {t('errors.backendUnavailable.connecting')}
+        &lt;/Typography.Text&gt;
+      ...
+    );
+  }
+
+  if (health.isError) {
+    return (
+      &lt;Flex vertical align="center" justify="center" style={{ minHeight: '100vh' }}&gt;
+        &lt;ErrorState
+          title={t('errors.backendUnavailable.title')}
+          error={health.error}
+          onRetry={() =&gt; void health.refetch()}
+          retrying={health.isFetching}
+        /&gt;
+        &lt;Typography.Text type="secondary"&gt;{t('errors.backendUnavailable.hint')}&lt;/Typography.Text&gt;
+      &lt;/Flex&gt;
+    );
+  }
+
+  return children;
+}</code></pre>
+  <div class="explain">
+    <p>A <strong>gate</strong> component: it renders its <code>children</code> (the whole app) only when the check passed. Per-query
+    options override the app-wide defaults: no retry, never stale, no refetch on focus. Once the app is running, each page
+    handles its own later failures with <code>ErrorState</code>.</p>
+  </div>
+</figure>
+
+<h2 id="mistakes">Problems we hit, and common mistakes</h2>
+<table>
+  <tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr>
+  <tr><td>Error screens appeared only after several seconds</td><td>TanStack Query retries 3 times with backoff by default</td><td><code>shouldRetryQuery</code>: one retry, network failures only</td></tr>
+  <tr><td>A configuration mistake showed “Something went wrong”</td><td>A programming error happened inside the error-translation wrapper and was dressed up as an API error</td><td>Do the lookup outside the wrapper (Phase 4, dataProvider)</td></tr>
+  <tr><td>“0 words exported” when a header was missing</td><td><code>Number(null)</code> is <code>0</code>, not <code>NaN</code></td><td>Check for <code>null</code> first (<a href="../../WebApp/src/features/settings/api/backupApi.ts">backupApi.ts</a>)</td></tr>
+  <tr><td>Assuming <code>fetch</code> throws on 404/500</td><td>It only throws when there is no response</td><td>Check <code>response.ok</code> (as <code>apiRequest</code> does)</td></tr>
+  <tr><td>Showing <code>error.message</code> to users</td><td>Raw English from the server or the browser</td><td><code>getErrorMessage(error)</code></td></tr>
+  <tr><td>A list that does not update after a change</td><td>The cached data was never invalidated</td><td>Invalidate the matching key in <code>onSuccess</code></td></tr>
+  <tr><td>Inventing a key string in two places</td><td>One typo and invalidation silently does nothing</td><td>All keys in <code>queryKeys.ts</code></td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> In DevTools → Network, right-click the <code>overview</code> request on Home → <em>Block request URL</em>,
+      then reload. What does the page show, and how many attempts do you see? Unblock it and press Retry.</li>
+    <li><span class="task-level">Easy</span> Stop the backend and reload the WebApp. Which component shows the screen you see, and which
+      translation keys does it use?</li>
+    <li><span class="task-level">Medium</span> Finish a review, then go to Home without reloading. Did the totals change? Find the line that
+      made that happen.</li>
+    <li><span class="task-level">Medium</span> In <code>queryRetry.ts</code>, set <code>MAX_AUTOMATIC_RETRIES</code> to 3 and remove the
+      <code>isNetworkFailure</code> check. Repeat task 1 and time how long the spinner stays. Undo it.</li>
+    <li><span class="task-level">Challenge</span> Write a <code>useStatisticsOverview()</code> hook that wraps the <code>useQuery</code> from
+      <code>HomePage</code>, so a second component could show the total in the menu with the same cache. How many requests
+      are sent when both are on screen?</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>Name the three <code>ApiError</code> kinds and one cause of each.</summary>
+    <p><code>network</code>: backend stopped or wrong URL. <code>api</code>: the server answered with an error envelope, e.g.
+    <code>404 VOCABULARY_NOT_FOUND</code>. <code>invalid-response</code>: the server answered with something that is not the
+    <code>{ data }</code> envelope.</p></details>
+  <details><summary>Two components call <code>useQuery</code> with the same key at the same time. How many requests are sent?</summary>
+    <p>One. They share the request and the cached result.</p></details>
+  <details><summary>When do you use <code>setQueryData</code> instead of <code>invalidateQueries</code>?</summary>
+    <p>When you already have the new value — typically the server’s answer to your mutation — so no extra request is
+    needed. Invalidate when the change affects data you don’t have.</p></details>
+  <details><summary>Why does the app retry only network failures, and only once?</summary>
+    <p>A dropped connection may recover instantly; an API error (404, 422, 500, 503) will not. Retrying them only keeps the
+    user waiting before showing the real problem.</p></details>
+  <details><summary>Why does the language switch only after the server saves it?</summary>
+    <p>The UI follows the cached settings, which change only in <code>onSuccess</code>. If saving fails, the screen keeps the
+    language the server really has.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>Server state is a cached snapshot of data someone else owns; it needs loading, error, caching and refresh logic.</li>
+    <li><code>apiRequest</code> is the only <code>fetch</code> caller; every failure becomes an <code>ApiError</code>, translated by <code>getErrorMessage</code>.</li>
+    <li><code>useQuery</code> reads by key; <code>useMutation</code> changes; <code>invalidateQueries</code> and <code>setQueryData</code> keep other screens correct.</li>
+    <li>Keys live in <code>queryKeys.ts</code>; the retry policy (one retry, network only) is set once in <code>AppShell</code>.</li>
+    <li>Every data view handles error, loading, empty and content; <code>BackendStatusGate</code> blocks the app when the backend is down.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

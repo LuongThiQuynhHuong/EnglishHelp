@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>08 · Express basics: app, middleware, routes — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="08-express-basics">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part B · Backend · Lesson 08</p>
+  <h1>Express basics: app, middleware, routes</h1>
+  <p class="meta"><span class="badge beginner">Beginner</span><span>⏱ about 50 minutes</span><span>Needs: Lessons 01, 03 and 05</span></p>
+  <p class="lead"><strong>Express</strong> is the “E” in PERN: a small library on top of Node.js that turns incoming
+  HTTP requests into calls to your functions. Its big idea is the <strong>middleware chain</strong>. Once you understand
+  that chain, <a href="../../Backend/src/app.ts">app.ts</a> reads like a checklist.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>What Express adds on top of Node’s built-in HTTP server.</li>
+    <li>Middleware: <code>(req, res, next)</code>, and why the order matters.</li>
+    <li>Routers, mounting, route parameters and the query string.</li>
+    <li>How errors travel to one error handler — including from <code>async</code> handlers in Express 5.</li>
+    <li>The real middleware stack of this project: helmet, CORS, request logging, JSON parsing, 404, errors.</li>
+    <li>Why the project splits <code>server.ts</code> (composition root) from <code>createApp(dependencies)</code>.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="why-express">1. From Node’s HTTP server to Express</h2>
+<p>Node.js can already answer HTTP requests with its <code>http</code> module. But you must read the method and URL yourself,
+parse the body yourself, and set headers yourself. Express does that plumbing.</p>
+
+<div class="compare">
+  <div class="bad"><div class="label">Plain Node: you do everything</div>
+<pre><code class="language-js">import http from 'node:http';
+
+http.createServer((req, res) =&gt; {
+  if (req.method === 'GET' &amp;&amp; req.url === '/hello') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ data: 'hi' }));
+  } else {
+    res.writeHead(404);
+    res.end();
+  }
+}).listen(3000);</code></pre></div>
+  <div class="good"><div class="label">Express: one line per route</div>
+<pre><code class="language-js">import express from 'express';
+
+const app = express();
+app.get('/hello', (req, res) =&gt; {
+  res.json({ data: 'hi' });
+});
+// unknown paths get a 404 automatically
+app.listen(3000);</code></pre></div>
+</div>
+
+<div class="example">
+  <div class="example-title">Example — run your first Express server (in any empty folder)</div>
+<pre><code class="language-bash">npm init -y
+npm install express
+# put the Express code above in server.mjs, then:
+node server.mjs
+# in another terminal:
+curl http://localhost:3000/hello</code></pre>
+</div>
+
+<h2 id="middleware">2. Middleware: the request travels down a chain</h2>
+<p>A <strong>middleware</strong> is a function <code>(req, res, next)</code>. Express calls the middlewares in the order you
+registered them. Each one can:</p>
+<ul>
+  <li>look at or add to <code>req</code> and <code>res</code> (for example, parse the body, add a header);</li>
+  <li><strong>answer</strong> the request (<code>res.json(...)</code>) and stop the chain;</li>
+  <li>call <code>next()</code> to pass the request on, or <code>next(error)</code> to jump to the error handler.</li>
+</ul>
+
+<div class="analogy">
+  An airport. Every passenger goes through the same checkpoints in a fixed order: check-in, security, passport control,
+  gate. Any checkpoint can send you back (“401, no boarding pass”). The order matters: there is no point checking
+  passports after the plane left.
+</div>
+
+<div class="example">
+  <div class="example-title">Example — three middlewares and a route</div>
+<pre><code class="language-js">const app = express();
+
+app.use((req, res, next) =&gt; {             // 1. runs for EVERY request
+  console.log(req.method, req.url);
+  next();                                   //    pass it on
+});
+
+app.use(express.json());                    // 2. reads a JSON body into req.body
+
+app.use((req, res, next) =&gt; {             // 3. a fake "who are you?" check
+  if (req.headers['x-user'] === undefined) {
+    res.status(401).json({ error: { code: 'UNAUTHENTICATED' } });
+    return;                                 //    answered: the chain stops here
+  }
+  next();
+});
+
+app.post('/echo', (req, res) =&gt; {          // 4. only reached if 1–3 called next()
+  res.status(201).json({ data: req.body });
+});</code></pre>
+  <div class="explain"><p>Move middleware 2 below the route and <code>req.body</code> becomes <code>undefined</code>: the body was never parsed
+  when the route ran. <strong>Order is behaviour.</strong></p></div>
+</div>
+
+<h2 id="routes">3. Routes, routers, parameters and the query string</h2>
+<p><code>app.get(path, handler)</code>, <code>app.post(…)</code>, <code>app.patch(…)</code>, <code>app.delete(…)</code> register a handler for one
+method and path. A <code>Router</code> is a mini-app you can <strong>mount</strong> under a prefix, so each feature owns its routes.</p>
+
+<div class="example">
+  <div class="example-title">Example — params and query</div>
+<pre><code class="language-js">const words = express.Router();
+
+// GET /api/v1/words/42?lang=vi
+words.get('/:id', (req, res) =&gt; {
+  req.params.id;    // "42"   (from the path; always a string)
+  req.query.lang;   // "vi"   (from ?lang=vi; always strings too)
+  res.json({ data: { id: req.params.id } });
+});
+
+app.use('/api/v1/words', words);   // mount: the router's '/' is '/api/v1/words'</code></pre>
+  <div class="explain"><p>Everything that comes from the URL is text. <code>?page=2</code> arrives as <code>"2"</code>, not <code>2</code>. Lesson 10 shows
+  how the project converts and checks these values with Zod.</p></div>
+</div>
+
+<h3>Answering</h3>
+<table>
+  <tr><th>Call</th><th>Effect</th></tr>
+  <tr><td><code>res.status(201)</code></td><td>Set the status code (returns <code>res</code>, so you can chain)</td></tr>
+  <tr><td><code>res.json(obj)</code></td><td>Send <code>obj</code> as JSON with <code>Content-Type: application/json</code></td></tr>
+  <tr><td><code>res.status(204).end()</code></td><td>Send no body (used after a delete)</td></tr>
+  <tr><td><code>res.setHeader(name, value)</code></td><td>Add a response header</td></tr>
+</table>
+<p>In this project handlers never call <code>res.json</code> directly for data; they call <code>sendData</code>, which adds the
+<code>{ data }</code> envelope (Lesson 01).</p>
+
+<h2 id="errors">4. Errors: one handler at the end</h2>
+<p>An <strong>error-handling middleware</strong> has <em>four</em> parameters: <code>(error, req, res, next)</code>. Express
+sends errors there when a handler calls <code>next(error)</code> or throws. In <strong>Express 5</strong> (this project uses
+5.3), a rejected promise from an <code>async</code> handler is also caught and forwarded — in Express 4 you had to do that yourself.</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/middleware/errorHandler.ts">Backend/src/middleware/errorHandler.ts</a> · lines 6–32</figcaption>
+<pre><code class="language-ts">/**
+ * Central error handler: the ONLY place that turns errors into HTTP responses.
+ *
+ * Server-side failures (5xx) are logged with the original error and request id; 4xx are
+ * client mistakes and already appear in the request log line (pino-http logs them as warn).
+ * Response bodies never contain stack traces, SQL or file paths.
+ */
+export function errorHandler(
+  error: unknown,
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): void {
+  const appError = toAppError(error);
+
+  if (appError.status &gt;= 500) {
+    req.log.error({ err: appError.cause ?? appError, code: appError.code }, appError.message);
+  }
+
+  // If streaming already started, Express must close the connection itself.
+  if (res.headersSent) {
+    next(error);
+    return;
+  }
+
+  sendError(res, appError);
+}</code></pre>
+  <div class="explain"><p>Any error — a planned <code>AppError('VOCABULARY_NOT_FOUND')</code> or an unexpected crash — ends here.
+  <code>toAppError</code> turns unknown errors into a safe <code>500 INTERNAL_ERROR</code>, so a stack trace never leaks to the client
+  (Lesson 11 covers it). The handler in <a href="../../Backend/src/modules/health/health.routes.ts">health.routes.ts</a> simply
+  <code>throw</code>s inside an <code>async</code> function, and Express 5 delivers that error here.</p></div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/middleware/notFound.ts">Backend/src/middleware/notFound.ts</a> · lines 5–8</figcaption>
+<pre><code class="language-ts">/** Runs after all routes: any request that reached here matched no endpoint. */
+export function notFoundHandler(req: Request, _res: Response, next: NextFunction): void {
+  next(new AppError('ROUTE_NOT_FOUND', `No route for ${req.method} ${req.path}`));
+}</code></pre>
+  <div class="explain"><p>Registered after every route: if a request got this far, nothing matched. Instead of answering itself, it
+  hands an error to the error handler, so even a 404 has the standard error envelope.</p></div>
+</figure>
+
+<h2 id="stack">5. The project’s middleware stack</h2>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/app.ts">Backend/src/app.ts</a> · lines 88–138</figcaption>
+<pre><code class="language-ts">export function createApp(dependencies: AppDependencies): Express {
+  const { config, logger } = dependencies;
+  const app = express();
+  app.disable('x-powered-by');
+
+  app.use(helmet());
+  app.use(
+    cors({
+      // Exact-match allowlist; other origins simply get no CORS headers, so browsers block them.
+      origin: [...config.corsOrigins],
+      // The session cookie travels with cross-origin requests from the WebApp (browsers refuse
+      // credentials with a wildcard origin, so the exact allowlist above is required).
+      credentials: true,
+      methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
+      // Readable by the WebApp for the backup download (file name, record count).
+      exposedHeaders: ['Content-Disposition', BACKUP_RECORD_COUNT_HEADER],
+      maxAge: 600,
+    }),
+  );
+  app.use(
+    pinoHttp({
+      logger,
+      genReqId: (_req, res) =&gt; {
+        const id = randomUUID();
+        res.setHeader('X-Request-Id', id);
+        return id;
+      },
+      ...
+    }),
+  );
+  app.use(express.json({ limit: JSON_BODY_LIMIT }));
+
+  app.use(API_PREFIX, createApiRouter(dependencies));
+
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+
+  return app;
+}</code></pre>
+</figure>
+
+<div class="flow vertical">
+  <div class="step"><code>helmet()</code> <small>adds security headers to every response (e.g. no MIME sniffing, no framing)</small></div>
+  <div class="arrow">▼</div>
+  <div class="step"><code>cors(...)</code> <small>tells browsers which other origins (the WebApp on :5173) may call the API with cookies</small></div>
+  <div class="arrow">▼</div>
+  <div class="step"><code>pinoHttp(...)</code> <small>gives each request an id, sends it back as <code>X-Request-Id</code>, logs one line per request</small></div>
+  <div class="arrow">▼</div>
+  <div class="step"><code>express.json({ limit: '1mb' })</code> <small>parses JSON bodies into <code>req.body</code>; refuses bigger ones</small></div>
+  <div class="arrow">▼</div>
+  <div class="step"><code>/api/v1</code> router <small>origin check → /health → /auth → requireAuth → features</small></div>
+  <div class="arrow">▼ nothing matched</div>
+  <div class="step"><code>notFoundHandler</code> → <code>errorHandler</code> <small>always last</small></div>
+</div>
+
+<div class="callout note">
+  <span class="callout-title">What is CORS, in one paragraph?</span>
+  The WebApp runs on <code>http://localhost:5173</code> and the API on <code>http://127.0.0.1:3000</code>: different
+  <em>origins</em>. Browsers block a page from reading answers from another origin unless that server says “this origin is
+  allowed” in <code>Access-Control-Allow-*</code> headers. The <code>cors</code> middleware writes those headers for origins in
+  <code>CORS_ORIGINS</code>. It is a browser rule: <code>curl</code> and the phone app ignore it.
+</div>
+
+<h3>Inside the API router: order is the security policy</h3>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/app.ts">Backend/src/app.ts</a> · lines 142–179 (shortened)</figcaption>
+<pre><code class="language-ts">function createApiRouter({
+  config,
+  logger,
+  prisma,
+  imageStorage,
+  googleVerifier,
+}: AppDependencies): Router {
+  const router = Router();
+
+  // CSRF defense in depth; runs before anything else, including login.
+  router.use(createOriginCheck(config.corsOrigins));
+  ...
+  router.use('/health', createHealthRouter(healthService));
+  ...
+  router.use(
+    '/auth',
+    createAuthRouter(createAuthController(authService, sessionCookie), requireAuth),
+  );
+
+  // Everything below belongs to a signed-in user.
+  router.use(requireAuth);</code></pre>
+  <div class="explain"><p><code>/health</code> and <code>/auth</code> are registered <em>before</em> <code>router.use(requireAuth)</code>, so anyone can
+  reach them. Every router mounted after that line (<code>/vocabularies</code>, <code>/review</code>, <code>/settings</code>…) only runs
+  for a signed-in user. Swap two lines and you change who can see what. Lesson 26 explains <code>requireAuth</code>.</p></div>
+</figure>
+
+<h2 id="composition">6. The composition root: <code>server.ts</code> vs <code>createApp</code></h2>
+<p>Notice that <code>createApp</code> never reads <code>process.env</code>, never connects to a database and never calls
+<code>listen</code>. It <strong>receives</strong> everything it needs as a parameter. This is <strong>dependency injection</strong>.</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/server.ts">Backend/src/server.ts</a> · lines 19–70 (shortened)</figcaption>
+<pre><code class="language-ts">/**
+ * Composition root and process entry point: the only module that reads `env` and creates the
+ * real dependencies (logger, database client, image storage), then starts HTTP(S) and handles
+ * shutdown.
+ */
+...
+const logger = createLogger(env.NODE_ENV);
+const prisma = createPrismaClient(env.DATABASE_URL);
+const imageStorage = createLocalImageStorage(resolve(BACKEND_ROOT, env.IMAGE_STORAGE_DIR));
+const app = createApp({
+  config: {
+    corsOrigins: env.CORS_ORIGINS,
+    imageMaxBytes: env.IMAGE_MAX_BYTES,
+    ...
+  },
+  logger,
+  prisma,
+  imageStorage,
+  googleVerifier: ...
+});
+
+const { server, protocol } = createHttpServer(app, env, logger);
+...
+server.listen(env.PORT, env.HOST, () =&gt; {
+  const baseUrl = `${protocol}://${env.HOST}:${String(env.PORT)}`;
+  logger.info(
+    `English Helper API listening on ${baseUrl} (health: ${baseUrl}${API_PREFIX}/health)`,
+  );
+  void reportDatabaseStatus();
+});</code></pre>
+</figure>
+
+<table>
+  <tr><th></th><th><code>server.ts</code> (composition root)</th><th><code>createApp(dependencies)</code></th></tr>
+  <tr><td>Reads <code>.env</code></td><td>Yes, the only place</td><td>Never</td></tr>
+  <tr><td>Creates real database client, logger, storage</td><td>Yes</td><td>No, receives them</td></tr>
+  <tr><td>Listens on a port</td><td>Yes (HTTP or HTTPS)</td><td>No</td></tr>
+  <tr><td>Used by tests</td><td>No</td><td>Yes: with a test database and a temp image folder</td></tr>
+</table>
+
+<div class="analogy">
+  A lamp and a wall socket. The lamp (<code>createApp</code>) has a plug; it does not care which power station feeds it. The
+  house wiring (<code>server.ts</code>) connects the real power. In a test you plug the same lamp into a test bench.
+</div>
+
+<p><code>server.ts</code> also does two kind things: it logs a warning at start-up when PostgreSQL is unreachable, and it shuts
+down gracefully on Ctrl+C (finish in-flight requests, close the database pool, then exit; lines 115–141).</p>
+
+<h2 id="mistakes">Common mistakes and real problems from this project</h2>
+<table>
+  <tr><th>Symptom / mistake</th><th>Cause</th><th>Fix / lesson</th></tr>
+  <tr><td><code>req.body</code> is <code>undefined</code></td><td><code>express.json()</code> registered after the route, or the client did not send <code>Content-Type: application/json</code></td><td>Body parser before routes; send the header</td></tr>
+  <tr><td>Request hangs forever</td><td>A middleware neither answered nor called <code>next()</code></td><td>Every path through a middleware must do one of the two</td></tr>
+  <tr><td>Error handler never runs</td><td>Registered with 3 parameters, or before the routes</td><td>Exactly 4 parameters, registered last</td></tr>
+  <tr><td>Smoke test failed with <code>EADDRINUSE</code></td><td>Your own dev server already used port 3000</td><td>Run the second server on another port (<code>PORT=3100</code>)</td></tr>
+  <tr><td>Images did not display in the WebApp</td><td><code>helmet</code> sends <code>Cross-Origin-Resource-Policy: same-origin</code></td><td>Relax that header on the image route only (Lesson 13). Security headers have side effects.</td></tr>
+  <tr><td>Browser console: CORS error</td><td>The page’s origin is not in <code>CORS_ORIGINS</code> (exact match, no trailing slash)</td><td>Fix <code>Backend/.env</code> and restart the API</td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> Build the tiny server from section 2. Call <code>POST /echo</code> with and without the <code>x-user</code> header using curl. Then move <code>express.json()</code> below the route and watch <code>data</code> disappear.</li>
+    <li><span class="task-level">Easy</span> Run the backend and call <code>curl -i http://127.0.0.1:3000/nothing-here</code>. What status and error code do you get? Which middleware produced it?
+      Now try <code>curl -i http://127.0.0.1:3000/api/v1/nothing-here</code>: why is the answer <code>401</code> and not <code>404</code>? (Hint: <code>requireAuth</code> runs for every path inside the API router that reaches it.)</li>
+    <li><span class="task-level">Medium</span> Call <code>curl -i http://127.0.0.1:3000/api/v1/vocabularies</code> without signing in. Which line of <code>app.ts</code> explains the <code>401</code>? Then call <code>/api/v1/health</code>: why is that one allowed?</li>
+    <li><span class="task-level">Medium</span> Find the <code>X-Request-Id</code> in a response and the same id in the backend terminal’s log line. Which middleware put it in both places?</li>
+    <li><span class="task-level">Challenge</span> Read <a href="../../Backend/tests/integration/support/testContext.ts">testContext.ts</a>. Find where it calls <code>createApp</code>. Which dependencies does the test give it that differ from <code>server.ts</code>?</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>What are the three things a middleware can do with a request?</summary>
+    <p>Change or read <code>req</code>/<code>res</code>; answer it (ending the chain); or call <code>next()</code> / <code>next(error)</code> to pass it on.</p></details>
+  <details><summary>How does Express know a middleware is an error handler?</summary>
+    <p>It has four parameters: <code>(error, req, res, next)</code>.</p></details>
+  <details><summary>An <code>async</code> handler throws an <code>AppError</code>. In Express 5, what happens?</summary>
+    <p>Express catches the rejected promise and forwards the error to the error handler, which sends the error envelope with the code’s status.</p></details>
+  <details><summary>Why does <code>createApp</code> take a <code>dependencies</code> object instead of reading <code>process.env</code>?</summary>
+    <p>So the same app can run with different dependencies: the real ones from <code>server.ts</code>, or a test database and a temporary
+    image folder in integration tests. Nothing inside the app is tied to one environment.</p></details>
+  <details><summary>Why must <code>/auth</code> be mounted before <code>router.use(requireAuth)</code>?</summary>
+    <p>Login and registration happen before you have a session. If <code>requireAuth</code> ran first, nobody could ever sign in.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>Express turns HTTP requests into calls along a chain of <code>(req, res, next)</code> middlewares; order is behaviour.</li>
+    <li>Routers group routes and are mounted under a prefix; params and query values arrive as strings.</li>
+    <li>Errors go to one 4-parameter error handler, registered last; Express 5 forwards errors from async handlers too.</li>
+    <li>This project’s stack: helmet → CORS → request logging with ids → JSON parser → API router (origin check, public routes, <code>requireAuth</code>, features) → 404 → errors.</li>
+    <li><code>server.ts</code> builds real dependencies and listens; <code>createApp(dependencies)</code> only wires them, so tests can reuse it.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

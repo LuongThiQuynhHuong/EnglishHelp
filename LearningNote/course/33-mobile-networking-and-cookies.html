@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>33 · Networking on a phone: localhost, cookies, HTTP — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="33-mobile-networking-and-cookies">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part E · Mobile: React Native with Expo · Lesson 33</p>
+  <h1>Networking on a phone: localhost, cookies, HTTP</h1>
+  <p class="meta"><span class="badge intermediate">Intermediate</span><span>⏱ about 45 minutes</span><span>Needs: Lessons 01, 19, 26–27, 31</span></p>
+  <p class="lead">The backend did not change at all for the phone: same endpoints, same error codes, same session cookie.
+  Yet almost everything the browser did “for free” had to be found again on the phone: <em>which</em> machine is
+  <code>localhost</code>, who keeps the cookie, whether plain HTTP is allowed at all. This lesson walks through each of these,
+  using the real configuration of English Helper.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>Why <code>localhost</code> on an emulator or phone is not your PC, and three ways to reach the backend.</li>
+    <li>How <code>EXPO_PUBLIC_*</code> variables reach the app, and why they must never contain secrets.</li>
+    <li>Why Android blocks <code>http://</code> and how a config plugin allows it only when needed.</li>
+    <li>How the HttpOnly session cookie works on a phone, and why CORS and SameSite do not apply.</li>
+    <li>How <code>AuthProvider</code> decides “signed in”, and the cache bug that kept a signed-in user on the sign-in screen.</li>
+    <li>Why the app shows one “cannot reach the server” screen with the address it tried.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="localhost">1. <code>localhost</code> is a different machine</h2>
+<p>Lesson 01 said <code>localhost</code> means “this computer”. That is still true — but on an emulator, “this computer” is
+<strong>the emulator</strong>, and on a phone it is <strong>the phone</strong>. Your backend listens on the PC’s
+<code>127.0.0.1:3000</code>, which the phone cannot see.</p>
+
+<pre class="diagram">
+   PC (Windows)                                   Emulator / phone
+ ┌───────────────────────────┐                  ┌──────────────────────────┐
+ │ Express on 127.0.0.1:3000 │   ✗ not here ◄── │ fetch('http://localhost  │
+ │                           │                  │        :3000/api/v1/...')│
+ └───────────────────────────┘                  │ localhost = the device!  │
+                                                └──────────────────────────┘
+</pre>
+
+<p>There are three ways across, documented in
+<a href="../../MobileApp/AI/Rules/networking-and-auth.md">MobileApp/AI/Rules/networking-and-auth.md</a>:</p>
+<table>
+  <tr><th>Mode</th><th>Backend <code>.env</code></th><th>MobileApp <code>.env</code></th><th>Extra step</th></tr>
+  <tr><td>Android emulator</td><td>default <code>HOST=127.0.0.1</code></td><td><code>http://localhost:3000/api/v1</code></td><td><code>adb reverse tcp:3000 tcp:3000</code> (again after every emulator restart)</td></tr>
+  <tr><td>Phone over USB</td><td>default</td><td><code>http://localhost:3000/api/v1</code></td><td><code>adb reverse</code> works for a USB-debugging phone too</td></tr>
+  <tr><td>Phone on the same Wi-Fi</td><td><code>HOST=0.0.0.0</code>; allow port 3000 in the Windows firewall for <strong>private</strong> networks only</td><td><code>http://&lt;PC-LAN-IP&gt;:3000/api/v1</code></td><td>Revert <code>HOST</code> afterwards</td></tr>
+</table>
+
+<div class="analogy">
+  <code>adb reverse</code> is a mail-forwarding service. Letters the phone sends to “my own house, door 3000” are picked up
+  and delivered to door 3000 of your PC. The backend never knows the letter came from the phone, so it can stay
+  bound to <code>127.0.0.1</code> and remain invisible to the rest of your network.
+</div>
+
+<div class="example">
+  <div class="example-title">Example — the emulator workflow</div>
+<pre><code class="language-bash"># once per emulator start
+adb reverse tcp:3000 tcp:3000
+adb reverse --list            # shows: tcp:3000 tcp:3000
+
+# the debug app also loads its JavaScript from Metro on port 8081
+adb reverse tcp:8081 tcp:8081</code></pre>
+  <div class="explain">
+    <p>The emulator also has a built-in alias for the PC: <code>10.0.2.2</code>. It works with the default
+    <code>HOST=127.0.0.1</code> too, but it exists only on the emulator, so the project uses <code>adb reverse</code>, which works the
+    same way for an emulator and a USB phone.</p>
+  </div>
+</div>
+
+<h3>Why <code>HOST=0.0.0.0</code> for Wi-Fi?</h3>
+<p>The backend reads <code>HOST</code> in <a href="../../Backend/src/config/envSchema.ts">Backend/src/config/envSchema.ts</a>
+(line 34, default <code>'127.0.0.1'</code>). Bound to <code>127.0.0.1</code>, it only accepts connections from the PC itself.
+<code>0.0.0.0</code> means “every network card”, so the phone can connect through the Wi-Fi address. That also means
+<em>anyone</em> on that network can — which is why the docs say: trusted private network only, and switch it back
+afterwards.</p>
+
+<div class="callout warn">
+  <span class="callout-title">Plain HTTP on a shared network</span>
+  Over <code>http://</code>, the session cookie travels in clear text. Anyone on the same Wi-Fi can read it and use your
+  session. The backend has no rate limiting and no password reset either (Backend local-setup.md). Development only,
+  on your own network.
+</div>
+
+<h2 id="env">2. Configuration: <code>EXPO_PUBLIC_*</code> is baked into the app</h2>
+<p>A phone app has no server process reading <code>.env</code> at runtime. Instead, Expo <strong>inlines</strong> environment
+variables whose names start with <code>EXPO_PUBLIC_</code> into the JavaScript bundle when Metro builds it. Two consequences:</p>
+<ol>
+  <li>After changing <code>MobileApp/.env</code>, <strong>restart Metro</strong> (<code>npm start</code>). A reload is not enough.</li>
+  <li>Anything with that prefix can be read by anyone who has the app file. Only <strong>public</strong> values may use it: the
+    API address and the Google <em>Web</em> client ID (which Google treats as public). Never a password, key or token.</li>
+</ol>
+
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/config/env.ts">MobileApp/src/config/env.ts</a> · lines 3–40</figcaption>
+<pre><code class="language-ts">/**
+ * Build-time configuration from `.env` (only EXPO_PUBLIC_* variables are inlined into the bundle).
+ * Validated once at startup; other modules import `env` instead of reading process.env.
+ *
+ * Expo inlines `process.env.EXPO_PUBLIC_X` only when written out literally like below, so the
+ * variables are listed one by one instead of passing `process.env` to the schema.
+ */
+
+/** `KEY=` in a .env file yields "", which should mean "not set". */
+const optionalNonEmpty = z.preprocess(
+  (value) =&gt; (typeof value === 'string' &amp;&amp; value.trim() === '' ? undefined : value),
+  z.string().trim().min(1).optional(),
+);
+
+const envSchema = z.object({
+  // Public OAuth Web client ID (not a secret). Unset = no "Continue with Google" button.
+  EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: optionalNonEmpty,
+  EXPO_PUBLIC_API_BASE_URL: z
+    .url({ protocol: /^https?$/ })
+    .default('http://localhost:3000/api/v1')
+    // A trailing slash would produce "//vocabularies" when paths are appended.
+    .transform((url) =&gt; url.replace(/\/+$/, '')),
+});
+...
+export const env = parseEnv({
+  EXPO_PUBLIC_API_BASE_URL: process.env.EXPO_PUBLIC_API_BASE_URL,
+  EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID,
+});</code></pre>
+  <div class="explain">
+    <p>The same “validate configuration once” idea as the backend (Lesson 11): a bad URL stops the app with a clear
+    message instead of failing on the first request. Note the comment about writing each variable out: Expo replaces
+    the literal text <code>process.env.EXPO_PUBLIC_API_BASE_URL</code> at build time; passing the whole
+    <code>process.env</code> object would give an empty object at runtime.</p>
+  </div>
+</figure>
+
+<h2 id="cleartext">3. Android blocks plain HTTP — unless you allow it</h2>
+<p>Since Android 9, apps may not use cleartext <code>http://</code> unless their native configuration allows it. The local
+backend is plain HTTP by default. English Helper allows cleartext <strong>only when the configured API URL is not
+https</strong>:</p>
+<figure class="code">
+  <figcaption><a href="../../MobileApp/app.config.ts">MobileApp/app.config.ts</a> · lines 20–26 and 61–76</figcaption>
+<pre><code class="language-ts">/**
+ * The local backend is plain HTTP by default (Backend/AI/Rules/local-setup.md). Android 9+ blocks
+ * cleartext traffic in native builds unless it is allowed, so it is allowed exactly when the
+ * configured API URL is http:// (emulator or LAN development); an https:// API keeps it blocked.
+ */
+const apiBaseUrl = process.env.EXPO_PUBLIC_API_BASE_URL ?? '';
+const allowsCleartextHttp = !apiBaseUrl.startsWith('https://');
+...
+  plugins: [
+    'expo-router',
+    'expo-asset',
+    'expo-localization',
+    'expo-sharing',
+    [
+      'expo-image-picker',
+      { ... },
+    ],
+    ['expo-build-properties', { android: { usesCleartextTraffic: allowsCleartextHttp } }],
+  ],</code></pre>
+  <div class="explain">
+    <p><strong>Config plugins</strong> are how an Expo project changes native settings. The <code>android/</code> folder is
+    <em>generated</em> from <code>app.config.ts</code> (and git-ignored), so you never edit Android XML by hand.
+    <code>expo-build-properties</code> writes <code>usesCleartextTraffic</code> into the Android manifest. Because it is a native
+    setting, it takes effect after a native rebuild (<code>npm run android:run</code>), not after a Metro reload.</p>
+  </div>
+</figure>
+
+<h2 id="cookies">4. The session cookie on a phone</h2>
+<p>In the browser (Lesson 26–27), the session is an <strong>HttpOnly cookie</strong>: the browser stores it, sends it back,
+and JavaScript can never read it. On Android there is no browser — so who keeps the cookie?</p>
+<p>Answer: React Native’s <code>fetch</code> goes through the platform networking stack (OkHttp on Android), which has a
+cookie store backed by the system <code>CookieManager</code>. With <code>credentials: 'include'</code>, the cookie from
+<code>POST /auth/login</code> is stored there and sent with later requests — <strong>the app code never touches it</strong>.</p>
+
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/shared/api/httpClient.ts">MobileApp/src/shared/api/httpClient.ts</a> · lines 115–146</figcaption>
+<pre><code class="language-ts">async function send(
+  path: string,
+  { method = 'GET', query, body, signal }: RequestOptions,
+  timeoutMs: number | undefined,
+): Promise&lt;{ url: string; response: HttpResponse }&gt; {
+  const url = buildUrl(path, query);
+
+  try {
+    const response =
+      body instanceof FormData
+        ? await sendMultipart(url, method, body, signal)
+        : await fetchWithTimeout(
+            url,
+            {
+              method,
+              signal,
+              // The session is an HttpOnly cookie. On a phone the native networking stack stores
+              // it and sends it back, like a browser would (MobileApp/AI/Rules/networking-and-auth.md).
+              // The app never reads or stores it itself.
+              credentials: 'include',
+              headers: {
+                ...ACCEPT_HEADERS,
+                ...(body !== undefined &amp;&amp; { 'Content-Type': 'application/json' }),
+              },
+              body: body === undefined ? undefined : JSON.stringify(body),
+            },
+            timeoutMs,
+          );
+    if (response.status === HTTP_UNAUTHORIZED &amp;&amp; !path.startsWith(AUTH_PATH_PREFIX)) {
+      notifyUnauthorized();
+    }
+    return { url, response };</code></pre>
+  <div class="explain">
+    <p>Put it next to the WebApp’s <code>send</code> from Lesson 01: same shape, same <code>credentials: 'include'</code>, same 401
+    handling. Two phone-specific additions: multipart uploads take a different path (Lesson 34), and every JSON
+    request has a <strong>timeout</strong>.</p>
+  </div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/shared/api/httpClient.ts">MobileApp/src/shared/api/httpClient.ts</a> · lines 164–171</figcaption>
+<pre><code class="language-ts">/**
+ * `fetch` that gives up when the response headers do not arrive within `timeoutMs`.
+ *
+ * Why: React Native's OkHttp client sets no connect or read timeout, so a request to a server
+ * that never answers waits forever (seen on the emulator with the backend stopped: the backend
+ * gate stayed on "Connecting…"). The caller's own signal still cancels the request, and that
+ * abort is re-thrown unchanged so a cancelled query stays silent.
+ */</code></pre>
+  <div class="explain"><p>A real finding from the emulator: without a timeout the app could wait forever. The limit is
+  <code>REQUEST_TIMEOUT_MS = 15_000</code> in <a href="../../MobileApp/src/config/constants.ts">constants.ts</a>.</p></div>
+</figure>
+
+<h3>CORS and SameSite do not apply</h3>
+<table>
+  <tr><th>Rule</th><th>Who enforces it</th><th>On the phone</th></tr>
+  <tr><td>CORS (Lesson 08)</td><td>The <strong>browser</strong>, to protect pages from other sites</td><td>Not applied: there is no “other site”</td></tr>
+  <tr><td><code>SameSite=Lax</code> (Lesson 26)</td><td>The browser, when a page on another site sends a request</td><td>Not applied</td></tr>
+  <tr><td><code>originCheck</code> (backend)</td><td>The backend</td><td>React Native sends no <code>Origin</code> header, and requests without one are allowed (<a href="../../Backend/src/middleware/originCheck.ts">originCheck.ts</a> line 19)</td></tr>
+</table>
+<p>These protections exist against <em>malicious web pages</em> in a browser. A native app is its own client, so the
+backend needed no change — the decision recorded in the docs on 2026-12-08.</p>
+
+<div class="callout note">
+  <span class="callout-title">Read from the source, not yet proven on a device</span>
+  That image loading (<code>&lt;Image&gt;</code> for <code>GET /images/:key</code>) sends the same cookie was established by reading
+  React Native’s Android source (<code>NetworkingModule.kt</code>, <code>FrescoModule.kt</code>). The docs list two checks still
+  <strong>not proven</strong> on a device: that the cookie survives killing and reopening the app, and that an uploaded image
+  loads on the detail screen. Until they are run, treat them as open (manual checklist steps 3 and 9 in
+  <a href="../../MobileApp/AI/Rules/testing.md">testing.md</a>).
+</div>
+
+<h2 id="auth-provider">5. “Signed in” means <code>/auth/me</code> answered 200</h2>
+<p>The app cannot read the cookie, so it cannot tell by itself whether it is signed in. It asks the server:</p>
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/providers/AuthProvider.tsx">MobileApp/src/providers/AuthProvider.tsx</a> · lines 44–52 and 61–75</figcaption>
+<pre><code class="language-tsx">/** GET /auth/me, where 401 means "signed out" (null) rather than an error. */
+async function fetchCurrentUser(signal: AbortSignal): Promise&lt;authApi.AuthUser | null&gt; {
+  try {
+    return await authApi.getCurrentUser(signal);
+  } catch (error) {
+    if (error instanceof ApiError &amp;&amp; error.status === HTTP_UNAUTHORIZED) return null;
+    throw error;
+  }
+}
+...
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
+  const me = useQuery({
+    queryKey: QUERY_KEYS.me,
+    queryFn: ({ signal }) =&gt; fetchCurrentUser(signal),
+    staleTime: Infinity,
+  });
+
+  const setUser = useCallback(
+    (user: authApi.AuthUser | null) =&gt; {
+      clearUserData(queryClient);
+      queryClient.setQueryData(QUERY_KEYS.me, user);
+    },
+    [queryClient],
+  );</code></pre>
+  <div class="explain">
+    <p>The session is a TanStack Query entry: <code>user</code> means signed in, <code>null</code> means signed out, an error
+    means “could not tell” (shown with Retry). Sign-in, register and sign-out all end in <code>setUser(...)</code>, and the
+    route guard from Lesson 32 reacts to the new status.</p>
+  </div>
+</figure>
+
+<h3>The bug: sign-in worked, but the screen stayed on “Sign in”</h3>
+<p>When the person changes, all cached data of the previous person must go (Lesson 27). The first version removed
+<strong>every</strong> query. That included <code>/auth/me</code> — the very query <code>AuthProvider</code> was observing. Removing a
+query detaches its observer; <code>setQueryData</code> then created a <em>new</em> cache entry that the old observer never saw.
+The request succeeded, the status never changed, and the screen stayed put. A journey test found it.</p>
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/providers/AuthProvider.tsx">MobileApp/src/providers/AuthProvider.tsx</a> · lines 14–26</figcaption>
+<pre><code class="language-tsx">/**
+ * Forgets everything the previous account loaded (vocabulary, statistics, settings, review
+ * options). Without this the next person on the same phone would briefly see the previous
+ * person's data. Two queries are kept:
+ * - the backend health check: it has nothing to do with the account, and removing it would
+ *   flash the "connecting" screen;
+ * - the session query itself: the caller overwrites it next. Removing it would detach the
+ *   AuthProvider's observer from the cache, so the new user would never reach the screen.
+ */
+export function clearUserData(queryClient: QueryClient): void {
+  const kept = new Set&lt;unknown&gt;([QUERY_KEYS.health[0], QUERY_KEYS.me[0]]);
+  queryClient.removeQueries({ predicate: (query) =&gt; !kept.has(query.queryKey[0]) });
+}</code></pre>
+</figure>
+
+<h3>A 401 from anywhere ends the session</h3>
+<p>The HTTP client calls <code>notifyUnauthorized()</code> on a 401 from any path outside <code>/auth/</code>. That module knows
+nothing about screens; <code>AuthProvider</code> registers the one handler:</p>
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/providers/AuthProvider.tsx">MobileApp/src/providers/AuthProvider.tsx</a> · lines 77–86</figcaption>
+<pre><code class="language-tsx">  // Several requests can answer 401 at once when a session expires; only the first one finds a
+  // signed-in user, so the cache is cleared once.
+  useEffect(() =&gt; {
+    setUnauthorizedHandler(() =&gt; {
+      if (queryClient.getQueryData(QUERY_KEYS.me) !== null) setUser(null);
+    });
+    return () =&gt; {
+      setUnauthorizedHandler(null);
+    };
+  }, [queryClient, setUser]);</code></pre>
+  <div class="explain"><p>Registration with cleanup on unmount (Lesson 17). The handler sets the user to <code>null</code>; the
+  route guard then shows Sign in. No screen ever handles a 401 itself.</p></div>
+</figure>
+
+<h2 id="gate">6. One clear screen when the backend is unreachable</h2>
+<p>On a phone, the most common problem is not a bug but an address: a wrong LAN IP, a missing <code>adb reverse</code>, a
+stopped backend. Instead of every screen failing on its own, a gate checks <code>/health</code> first:</p>
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/providers/BackendStatusGate.tsx">MobileApp/src/providers/BackendStatusGate.tsx</a> · lines 15–54</figcaption>
+<pre><code class="language-tsx">/**
+ * Blocks the app until the backend AND its database answer `GET /health`.
+ *
+ * Why: core features need the backend (spec: no silent fallback to other storage). Instead of
+ * every screen failing on its own, the user gets one clear, localized screen with Retry and the
+ * server address the app is using, which is the usual culprit on a phone (wrong LAN IP, no
+ * `adb reverse`). Once the backend is up, screens handle later failures themselves.
+ */
+export function BackendStatusGate({ children }: { children: ReactNode }) {
+  const { t } = useTranslation();
+  const health = useQuery({
+    queryKey: QUERY_KEYS.health,
+    queryFn: ({ signal }) =&gt; apiRequest('/health', { signal }),
+    // Retry is the user's decision (button); no automatic retries or background refetches.
+    retry: false,
+    staleTime: Infinity,
+  });
+
+  if (health.isPending) {
+    return &lt;LoadingState message={t('errors.backendUnavailable.connecting')} /&gt;;
+  }
+
+  if (health.isError) {
+    return (
+      &lt;SafeAreaView style={styles.root}&gt;
+        &lt;View style={styles.content}&gt;
+          &lt;ErrorState
+            title={t('errors.backendUnavailable.title')}
+            error={health.error}
+            onRetry={() =&gt; void health.refetch()}
+            retrying={health.isFetching}
+          /&gt;
+          &lt;Text style={styles.hint}&gt;{t('errors.backendUnavailable.hint')}&lt;/Text&gt;
+          &lt;Text style={styles.hint} selectable&gt;
+            {t('errors.backendUnavailable.serverAddress', { url: env.EXPO_PUBLIC_API_BASE_URL })}
+          &lt;/Text&gt;
+        &lt;/View&gt;
+      &lt;/SafeAreaView&gt;
+    );
+  }
+
+  return children;
+}</code></pre>
+  <div class="explain">
+    <p>Showing the URL the app tried is a small touch that saves a lot of debugging: if it says
+    <code>http://localhost:3000/api/v1</code> on a Wi-Fi phone, you know the <code>.env</code> is wrong before reading any log.
+    <code>selectable</code> lets the user copy it. The WebApp has the same gate (Lesson 19); here it wraps
+    <code>AuthProvider</code> in the provider tree (Lesson 31), so the session check runs only once the server answers.</p>
+  </div>
+</figure>
+
+<h2 id="mistakes">Common mistakes</h2>
+<table>
+  <tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr>
+  <tr><td>“Cannot reach the server” on the emulator</td><td>No <code>adb reverse</code> (lost after an emulator restart), or Metro started before <code>.env</code> changed</td><td><code>adb reverse tcp:3000 tcp:3000</code>; restart Metro</td></tr>
+  <tr><td>Same error on a Wi-Fi phone</td><td>Backend on <code>127.0.0.1</code>, firewall blocks 3000, or wrong IP in <code>.env</code></td><td><code>HOST=0.0.0.0</code>, private-network firewall rule, correct LAN IP</td></tr>
+  <tr><td>Works in development, fails with <code>http://</code> in another build</td><td>Cleartext blocked by Android</td><td>The <code>usesCleartextTraffic</code> plugin; rebuild natively</td></tr>
+  <tr><td>Changed <code>.env</code>, nothing happens</td><td><code>EXPO_PUBLIC_*</code> is inlined at build time</td><td>Restart <code>npm start</code></td></tr>
+  <tr><td>A secret put in <code>EXPO_PUBLIC_…</code></td><td>It is readable inside the app bundle</td><td>Only public values use the prefix; secrets stay on the backend</td></tr>
+  <tr><td>Sign-in succeeds but the screen stays on Sign in</td><td>The <code>/auth/me</code> query was removed while observed</td><td>Keep the session query in <code>clearUserData</code></td></tr>
+  <tr><td>Gate stuck on “Connecting…”</td><td>OkHttp has no default timeout</td><td><code>fetchWithTimeout</code> with <code>REQUEST_TIMEOUT_MS</code></td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> Start the emulator and the backend, run <code>adb reverse --list</code>, then remove the
+      forward: <code>adb reverse --remove tcp:3000</code>. Restart the app. What does the gate screen show? Add the forward
+      again and press Retry.</li>
+    <li><span class="task-level">Easy</span> Read <a href="../../MobileApp/.env.example">MobileApp/.env.example</a>. Which two values
+      may be public, and what does the comment at the top warn about?</li>
+    <li><span class="task-level">Medium</span> In <code>AuthProvider.tsx</code>, make <code>clearUserData</code> remove every query again
+      (<code>queryClient.removeQueries()</code>). Run <code>npx jest src/test/journeys/auth</code> in <code>MobileApp/</code>. Which test fails,
+      and what does the failure message say? Restore the code.</li>
+    <li><span class="task-level">Medium</span> In the auth journey test, find the line that checks
+      <code>call.credentials === 'include'</code>. Why is checking this on every call a good test for a cookie session
+      that the app cannot see?</li>
+    <li><span class="task-level">Challenge</span> Try the Wi-Fi mode: set <code>HOST=0.0.0.0</code> in <code>Backend/.env</code>, find your PC’s
+      LAN IP with <code>ipconfig</code>, put it in <code>MobileApp/.env</code>, restart both, and open the app on a phone. Afterwards,
+      set <code>HOST</code> back and remove the firewall rule.</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>The backend runs on your PC at <code>127.0.0.1:3000</code>. Why does <code>http://localhost:3000</code> fail on the emulator without extra steps?</summary>
+    <p>On the emulator, <code>localhost</code> is the emulator itself, where nothing listens on port 3000. <code>adb reverse
+    tcp:3000 tcp:3000</code> forwards that port to the PC (or use the emulator alias <code>10.0.2.2</code>).</p></details>
+  <details><summary>Why may <code>EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID</code> be in the bundle, but a database password never?</summary>
+    <p>Everything with the <code>EXPO_PUBLIC_</code> prefix is compiled into the app and readable by anyone who has it. An
+    OAuth Web client ID is public by design; a password or secret key would be exposed.</p></details>
+  <details><summary>Who stores the session cookie on Android, and can the app read it?</summary>
+    <p>The native networking stack (OkHttp, backed by the system <code>CookieManager</code>) stores it and sends it back for
+    requests with <code>credentials: 'include'</code>. The app never reads, stores or logs it; it is HttpOnly.</p></details>
+  <details><summary>Why did the backend not need a CORS change for the phone?</summary>
+    <p>CORS and SameSite are enforced by browsers to protect web pages. A native app is not a web page, sends no
+    <code>Origin</code> header, and the backend’s <code>originCheck</code> lets requests without <code>Origin</code> through.</p></details>
+  <details><summary>Why does <code>clearUserData</code> keep the <code>me</code> query?</summary>
+    <p><code>AuthProvider</code> observes it. Removing it detaches the observer, so the following <code>setQueryData</code> writes to a
+    new entry the provider never sees — sign-in succeeded but the screen did not change.</p></details>
+  <details><summary>Does <code>usesCleartextTraffic</code> change after you edit <code>.env</code> and reload Metro?</summary>
+    <p>No. It is a native manifest setting produced by a config plugin; it changes only after a native rebuild
+    (<code>npm run android:run</code>).</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>On a device, <code>localhost</code> is the device. Use <code>adb reverse</code> (emulator, USB) or the PC’s LAN IP with
+      <code>HOST=0.0.0.0</code> (Wi-Fi, trusted network only).</li>
+    <li><code>EXPO_PUBLIC_*</code> values are inlined at build time: restart Metro after a change, and never put a secret there.</li>
+    <li>Android blocks cleartext HTTP; a config plugin allows it only for an <code>http://</code> API URL.</li>
+    <li>The HttpOnly cookie lives in the native cookie store; <code>credentials: 'include'</code> is all the app does. CORS and
+      SameSite are browser rules.</li>
+    <li>“Signed in” is the answer of <code>/auth/me</code>; clearing the cache must keep the observed session query.</li>
+    <li>A backend gate shows one localized error with the address tried, and a timeout stops endless waiting.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>29 · Backup: streaming export and all-or-nothing import — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="29-backup-streaming-and-import">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part D · Advanced full-stack · Lesson 29</p>
+  <h1>Backup: streaming export and all-or-nothing import</h1>
+  <p class="meta"><span class="badge advanced">Advanced</span><span>⏱ about 60 minutes</span><span>Needs Lessons 10, 13, 19 and 25</span></p>
+  <p class="lead">A backup is only useful if you can trust it twice: when you save it (nothing missing, nothing
+  half-written) and when you load it back (nothing corrupted, nothing duplicated, nothing half-imported). This lesson
+  follows English Helper’s JSON export and import from the database to the browser and back.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>The difference between buffering and streaming, and how an async generator streams a large JSON file.</li>
+    <li>How <code>pipeline</code> gives you backpressure and a clean failure.</li>
+    <li>How the browser downloads a file from <code>fetch</code> (Blob, object URL) and uploads one (<code>FormData</code>).</li>
+    <li>Why CORS hides response headers, and how <code>exposedHeaders</code> fixes it.</li>
+    <li>How to validate an untrusted file in two levels, strictly (UTF-8, base64, versions).</li>
+    <li>How to import all-or-nothing across two stores: disk and database.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="streaming">1. Buffering versus streaming</h2>
+<p><strong>Buffering</strong> means building the whole response in memory, then sending it. <strong>Streaming</strong> means
+sending it piece by piece as each piece is ready. A backup contains every word <em>and every image as base64</em>; with
+hundreds of images, a buffered export could need hundreds of megabytes of memory at once.</p>
+
+<div class="analogy">
+  Moving house. Buffering is loading every box into one giant truck before leaving. Streaming is a conveyor belt from
+  your door to the new house: one box at a time, and if the far end is slow, the belt simply waits (that waiting is
+  <strong>backpressure</strong>).
+</div>
+
+<h3>Async generators produce pieces on demand</h3>
+<div class="example">
+  <div class="example-title">Example — an async generator (save as <code>gen.mjs</code>, run <code>node gen.mjs</code>)</div>
+<pre><code class="language-js">async function* numbers() {
+  yield '[';
+  for (let i = 1; i &lt;= 3; i += 1) {
+    await new Promise((r) =&gt; setTimeout(r, 300)); // pretend to read an image
+    yield `${i === 1 ? '' : ','}${i}`;
+  }
+  yield ']';
+}
+
+for await (const piece of numbers()) {
+  process.stdout.write(piece);   // prints [1,2,3] piece by piece
+}</code></pre>
+  <div class="explain"><p><code>function*</code> makes a generator; <code>async</code> lets it <code>await</code> between pieces. The code inside runs
+  only when someone asks for the next piece. That is what makes backpressure possible: a slow consumer simply asks
+  less often.</p></div>
+</div>
+
+<h3>In this project: the export</h3>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/backup/backup.service.ts">Backend/src/modules/backup/backup.service.ts</a> · lines 102–134</figcaption>
+<pre><code class="language-ts">    async exportBackup(userId) {
+      const exportedAt = now();
+      const records = await repository.listForExport(userId);
+
+      // One record at a time, so only one image is in memory at once.
+      async function* chunks(): AsyncGenerator&lt;string&gt; {
+        yield `{"version":${String(BACKUP_FORMAT_VERSION)},"exportedAt":${JSON.stringify(exportedAt.toISOString())},"vocabularies":[`;
+        for (const [position, record] of records.entries()) {
+          const entry = {
+            id: record.id,
+            word: record.word,
+            ...
+            image: await exportImage(record),
+          };
+          yield `${position === 0 ? '' : ','}${JSON.stringify(entry)}`;
+        }
+        yield ']}';
+      }
+
+      return {
+        fileName: backupFileName(exportedAt),
+        recordCount: records.length,
+        chunks: chunks(),
+      };
+    },</code></pre>
+  <div class="explain">
+    <p>The word rows are read at once (they are small); the <em>images</em> are read one by one inside the generator,
+    exactly when that record is written. The service does not know about HTTP: it returns an
+    <code>AsyncIterable&lt;string&gt;</code>, and the route decides how to send it. The first line writes
+    <code>"version":1</code>, which matters in section 4.</p>
+  </div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/backup/backup.routes.ts">Backend/src/modules/backup/backup.routes.ts</a> · lines 20–32</figcaption>
+<pre><code class="language-ts">  router.get('/export', async (_req, res) =&gt; {
+    const backup = await service.exportBackup(getUserId(res));
+    res.set({
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${backup.fileName}"`,
+      [BACKUP_RECORD_COUNT_HEADER]: String(backup.recordCount),
+      // A backup is a snapshot; never serve a cached one.
+      'Cache-Control': 'no-store',
+    });
+    // Streams with backpressure. If reading an image fails midway, the connection is closed
+    // and the browser reports a failed download instead of saving a truncated backup.
+    await pipeline(Readable.from(backup.chunks), res);
+  });</code></pre>
+  <div class="explain">
+    <p><code>Readable.from</code> turns the generator into a Node stream; <code>pipeline</code> connects it to the HTTP response.
+    <code>pipeline</code> pauses the generator while the network is busy (backpressure) and, if anything fails midway,
+    destroys both ends. A <em>failed</em> download is much better than a <em>silently truncated</em> backup that you only
+    discover when you need it.</p>
+    <p><code>Content-Disposition: attachment; filename="…"</code> tells the browser “this is a file to save, and here is its
+    name”. <code>X-Backup-Record-Count</code> lets the WebApp say “42 words exported”.</p>
+  </div>
+</figure>
+
+<div class="callout note">
+  <span class="callout-title">The import is not streamed</span>
+  The upload middleware keeps the file in memory (<code>req.file.buffer</code>, line 37) because the whole file must be
+  validated before anything is written. Its size is limited by <code>BACKUP_MAX_BYTES</code> (100 MB by default,
+  <a href="../../Backend/src/config/constants.ts">constants.ts</a> line 131). Choose streaming where it helps, not everywhere.
+</div>
+
+<h2 id="browser">2. Download and upload in the browser</h2>
+<h3>CORS hides headers you did not expose</h3>
+<p>The WebApp (<code>localhost:5173</code>) and the API (<code>127.0.0.1:3000</code>) are different origins. For a cross-origin
+response, the browser lets JavaScript read only a few “safe” headers (such as <code>Content-Type</code>). Everything else —
+including <code>Content-Disposition</code> and our count header — is invisible unless the server lists it.</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/app.ts">Backend/src/app.ts</a> · lines 97–104</figcaption>
+<pre><code class="language-ts">      origin: [...config.corsOrigins],
+      // The session cookie travels with cross-origin requests from the WebApp (browsers refuse
+      // credentials with a wildcard origin, so the exact allowlist above is required).
+      credentials: true,
+      methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
+      // Readable by the WebApp for the backup download (file name, record count).
+      exposedHeaders: ['Content-Disposition', BACKUP_RECORD_COUNT_HEADER],</code></pre>
+</figure>
+
+<h3>Saving a Blob as a file</h3>
+<p>Why not just link to <code>/api/v1/backup/export</code>? Because if the backend or database is down, the browser would show
+its own broken download page. Fetching first lets the app show its own translated error. Then the file is handed to
+the browser’s normal download flow:</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/shared/utils/saveFile.ts">WebApp/src/shared/utils/saveFile.ts</a> · lines 7–19</figcaption>
+<pre><code class="language-ts">export function saveFile(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  // Revoke after the click has been processed, so the download can start.
+  setTimeout(() =&gt; {
+    URL.revokeObjectURL(url);
+  }, 0);
+}</code></pre>
+  <div class="explain">
+    <p>A <strong>Blob</strong> is raw file data in memory. <code>URL.createObjectURL</code> gives it a temporary
+    <code>blob:</code> address, an invisible link with <code>download</code> starts the save, and <code>revokeObjectURL</code>
+    frees the memory afterwards. The Blob itself comes from <code>apiDownload</code> in
+    <a href="../../WebApp/src/shared/api/httpClient.ts">httpClient.ts</a> (line 75), which reports errors exactly like
+    <code>apiRequest</code>.</p>
+  </div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/settings/api/backupApi.ts">WebApp/src/features/settings/api/backupApi.ts</a> · lines 26–42</figcaption>
+<pre><code class="language-ts">export async function exportBackup(): Promise&lt;ExportedBackup&gt; {
+  const file = await apiDownload('/backup/export');
+  const header = file.headers.get(BACKUP_RECORD_COUNT_HEADER);
+  const count = header === null ? Number.NaN : Number(header);
+  return {
+    blob: file.blob,
+    fileName: file.fileName ?? DEFAULT_BACKUP_FILE_NAME,
+    recordCount: Number.isInteger(count) ? count : undefined,
+  };
+}
+
+/** Uploads the file as-is: the backend parses and validates it (it is authoritative). */
+export async function importBackup(file: File): Promise&lt;ImportReport&gt; {
+  const form = new FormData();
+  form.append(BACKUP_UPLOAD.field, file);
+  return (await apiRequest&lt;ImportReport&gt;('/backup/import', { method: 'POST', body: form })).data;
+}</code></pre>
+  <div class="explain">
+    <p>Line 29 is a real bug fix: <code>Number(null)</code> is <code>0</code>, not <code>NaN</code>. Without the <code>null</code> check, a
+    missing header would show “0 words exported”. For the upload, <code>FormData</code> makes a multipart body; the HTTP client
+    leaves <code>Content-Type</code> to the browser so it can add the multipart boundary (Lesson 13).</p>
+  </div>
+</figure>
+
+<p>Before uploading, the Settings page checks the size and asks for confirmation, and it never lets Ant Design’s
+<code>Upload</code> send the file by itself:</p>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/settings/components/BackupCard.tsx">WebApp/src/features/settings/components/BackupCard.tsx</a> · lines 75–92 and 115–119</figcaption>
+<pre><code class="language-tsx">  const confirmImport = (file: File) =&gt; {
+    if (file.size &gt; BACKUP_UPLOAD.maxBytes) {
+      modal.error({
+        title: t('backup.import.failedTitle'),
+        content: t('backup.import.tooLarge', { maxMb: BACKUP_UPLOAD.maxBytes / BYTES_PER_MB }),
+      });
+      return;
+    }
+    modal.confirm({
+      title: t('backup.import.confirmTitle', { fileName: file.name }),
+      ...
+      onOk: () =&gt; {
+        importer.mutate(file);
+      },
+    });
+  };
+  ...
+            // Never let antd upload by itself: confirm first, then send through our API client.
+            beforeUpload={(file) =&gt; {
+              confirmImport(file);
+              return Upload.LIST_IGNORE;
+            }}</code></pre>
+</figure>
+
+<h2 id="validation">3. Validating an untrusted file in two levels</h2>
+<p>A backup file can be edited by hand, truncated, saved by a strange editor, or come from an older app version. The
+import treats it as hostile input and validates it in two levels, because the failures mean different things:</p>
+<table>
+  <tr><th>Level</th><th>Question</th><th>On failure</th></tr>
+  <tr><td>File</td><td>Is this a readable English Helper backup of a version we know?</td><td>Reject everything with one code (<code>IMPORT_MALFORMED_JSON</code>, <code>IMPORT_UNSUPPORTED_VERSION</code>, <code>IMPORT_INVALID_STRUCTURE</code>)</td></tr>
+  <tr><td>Record</td><td>Is this one word valid?</td><td>Skip that record and report its index and reason; import the rest</td></tr>
+</table>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/backup/backupSchema.v1.ts">Backend/src/modules/backup/backupSchema.v1.ts</a> · lines 33–53</figcaption>
+<pre><code class="language-ts">export function parseBackupFile(text: string): BackupFileResult {
+  let parsed: unknown;
+  try {
+    // Editors on Windows may prepend a byte order mark, which JSON.parse rejects.
+    parsed = JSON.parse(text.replace(/^\uFEFF/, ''));
+  } catch {
+    return { ok: false, code: 'IMPORT_MALFORMED_JSON' };
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return { ok: false, code: 'IMPORT_INVALID_STRUCTURE' };
+  }
+  const file = parsed as Record&lt;string, unknown&gt;;
+  // Future versions add an upgrader here (v1 → v2) instead of being rejected.
+  if (file.version !== BACKUP_FORMAT_VERSION) {
+    return { ok: false, code: 'IMPORT_UNSUPPORTED_VERSION' };
+  }
+  if (!Array.isArray(file.vocabularies)) {
+    return { ok: false, code: 'IMPORT_INVALID_STRUCTURE' };
+  }
+  return { ok: true, records: file.vocabularies };
+}</code></pre>
+  <div class="explain"><p>This function is <strong>pure</strong> (text in, result out) and returns a result object instead of throwing,
+  so it is easy to test every branch (Lesson 24). The <code>\uFEFF</code> is the BOM written as an escape; a literal BOM in
+  the regex was invisible and lint rejected it.</p></div>
+</figure>
+
+<h3>Strict decoding: report, never repair</h3>
+<div class="compare">
+  <div class="bad"><div class="label">Lenient: silently “fixes” bad data</div>
+<pre><code class="language-js">new TextDecoder().decode(bytes);
+// invalid UTF-8 → "�" replacement characters
+
+Buffer.from('aGVsbG8*!', 'base64');
+// skips '*' and '!' without complaint</code></pre></div>
+  <div class="good"><div class="label">Strict: bad data is an error</div>
+<pre><code class="language-js">new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+// invalid UTF-8 → throws TypeError
+
+/^(?:[A-Za-z0-9+/]{4})*(?:...)?$/.test(text);
+// stray characters → the record is invalid</code></pre></div>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/backup/backupSchema.v1.ts">Backend/src/modules/backup/backupSchema.v1.ts</a> · lines 59–72 and 130–135</figcaption>
+<pre><code class="language-ts">const counter = z.int().min(0).max(INT32_MAX);
+const timestamp = z.iso.datetime({ offset: true });
+// Strict base64 (Buffer.from would silently skip invalid characters).
+const base64 = z.string().regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/);
+
+const recordSchema = z.object({
+  id: z.uuid().transform((value) =&gt; value.toLowerCase()),
+  ...vocabularyTextFields,
+  // Added after the first v1 files were written, so a missing value means "none" (null), not an
+  // error: old backups must keep importing. A present but unknown word class is still invalid.
+  wordClass: z
+    .enum(WORD_CLASSES)
+    .nullish()
+    .transform((value) =&gt; value ?? null),
+  ...
+  if (value.correctCount + value.incorrectCount !== value.reviewCount) {
+    return { ok: false, reason: 'INCONSISTENT_STATISTICS', field: 'reviewCount' };
+  }
+  if ((value.reviewCount === 0) !== (value.lastReviewedAt === null)) {
+    return { ok: false, reason: 'INCONSISTENT_STATISTICS', field: 'lastReviewedAt' };
+  }</code></pre>
+  <div class="explain">
+    <p>The record schema <strong>reuses</strong> the API’s own text rules (<code>vocabularyTextFields</code>) and the upload image
+    check (<code>validateImage</code>), so an imported word obeys exactly the same rules as a typed one. The statistics
+    checks repeat the database’s CHECK constraints (Lesson 06), so a bad record is reported clearly instead of failing the
+    whole transaction later. The strict UTF-8 decode lives in <code>decodeUtf8</code>
+    (<a href="../../Backend/src/modules/backup/backup.service.ts">backup.service.ts</a> line 206).</p>
+  </div>
+</figure>
+
+<h2 id="versions">4. Versioned file formats</h2>
+<p>Every export starts with <code>"version":1</code>. When the format changes incompatibly one day, the app will write
+version 2 and add an <em>upgrader</em> from 1 to 2 at the marked place in <code>parseBackupFile</code> — so a backup you made
+years ago still imports. Small, compatible additions do not need a new version: <code>wordClass</code> and <code>ipa</code> were added
+as optional fields, so files written before them still import (Lesson 30).</p>
+
+<div class="callout tip">
+  <span class="callout-title">Rule of thumb</span>
+  A file format is a promise to your past self. Add fields as optional; bump the version only when old readers
+  would misunderstand new files, and keep an upgrader for every old version.
+</div>
+
+<h2 id="duplicates">5. Duplicates</h2>
+<p>Importing the same backup twice must not double your vocabulary. A record is a duplicate if its <code>id</code> already
+exists, or if its word and Vietnamese meaning match an existing word after the same normalization used for review
+answers (Lesson 24).</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/backup/duplicateDetection.ts">Backend/src/modules/backup/duplicateDetection.ts</a> · lines 16–19 and 37–59</figcaption>
+<pre><code class="language-ts">export function duplicateKey(word: string, vietnameseMeaning: string): string {
+  // U+0000 cannot appear in either text (PostgreSQL rejects it), so it is a safe separator.
+  return `${normalizeAnswer(word)}\u0000${normalizeAnswer(vietnameseMeaning)}`;
+}
+...
+export function findDuplicates&lt;T extends Candidate&gt;(
+  candidates: readonly T[],
+  existing: ExistingVocabulary,
+): { unique: T[]; duplicates: { candidate: T; reason: DuplicateReason }[] } {
+  const seenIds = new Set(existing.ids);
+  const seenKeys = new Set(existing.keys);
+  const unique: T[] = [];
+  const duplicates: { candidate: T; reason: DuplicateReason }[] = [];
+
+  for (const candidate of candidates) {
+    const key = duplicateKey(candidate.word, candidate.vietnameseMeaning);
+    if (seenIds.has(candidate.id)) {
+      duplicates.push({ candidate, reason: 'DUPLICATE_ID' });
+    } else if (seenKeys.has(key)) {
+      duplicates.push({ candidate, reason: 'DUPLICATE_WORD' });
+    } else {
+      unique.push(candidate);
+      seenIds.add(candidate.id);
+      seenKeys.add(key);
+    }
+  }
+  return { unique, duplicates };
+}</code></pre>
+  <div class="explain"><p>Pure again: the service passes in what already exists. Adding each accepted record to the
+  “seen” sets means duplicates <em>inside the same file</em> are caught too, and the first occurrence wins. So
+  <code>"Bank "</code> / <code>"ngân  hàng"</code> counts as the same word as <code>"bank"</code> / <code>"Ngân hàng"</code>.</p></div>
+</figure>
+
+<h2 id="atomic">6. All-or-nothing across disk and database</h2>
+<p>An import writes to <strong>two stores</strong>: image files on disk and rows in PostgreSQL. A database transaction
+(Lesson 25) can roll back rows, but it cannot un-write files. The import therefore follows a careful order:</p>
+
+<div class="flow">
+  <div class="step">1. File level<small>reject all</small></div><div class="arrow">→</div>
+  <div class="step">2. Record level<small>skip &amp; report</small></div><div class="arrow">→</div>
+  <div class="step">3. Duplicates<small>skip &amp; report</small></div><div class="arrow">→</div>
+  <div class="step">4a. Save images<small>remember keys</small></div><div class="arrow">→</div>
+  <div class="step">4b. One transaction<small>all rows or none</small></div>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/backup/backup.service.ts">Backend/src/modules/backup/backup.service.ts</a> · lines 177–193</figcaption>
+<pre><code class="language-ts">      // Step 4: images first, then one transaction; on failure remove this import's images.
+      const savedKeys: string[] = [];
+      try {
+        const rows: ImportedVocabularyRow[] = [];
+        for (const record of unique) {
+          const imageKey =
+            record.image === null
+              ? null
+              : await imageStorage.save(record.image.data, record.image.extension);
+          if (imageKey !== null) savedKeys.push(imageKey);
+          rows.push(toRow(record, imageKey, idsInUse.has(record.id)));
+        }
+        await repository.insertMany(userId, rows);
+      } catch (error) {
+        await removeQuietly(savedKeys);
+        throw error;
+      }</code></pre>
+  <div class="explain"><p>If anything fails — an image save or the database insert — every file this import wrote is
+  deleted, and the error still reaches the user (“nothing changed”). Images first means no row can ever point to a file
+  that does not exist.</p></div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/backup/backup.repository.ts">Backend/src/modules/backup/backup.repository.ts</a> · lines 65–75</figcaption>
+<pre><code class="language-ts">    async insertMany(userId, rows) {
+      if (rows.length === 0) return;
+      // Prisma may split a large createMany into several statements (PostgreSQL limits bind
+      // parameters per statement); the transaction keeps the import all-or-nothing anyway.
+      await prisma.$transaction(
+        async (tx) =&gt; {
+          await tx.vocabulary.createMany({
+            data: rows.map(({ id, ...row }) =&gt; ({ ...row, userId, ...(id !== null &amp;&amp; { id }) })),
+          });
+        },
+        { timeout: IMPORT_TRANSACTION_TIMEOUT_MS },</code></pre>
+  <div class="explain"><p>One <code>createMany</code> looks atomic, but Prisma may send it as several SQL statements. The explicit
+  <code>$transaction</code> makes “all or nothing” a guarantee instead of an accident.</p></div>
+</figure>
+
+<h3>Prove it with a round trip</h3>
+<figure class="code">
+  <figcaption><a href="../../Backend/tests/integration/backup.int.test.ts">Backend/tests/integration/backup.int.test.ts</a> · lines 160–178</figcaption>
+<pre><code class="language-ts">    it('restores words, ids, timestamps, statistics and images after a wipe', async () =&gt; {
+      await seed();
+      const before = await snapshot();
+      const backup = JSON.stringify((await exportBackup()).body);
+      // Wipe the account's words but keep the account (and its session) so the import can run.
+      await prisma.vocabulary.deleteMany({ where: { userId: user.id } });
+      context.clearImages();
+
+      const response = await importBackup(backup).expect(200);
+
+      expect((response.body as { data: ImportReport }).data).toEqual({
+        imported: 2,
+        duplicates: 0,
+        invalid: 0,
+        issues: [],
+      });
+      expect(await snapshot()).toEqual(before);
+      expect(context.storedImages()).toHaveLength(1);
+    });</code></pre>
+  <div class="explain"><p>Export → wipe → import → compare <em>everything</em>. This test answered a real question: would Prisma’s
+  <code>@updatedAt</code> overwrite the imported <code>updatedAt</code>? The snapshot comparison proves it does not. The cleanup
+  path has its own unit test, “removes the images it stored when the database insert fails”
+  (<a href="../../Backend/src/modules/backup/backup.service.test.ts">backup.service.test.ts</a> line 256).</p></div>
+</figure>
+
+<h2 id="mistakes">Common mistakes</h2>
+<table>
+  <tr><th>Symptom</th><th>Cause</th><th>Fix used in this project</th></tr>
+  <tr><td>The WebApp could not read the file name or the count</td><td>CORS hides non-standard response headers from scripts</td><td><code>exposedHeaders: ['Content-Disposition', 'X-Backup-Record-Count']</code></td></tr>
+  <tr><td>A missing count header would show “0 words exported”</td><td><code>Number(null)</code> is <code>0</code></td><td>Check for <code>null</code> first</td></tr>
+  <tr><td>Lint: “Irregular whitespace not allowed” in a regex</td><td>A literal (invisible) BOM character</td><td>Write it as <code>\uFEFF</code></td></tr>
+  <tr><td>A huge import could be partly written</td><td>Prisma may split a large <code>createMany</code></td><td>Wrap it in <code>$transaction</code></td></tr>
+  <tr><td>Would import keep the original <code>updatedAt</code>?</td><td><code>@updatedAt</code> might overwrite it</td><td>A round-trip test comparing full snapshots</td></tr>
+  <tr><td>Lint <code>unbound-method</code> on <code>expect(repository.insertMany)</code></td><td>Asserting on a method detaches it from <code>this</code></td><td>Standalone typed mocks: <code>vi.fn&lt;BackupRepository['insertMany']&gt;()</code></td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> Export a backup from Settings. Open it in an editor. Find <code>version</code>,
+      <code>exportedAt</code> and one record. How is the image stored?</li>
+    <li><span class="task-level">Easy</span> In DevTools → Network, click the export request. Find <code>Content-Disposition</code>
+      and <code>X-Backup-Record-Count</code> in the response headers.</li>
+    <li><span class="task-level">Medium</span> Change one word’s <code>correctCount</code> so the numbers no longer add up, and
+      import the file. Which issue is reported, for which record number? Was anything else imported?</li>
+    <li><span class="task-level">Medium</span> Import the same unmodified backup twice. Why is every record a duplicate the
+      second time? Which reason — <code>DUPLICATE_ID</code> or <code>DUPLICATE_WORD</code> — and why that one first?</li>
+    <li><span class="task-level">Challenge</span> In <code>backup.service.ts</code>, remove the <code>removeQuietly(savedKeys)</code> call.
+      Run <code>npm test</code> in <code>Backend</code>. Which test fails, and what would a user find in
+      <code>Backend/storage/images</code> after a failed import? Restore the line.</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>Why does the export read images inside the generator instead of before it?</summary>
+    <p>So only one image is in memory at a time. Each image is read when its record is about to be sent, and the
+    generator waits when the network is slow (backpressure).</p></details>
+  <details><summary>An image file is unreadable halfway through an export. What does the user get?</summary>
+    <p><code>pipeline</code> destroys the response, the connection closes, and the browser reports a failed download — never a
+    truncated file that looks complete.</p></details>
+  <details><summary>Why are there two validation levels instead of one?</summary>
+    <p>A broken file (not JSON, unknown version) makes every record meaningless, so everything is rejected. One bad
+    record says nothing about the others, so only it is skipped and reported.</p></details>
+  <details><summary>Why are images saved <em>before</em> the database transaction?</summary>
+    <p>Files cannot be rolled back by the database. Saving them first and deleting them on failure means no committed row
+    ever points to a missing file, and a failure leaves no stray files.</p></details>
+  <details><summary>Why is <code>Buffer.from(text, 'base64')</code> not enough to validate base64?</summary>
+    <p>It silently skips invalid characters, so a corrupted image would import as different bytes. The strict regex
+    rejects the record instead.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>Stream large responses with an async generator and <code>pipeline</code>: low memory, backpressure, clean failure.</li>
+    <li>Cross-origin scripts read only exposed headers; download with Blob + object URL, upload with <code>FormData</code>.</li>
+    <li>Validate untrusted files at file level and record level; decode strictly; report, never repair.</li>
+    <li>Version your formats; add fields as optional; upgrade old versions instead of rejecting them.</li>
+    <li>Across two stores: write files first, one transaction for rows, clean up on failure — and prove it with a round trip.</li>
+    <li>More detail: <a href="../phase-08-settings-and-backup.md">phase-08-settings-and-backup.md</a>.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

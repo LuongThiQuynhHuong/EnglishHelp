@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>16 · State, events and forms — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="16-react-state-and-events">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part C · Frontend: React WebApp · Lesson 16</p>
+  <h1>State, events and forms</h1>
+  <p class="meta"><span class="badge intermediate">Intermediate</span><span>⏱ about 60 minutes</span><span>Needs: Lesson 15</span></p>
+  <p class="lead">Props come from the parent. <strong>State</strong> is the component’s own memory: a value that can
+  change while the user works, such as the text in a search box. When state changes, React draws the component again.
+  This lesson covers state, events, inputs and forms — and the most useful habit in React: <em>don’t store what you
+  can compute</em>.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>How <code>useState</code> works and why a normal variable is not enough.</li>
+    <li>How to handle events (<code>onClick</code>, <code>onChange</code>) and build controlled inputs.</li>
+    <li>Why state must be updated immutably (copies, not changes in place).</li>
+    <li>How to derive values instead of storing them.</li>
+    <li>How to share state between components: “props down, events up”.</li>
+    <li>How the WebApp builds forms with Ant Design and validates them with the same Zod rules as the backend.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="usestate">1. <code>useState</code>: a component’s memory</h2>
+<p>A component function runs again on every render. A normal <code>let</code> variable inside it starts from scratch each
+time, and changing it does not tell React to redraw. <code>useState</code> fixes both: React keeps the value between
+renders, and calling the setter schedules a new render.</p>
+
+<div class="example">
+  <div class="example-title">Example — a counter</div>
+<pre><code class="language-tsx">import { useState } from 'react';
+
+function Counter() {
+  const [count, setCount] = useState(0);   // [current value, setter], starting at 0
+
+  return (
+    &lt;button onClick={() =&gt; setCount(count + 1)}&gt;
+      Clicked {count} times
+    &lt;/button&gt;
+  );
+}</code></pre>
+  <div class="explain">
+    <p>Click → <code>setCount(1)</code> → React calls <code>Counter()</code> again → this time <code>useState</code> returns
+    <code>1</code> → the button shows “Clicked 1 times”. You never touch the DOM yourself.</p>
+  </div>
+</div>
+
+<div class="analogy">
+  A whiteboard next to a printer. Each render prints a fresh page from what is on the whiteboard. Writing on the printed
+  page (a normal variable) changes nothing next time. Writing on the whiteboard (the setter) changes the next print —
+  and the setter also presses “print” for you.
+</div>
+
+<h3>Two details that surprise beginners</h3>
+<ul>
+  <li><strong>The new value is visible on the next render, not on the next line.</strong> After
+    <code>setCount(count + 1)</code>, <code>count</code> still holds the old value until the function runs again.</li>
+  <li><strong>Use the updater form when the new value depends on the old one:</strong>
+    <code>setCount((previous) =&gt; previous + 1)</code>. React passes the latest value, even if several updates happen together.</li>
+  <li><strong>Lazy initial value:</strong> <code>useState(() =&gt; expensive())</code> runs the function only on the first
+    render. The search page uses this to read the URL once (below).</li>
+</ul>
+
+<h2 id="events">2. Events and controlled inputs</h2>
+<p>Event props start with <code>on</code> and take a <strong>function</strong>. React calls it with an event object when
+the event happens.</p>
+
+<div class="compare">
+  <div class="bad"><div class="label">Calls it immediately, during render</div>
+<pre><code class="language-tsx">&lt;button onClick={save()}&gt;Save&lt;/button&gt;</code></pre></div>
+  <div class="good"><div class="label">Passes a function to call later</div>
+<pre><code class="language-tsx">&lt;button onClick={save}&gt;Save&lt;/button&gt;
+&lt;button onClick={() =&gt; save(word)}&gt;Save&lt;/button&gt;</code></pre></div>
+</div>
+
+<p>A <strong>controlled input</strong> takes its value from state and reports every keystroke back through
+<code>onChange</code>. React state is then the single source of truth for what the box shows.</p>
+
+<div class="example">
+  <div class="example-title">Example — a controlled text box</div>
+<pre><code class="language-tsx">function NameBox() {
+  const [name, setName] = useState('');
+  return (
+    &lt;&gt;
+      &lt;input value={name} onChange={(event) =&gt; setName(event.target.value)} /&gt;
+      &lt;p&gt;{name === '' ? 'Type your name' : `Hello, ${name}`}&lt;/p&gt;
+    &lt;/&gt;
+  );
+}</code></pre>
+</div>
+
+<h3>In this project: the search box</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/search/pages/SearchPage.tsx">WebApp/src/features/search/pages/SearchPage.tsx</a> · lines 32–36 and 148–159</figcaption>
+<pre><code class="language-tsx">export function SearchPage() {
+  const { t } = useTranslation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [input, setInput] = useState(() =&gt; searchParams.get(QUERY_PARAM) ?? '');
+  const term = useDebouncedValue(input.trim(), SEARCH_DEBOUNCE_MS);
+  ...
+        &lt;Input.Search
+          aria-label={t('search.label')}
+          placeholder={t('search.placeholder')}
+          value={input}
+          onChange={(event) =&gt; {
+            setInput(event.target.value);
+          }}
+          maxLength={SEARCH_QUERY_MAX_LENGTH}
+          allowClear
+          autoFocus
+          size="large"
+        /&gt;</code></pre>
+  <div class="explain">
+    <p><code>input</code> is what the user typed, starting from <code>?q=…</code> in the URL (lazy initial value, read once).
+    <code>Input.Search</code> is Ant Design’s text box; it is controlled exactly like the plain <code>&lt;input&gt;</code> above.
+    <code>term</code> is the <em>settled</em> search text: it only changes when typing pauses for 300 ms. That comes from a
+    custom hook — see section 6.</p>
+  </div>
+</figure>
+
+<h2 id="immutable">3. Update state immutably</h2>
+<p>React decides whether to redraw by comparing the <em>old</em> and <em>new</em> value with <code>Object.is</code>. If you
+change an object or array in place and pass the same object back, React sees “same object” and may skip the render.
+So for objects and arrays, always build a <strong>new</strong> one.</p>
+
+<div class="compare">
+  <div class="bad"><div class="label">Mutates: same array, React may not notice</div>
+<pre><code class="language-tsx">words.push('kiwi');
+setWords(words);
+
+answers[id] = 'apple';
+setAnswers(answers);</code></pre></div>
+  <div class="good"><div class="label">Copies: a new array/object</div>
+<pre><code class="language-tsx">setWords([...words, 'kiwi']);
+setWords(words.filter((w) =&gt; w !== 'kiwi'));
+
+setAnswers({ ...answers, [id]: 'apple' });</code></pre></div>
+</div>
+
+<h3>In this project: the review answers</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/state/reviewSessionReducer.ts">WebApp/src/features/review/state/reviewSessionReducer.ts</a> · lines 98–111 and 131–133</figcaption>
+<pre><code class="language-ts">function editSession(session: ActiveSession, action: EditAction): ActiveSession {
+  switch (action.type) {
+    case 'answer': {
+      // Typing something turns a skipped question into an answered one.
+      const skipped =
+        action.value.trim() === ''
+          ? session.skipped
+          : withoutKey(session.skipped, action.vocabularyId);
+      return {
+        ...session,
+        answers: { ...session.answers, [action.vocabularyId]: action.value },
+        skipped,
+      };
+    }
+...
+function withoutKey&lt;T&gt;(record: Readonly&lt;Record&lt;string, T&gt;&gt;, key: string): Record&lt;string, T&gt; {
+  return Object.fromEntries(Object.entries(record).filter(([entryKey]) =&gt; entryKey !== key));
+}</code></pre>
+  <div class="explain">
+    <p>Every change returns a new session object with a new <code>answers</code> object. Removing a key is done by
+    building a new object without it (<code>withoutKey</code>), not with <code>delete</code> — the project’s lint even
+    forbids <code>delete obj[key]</code>. This code is a <em>reducer</em>; Lesson 21 explains it in full.</p>
+  </div>
+</figure>
+
+<h2 id="derived">4. Derive, don’t store</h2>
+<p>If a value can be computed from props or state you already have, <strong>compute it during render</strong>. A second
+piece of state that copies or summarises the first will sooner or later disagree with it.</p>
+
+<div class="compare">
+  <div class="bad"><div class="label">Two states that must be kept in sync</div>
+<pre><code class="language-tsx">const [items, setItems] = useState(list);
+const [count, setCount] = useState(list.length);
+// every setItems must remember setCount…</code></pre></div>
+  <div class="good"><div class="label">One state, the rest computed</div>
+<pre><code class="language-tsx">const [items, setItems] = useState(list);
+const count = items.length;</code></pre></div>
+</div>
+
+<h3>In this project: three derived values</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/pages/ReviewSetupPage.tsx">WebApp/src/features/review/pages/ReviewSetupPage.tsx</a> · lines 105–120</figcaption>
+<pre><code class="language-tsx">  const [mode, setMode] = useState&lt;ReviewMode&gt;(initialMode);
+  const [groupIndex, setGroupIndex] = useState(1);
+  const max = maxQuantity(mode === 'group' ? 0 : availableFor(options, mode));
+  const [quantity, setQuantity] = useState&lt;number | null&gt;(defaultQuantity(max));
+
+  const changeMode = (next: ReviewMode) =&gt; {
+    setMode(next);
+    if (next !== 'group') setQuantity(defaultQuantity(maxQuantity(availableFor(options, next))));
+  };
+
+  const request: SelectionRequest | undefined =
+    mode === 'group'
+      ? { mode, groupIndex }
+      : isValidQuantity(quantity, max)
+        ? { mode, quantity }
+        : undefined;</code></pre>
+  <div class="explain">
+    <p>Only three things are state: <code>mode</code>, <code>groupIndex</code> and <code>quantity</code> (what the user chose).
+    <code>max</code> and <code>request</code> are computed on every render. “Is the Start button enabled?” is simply
+    <code>request === undefined</code> — there is no <code>isValid</code> state that could drift.</p>
+  </div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/search/pages/SearchPage.tsx">WebApp/src/features/search/pages/SearchPage.tsx</a> · lines 49–54</figcaption>
+<pre><code class="language-tsx">  // The page belongs to a term: a new term starts again at page 1 (derived, no effect needed).
+  const [pageState, setPageState] = useState({ term, page: 1 });
+  const page = pageState.term === term ? pageState.page : 1;
+  const setPage = (nextPage: number) =&gt; {
+    setPageState({ term, page: nextPage });
+  };</code></pre>
+  <div class="explain">
+    <p>A clever one. The page number is stored <em>together with the term it belongs to</em>. When the term changes, the
+    stored page no longer matches, so <code>page</code> is computed as 1. No effect “reset page when term changes” is
+    needed (Lesson 17 explains why such effects are a smell).</p>
+  </div>
+</figure>
+
+<p>Derived values can also be whole pieces of UI. <code>HighlightedText</code> stores nothing: it splits the text with a
+pure function and draws the parts that match in <code>&lt;mark&gt;</code>.</p>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/shared/components/HighlightedText.tsx">WebApp/src/shared/components/HighlightedText.tsx</a> · lines 10–28</figcaption>
+<pre><code class="language-tsx">export function HighlightedText({ text, query }: HighlightedTextProps) {
+  return (
+    &lt;&gt;
+      {splitHighlights(text, query).map((segment, index) =&gt;
+        segment.match ? (
+          &lt;mark
+            // Segments never reorder, so the index is a stable key here.
+            key={index}
+            style={{ background: colors.primarySubtle, color: colors.text, padding: 0 }}
+          &gt;
+            {segment.text}
+          &lt;/mark&gt;
+        ) : (
+          &lt;span key={index}&gt;{segment.text}&lt;/span&gt;
+        ),
+      )}
+    &lt;/&gt;
+  );
+}</code></pre>
+  <div class="explain">
+    <p>The logic lives in <a href="../../WebApp/src/shared/utils/highlight.ts">highlight.ts</a> (<code>splitHighlights("Apple pie", "p")</code>
+    → <code>A</code>, <mark>pp</mark>… segments). A plain function is easy to unit test; the component only draws.</p>
+  </div>
+</figure>
+
+<h2 id="lifting">5. Sharing state: props down, events up</h2>
+<p>Two sibling components cannot read each other’s state. When they need the same value, move (“lift”) the state to
+their nearest common parent. The parent passes the value <strong>down</strong> as a prop and a callback that the child
+calls to send changes <strong>up</strong>.</p>
+
+<pre class="diagram">
+                 SetupForm            owns: mode, quantity
+              ┌──────┴──────────┐
+   value=mode │  ▲ onChange     │ value=quantity, max  ▲ onChange
+              ▼  │              ▼                      │
+          ModePicker                    QuantityPicker
+       (shows, never stores)          (shows, never stores)
+</pre>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/review/components/QuantityPicker.tsx">WebApp/src/features/review/components/QuantityPicker.tsx</a> · lines 10–25 and 47–59</figcaption>
+<pre><code class="language-tsx">interface QuantityPickerProps {
+  value: number | null;
+  /** Largest allowed quantity: min(eligible words, session maximum). */
+  max: number;
+  onChange: (value: number | null) =&gt; void;
+}
+...
+export function QuantityPicker({ value, max, onChange }: QuantityPickerProps) {
+  const { t } = useTranslation();
+  const labelId = useId();
+  const errorId = useId();
+  const invalid = !isValidQuantity(value, max);
+...
+        &lt;InputNumber
+          ...
+          min={1}
+          max={max}
+          precision={0}
+          value={value}
+          status={invalid ? 'error' : undefined}
+          onChange={(next) =&gt; {
+            onChange(next);
+          }}</code></pre>
+  <div class="explain">
+    <p>No <code>useState</code> here at all. The picker shows <code>value</code> and reports changes with
+    <code>onChange</code>. It even derives <code>invalid</code> instead of storing it. The parent wires it up with one line:
+    <code>&lt;QuantityPicker value={quantity} max={max} onChange={setQuantity} /&gt;</code>
+    (<a href="../../WebApp/src/features/review/pages/ReviewSetupPage.tsx">ReviewSetupPage.tsx</a> line 148).
+    <a href="../../WebApp/src/features/review/components/ModePicker.tsx">ModePicker.tsx</a> follows the same pattern.</p>
+  </div>
+</figure>
+
+<div class="callout tip">
+  <span class="callout-title">Naming convention</span>
+  A child that edits a value takes <code>value</code> + <code>onChange</code>, like built-in inputs. Callbacks are named
+  <code>onSomething</code> (<code>onSelect</code>, <code>onRetry</code>, <code>onCancel</code>). Anyone who knows
+  <code>&lt;input&gt;</code> can use your component without reading it.
+</div>
+
+<h2 id="custom-hook">6. A first custom hook: <code>useDebouncedValue</code></h2>
+<p>A <strong>custom hook</strong> is a function whose name starts with <code>use</code> and that calls other hooks. It
+packages a piece of stateful logic so any component can reuse it. The search page uses one so that typing
+“environment” sends one request instead of eleven.</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/shared/hooks/useDebouncedValue.ts">WebApp/src/shared/hooks/useDebouncedValue.ts</a> · lines 1–20</figcaption>
+<pre><code class="language-ts">import { useEffect, useState } from 'react';
+
+/**
+ * Returns `value` only after it has stopped changing for `delayMs`.
+ * Used by search so typing "environment" sends one request, not eleven.
+ */
+export function useDebouncedValue&lt;T&gt;(value: T, delayMs: number): T {
+  const [debounced, setDebounced] = useState(value);
+
+  useEffect(() =&gt; {
+    const timer = setTimeout(() =&gt; {
+      setDebounced(value);
+    }, delayMs);
+    return () =&gt; {
+      clearTimeout(timer);
+    };
+  }, [value, delayMs]);
+
+  return debounced;
+}</code></pre>
+  <div class="explain">
+    <p>It keeps its own state (<code>debounced</code>) and starts a timer whenever <code>value</code> changes. Each new
+    keystroke cancels the previous timer, so only the last value “gets through”. <code>useEffect</code> and the cleanup
+    function are the topic of Lesson 17; for now, notice how simple the call site is:
+    <code>const term = useDebouncedValue(input.trim(), SEARCH_DEBOUNCE_MS);</code></p>
+  </div>
+</figure>
+
+<h2 id="forms">7. Forms with Ant Design and Zod</h2>
+<p>For a form with several fields you could write one <code>useState</code> per field plus validation by hand. The
+WebApp uses Ant Design’s <code>Form</code> instead: it keeps the field values itself and runs a list of
+<code>rules</code> for each field. The rules come from a <strong>Zod schema</strong> (Lesson 10) that mirrors the
+backend’s rules.</p>
+
+<pre class="diagram">
+vocabularySchema.ts  (word: trim, 1..max)  ──► zodRule(shape.word) ──► &lt;Form.Item rules={[…]}&gt;
+                                                                        shows "Required" in en / vi
+Backend vocabulary.schemas.ts (same rules) ──► 400 VALIDATION_FAILED ──► same translated text under the field
+</pre>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/vocabulary/vocabularySchema.ts">WebApp/src/features/vocabulary/vocabularySchema.ts</a> · lines 5–19</figcaption>
+<pre><code class="language-ts">/**
+ * Client-side mirror of the backend create/update rules (text fields and word class
+ * required, IPA optional; trimmed and length-limited). It only gives instant feedback; the
+ * backend re-validates.
+ */
+export const vocabularyFormSchema = z.object({
+  word: z.string().trim().min(1).max(VOCABULARY_LIMITS.wordMax),
+  vietnameseMeaning: z.string().trim().min(1).max(VOCABULARY_LIMITS.vietnameseMeaningMax),
+  englishMeaning: z.string().trim().min(1).max(VOCABULARY_LIMITS.englishMeaningMax),
+  // The string step makes an unselected Select (undefined/null) report `invalid_type`, which
+  // translates to "required"; a bare enum would report `invalid_value` ("not valid").
+  wordClass: z.string().pipe(z.enum(WORD_CLASSES)),
+  // nullish: the edit form is pre-filled with the API's `null` for a word without IPA.
+  ipa: z.string().trim().max(VOCABULARY_LIMITS.ipaMax).nullish(),
+});</code></pre>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/shared/forms/zodRule.ts">WebApp/src/shared/forms/zodRule.ts</a> · lines 12–29</figcaption>
+<pre><code class="language-ts">export function zodRule(schema: z.ZodType): Rule {
+  return {
+    validator: async (_rule, value: unknown) =&gt; {
+      const result = await schema.safeParseAsync(value);
+      if (!result.success) {
+        const [issue] = result.error.issues;
+        throw new Error(
+          issue === undefined
+            ? translateValidationIssue({ code: 'custom' })
+            : translateValidationIssue({
+                code: issue.code,
+                params: issue as unknown as Record&lt;string, unknown&gt;,
+              }),
+        );
+      }
+    },
+  };
+}</code></pre>
+  <div class="explain">
+    <p>An adapter: antd wants a <code>validator</code> that throws an <code>Error</code> with the message; Zod gives an
+    issue code such as <code>too_big</code>. <code>translateValidationIssue</code> turns the code into a translated
+    sentence — the <em>same</em> function used for server-side errors, so both look identical.</p>
+  </div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/vocabulary/components/VocabularyForm.tsx">WebApp/src/features/vocabulary/components/VocabularyForm.tsx</a> · lines 46–61 and 116–121</figcaption>
+<pre><code class="language-tsx">  return (
+    &lt;Card&gt;
+      &lt;Form&lt;VocabularyFormValues&gt; {...formProps} layout="vertical"&gt;
+        &lt;Form.Item
+          name="word"
+          label={t('vocabulary.fields.word')}
+          rules={[zodRule(shape.word)]}
+          required
+        &gt;
+          &lt;Input
+            autoFocus
+            maxLength={VOCABULARY_LIMITS.wordMax}
+            showCount
+            placeholder={t('vocabulary.placeholders.word')}
+          /&gt;
+        &lt;/Form.Item&gt;
+        ...
+        &lt;Flex gap={spacing.xs} wrap&gt;
+          &lt;Button {...saveButtonProps} type="primary" htmlType="submit"&gt;
+            {t('common.save')}
+          &lt;/Button&gt;
+          &lt;Button onClick={onCancel}&gt;{t('common.cancel')}&lt;/Button&gt;
+        &lt;/Flex&gt;</code></pre>
+  <div class="explain">
+    <p><code>name="word"</code> connects the <code>Input</code> inside to the form’s value <code>word</code>: the
+    <code>Form.Item</code> makes the input controlled for you. <code>{...formProps}</code> spreads in everything Refine’s
+    <code>useForm</code> prepared (submit handler, initial values, server errors) — see Lesson 20. The form is
+    <em>presentational</em>: loading and saving happen in the create and edit pages, so one form serves both.</p>
+  </div>
+</figure>
+
+<div class="callout note">
+  <span class="callout-title">The client checks are a courtesy, not a guarantee</span>
+  Anyone can send a request without your form. The backend validates everything again and stays the authority
+  (Lesson 10). The client copy exists only for instant feedback.
+</div>
+
+<h2 id="mistakes">Common mistakes</h2>
+<table>
+  <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+  <tr><td><code>onClick={save()}</code></td><td><code>save</code> runs during every render (often an infinite loop if it sets state)</td><td><code>onClick={save}</code> or <code>onClick={() =&gt; save(x)}</code></td></tr>
+  <tr><td>Reading state right after setting it</td><td><code>console.log(count)</code> shows the old value</td><td>Use the new value you computed, or the updater form</td></tr>
+  <tr><td>Mutating an object or array in state</td><td>The screen does not update, or updates late</td><td>Spread into a new object/array; remove keys with a filter, as <code>withoutKey</code> does</td></tr>
+  <tr><td>Storing a value you could compute</td><td>The two states drift apart (e.g. the page number of an old search term)</td><td>Compute during render (<code>request</code>, <code>page</code> above)</td></tr>
+  <tr><td><code>value={undefined}</code> then a string</td><td>React warns that an input changed from uncontrolled to controlled</td><td>Start with <code>''</code>, as the search box does with <code>?? ''</code></td></tr>
+  <tr><td>A Zod <code>enum</code> directly on a Select</td><td>An empty Select said “not valid” instead of “required” (found in this project)</td><td><code>z.string().pipe(z.enum(...))</code> — see the comment in <code>vocabularySchema.ts</code></td></tr>
+  <tr><td>Zod 3 style <code>{ message: '…' }</code></td><td>Lint reports the option as deprecated (Phase 2)</td><td>Zod 4 uses <code>{ error: … }</code></td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> Paste the <code>Counter</code> from section 1 into a scratch page and change it so clicking
+      <em>twice quickly</em> in code — <code>setCount(count + 1); setCount(count + 1);</code> — adds only 1. Then fix it with the updater form so it adds 2.</li>
+    <li><span class="task-level">Easy</span> Open the Add word page and leave <em>Word</em> empty, then type 300 characters. Which two messages
+      appear, and which Zod rule produces each?</li>
+    <li><span class="task-level">Medium</span> In <a href="../../WebApp/src/config/constants.ts">WebApp/src/config/constants.ts</a>, change
+      <code>SEARCH_DEBOUNCE_MS</code> from <code>300</code> to <code>2000</code> (temporarily). Type a word with DevTools → Network open. How many requests are sent, and when? Undo the change.</li>
+    <li><span class="task-level">Medium</span> In <code>ReviewSetupPage.tsx</code>, find every value that is <em>computed</em> (not state) in
+      <code>SetupForm</code>. Why would a separate <code>const [canStart, setCanStart] = useState(false)</code> be worse?</li>
+    <li><span class="task-level">Challenge</span> Write a <code>Toggle</code> component with props <code>value: boolean</code> and
+      <code>onChange: (next: boolean) =&gt; void</code>, then a parent that shows “On/Off” text next to it. Who owns the state?</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>Why does changing a normal <code>let</code> variable inside a component not update the screen?</summary>
+    <p>The variable is recreated on every render, and changing it does not tell React to render again. State is kept by
+    React between renders, and its setter schedules a render.</p></details>
+  <details><summary>What is wrong with <code>answers[id] = text; setAnswers(answers);</code>?</summary>
+    <p>It mutates the existing object and passes the same object back. React compares by identity, sees no change, and
+    may skip the render. Use <code>setAnswers({ ...answers, [id]: text })</code>.</p></details>
+  <details><summary>What does “props down, events up” mean in <code>QuantityPicker</code>?</summary>
+    <p>The parent passes the current <code>value</code> and <code>max</code> down as props; the picker calls
+    <code>onChange(next)</code> to send the user’s choice up. The parent owns the state.</p></details>
+  <details><summary>How does the search page go back to page 1 when the term changes, without any effect?</summary>
+    <p>It stores the page together with its term and computes <code>page</code> as 1 whenever the stored term differs
+    from the current one.</p></details>
+  <details><summary>If the WebApp already validates the form, why does the backend validate again?</summary>
+    <p>Requests can come from anywhere (another client, curl, a bug). Client validation is only for quick feedback; the
+    backend is the authority.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li><code>useState</code> gives a component memory; the setter triggers a new render where the new value is visible.</li>
+    <li>Event props take functions. Controlled inputs: <code>value</code> from state, <code>onChange</code> writes it back.</li>
+    <li>Never mutate state; create new objects and arrays.</li>
+    <li>Store the minimum; compute everything else during render.</li>
+    <li>Shared state lives in the common parent; children get <code>value</code> + <code>onChange</code>.</li>
+    <li>Forms use Ant Design <code>Form.Item</code> with rules generated from Zod schemas that mirror the backend.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

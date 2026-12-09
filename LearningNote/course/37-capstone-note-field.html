@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>37 · Capstone: add a field through every layer — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="37-capstone-note-field">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part F · Mastery · Lesson 37</p>
+  <h1>Capstone: add a field through every layer</h1>
+  <p class="meta"><span class="badge advanced">Advanced</span><span>⏱ about 2 hours (or a weekend, with the stretch goals)</span><span>Uses everything from Lessons 01–36</span></p>
+  <p class="lead">Time to build. You will add an optional personal <strong>note</strong> (up to 500 characters) to every
+  word: “I always confuse this with <em>borrow</em>”, “heard it in a podcast”. It sounds small, but it touches the database,
+  the API, validation, tests, the WebApp, translations, the backup format and the MobileApp. When it works end to end, you
+  have done real full-stack work.</p>
+</header>
+
+<section class="goals">
+  <h2>You will practise</h2>
+  <ul>
+    <li>Planning a change across three independent projects that share only a REST API.</li>
+    <li>A safe migration on a table with existing rows (Lesson 30).</li>
+    <li>Test-first development: watch a test fail, then make it pass (Lesson 14).</li>
+    <li>Optional-field semantics for create, PATCH and import (Lessons 10, 29, 30).</li>
+    <li>Forms, i18n in two languages, and a detail page in React and React Native (Lessons 16, 22, 31).</li>
+    <li>The full definition of done, plus documentation (Lesson 30).</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<div class="callout note">
+  <span class="callout-title">How to use this lesson</span>
+  <p>Each step shows the <strong>real code you will change</strong> today, with its file and lines. Try the step yourself
+  first. Only then open the <em>hint</em>, and only then the <em>solution</em>. Line numbers are from the current code; if a
+  line moved, search the file for the name shown.</p>
+  <p>Work on a separate branch so the practice never mixes with real work. You can throw the branch away at the end.</p>
+</div>
+
+<h2 id="plan">1. Plan the change</h2>
+<p>Professionals map a change before writing it. Here is every place a word’s field travels. Each row is one step below.</p>
+<pre class="diagram">
+ Backend                                        WebApp                         MobileApp
+ ───────                                        ──────                         ─────────
+ schema.prisma + migration  (step 2)            config/constants.ts (step 6)   config/constants.ts (step 8)
+ config/constants.ts        (step 2)            features/vocabulary/types.ts   features/vocabulary/types.ts
+ *.schemas.test.ts + int    (step 3, tests!)    vocabularySchema.ts            vocabularySchema.ts
+ vocabulary.schemas.ts      (step 4)            VocabularyForm.tsx             VocabularyForm.tsx (+ FIELDS)
+ vocabulary.mapper.ts       (step 5)            VocabularyShowPage.tsx         VocabularyEditScreen.tsx
+ backup: export + schema    (step 7)            i18n en + vi                   VocabularyDetailScreen.tsx
+                                                                               i18n en + vi
+ docs: AI/Features/*.md + learning notes (step 9) · every check (step 10)
+</pre>
+
+<p>Start a branch:</p>
+<pre><code class="language-bash">git switch -c practice/note-field</code></pre>
+
+<details class="hint"><summary>Hint: why does the backend come first?</summary>
+  <p>The API is the only contract between the three projects. If the WebApp sent <code>note</code> before the backend knew
+  it, Zod would silently strip the unknown key (<code>z.object</code> strips unknown keys by default — see the comment at the top of
+  <code>vocabulary.schemas.ts</code>). Build from the bottom up: database → API → clients.</p>
+</details>
+
+<h2 id="database">2. Database: a nullable column, and its limit</h2>
+<p>The current model, near the fields you will copy:</p>
+<figure class="code">
+  <figcaption><a href="../../Backend/prisma/schema.prisma">Backend/prisma/schema.prisma</a> · lines 68–74</figcaption>
+<pre><code class="language-prisma">  /// One of WORD_CLASSES (config/constants.ts). Nullable only so rows created before the column
+  /// existed survive; the API requires it on create.
+  wordClass         String?   @map("word_class") @db.VarChar(20)
+  /// International Phonetic Alphabet transcription, e.g. "/ˈæp.əl/". Optional free text.
+  ipa               String?   @db.VarChar(100)
+  /// Storage key of the image ("&lt;uuid&gt;.&lt;ext&gt;"); the API exposes a URL instead.
+  imageKey          String?   @map("image_key") @db.VarChar(255)</code></pre>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/config/constants.ts">Backend/src/config/constants.ts</a> · lines 21–28</figcaption>
+<pre><code class="language-ts">/** Vocabulary text limits (characters, after trimming). Match the varchar sizes in schema.prisma. */
+export const VOCABULARY_LIMITS = {
+  wordMax: 100,
+  vietnameseMeaningMax: 500,
+  englishMeaningMax: 1000,
+  wordClassMax: 20,
+  ipaMax: 100,
+} as const;</code></pre>
+</figure>
+
+<p><strong>Your task:</strong> add a nullable <code>note</code> column of at most 500 characters, add <code>noteMax: 500</code> to the limits,
+then create and apply the migration (PostgreSQL must be running: <code>npm run db:up</code>).</p>
+
+<details class="hint"><summary>Hint</summary>
+  <p>Should the column be <code>String</code> or <code>String?</code>? Think about the rows that already exist (Lesson 30). The comment on
+  <code>VOCABULARY_LIMITS</code> says the limits must match the varchar sizes.</p>
+</details>
+<details class="hint"><summary>Solution</summary>
+<pre><code class="language-prisma">  ipa               String?   @db.VarChar(100)
+  /// A personal note about the word. Optional free text.
+  note              String?   @db.VarChar(500)</code></pre>
+<pre><code class="language-ts">  ipaMax: 100,
+  noteMax: 500,
+} as const;</code></pre>
+<pre><code class="language-bash">cd Backend
+npm run db:migrate -- --name add_note    # prisma migrate dev, then prisma generate</code></pre>
+  <p>Open the new <code>prisma/migrations/*_add_note/migration.sql</code>. It should be a single
+  <code>ALTER TABLE "vocabularies" ADD COLUMN "note" VARCHAR(500);</code> — no <code>NOT NULL</code>, so existing rows stay valid.</p>
+</details>
+
+<h2 id="tests-first">3. Tests first</h2>
+<p>Write the tests <em>before</em> the code, run them, and watch them fail. A test you never saw fail proves nothing
+(Lesson 36). Model them on the IPA tests that already exist:</p>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/vocabulary/vocabulary.schemas.test.ts">Backend/src/modules/vocabulary/vocabulary.schemas.test.ts</a> · lines 115–123</figcaption>
+<pre><code class="language-ts">  it('sets ipa, and clears it with a blank or null value', () =&gt; {
+    expect(updateVocabularyBodySchema.parse({ ipa: ' /bæŋk/ ' })).toEqual({ ipa: '/bæŋk/' });
+    expect(updateVocabularyBodySchema.parse({ ipa: '' })).toEqual({ ipa: null });
+    expect(updateVocabularyBodySchema.parse({ ipa: null })).toEqual({ ipa: null });
+  });
+
+  it('leaves ipa out of the result when it is not sent, so it is not cleared', () =&gt; {
+    expect(updateVocabularyBodySchema.parse({ word: 'pear' })).not.toHaveProperty('ipa');
+  });</code></pre>
+</figure>
+<figure class="code">
+  <figcaption><a href="../../Backend/tests/integration/vocabulary.int.test.ts">Backend/tests/integration/vocabulary.int.test.ts</a> · lines 128–134</figcaption>
+<pre><code class="language-ts">    it('stores a blank IPA as null', async () =&gt; {
+      const created = await create({ ...apple, ipa: '   ' });
+
+      expect(created.ipa).toBeNull();
+      const stored = await prisma.vocabulary.findUniqueOrThrow({ where: { id: created.id } });
+      expect(stored.ipa).toBeNull();
+    });</code></pre>
+</figure>
+
+<p><strong>Your task:</strong> list the cases first, then write one test per case. Take the expected values from the
+requirement (“optional, trimmed, max 500, blank means none”), not from code you have not written yet.</p>
+
+<details class="hint"><summary>Hint: the cases</summary>
+  <ul>
+    <li>Create: a note is trimmed; a blank or missing note becomes <code>null</code>; 500 characters pass, 501 fail.</li>
+    <li>Update: a note is set; <code>""</code> and <code>null</code> clear it; an absent note stays absent (is not cleared).</li>
+    <li>Integration: the note is stored and returned; a PATCH of another field keeps it; <code>{ "note": "" }</code> clears it.</li>
+  </ul>
+</details>
+<details class="hint"><summary>Solution (examples)</summary>
+<pre><code class="language-ts">// vocabulary.schemas.test.ts — inside describe('createVocabularyBodySchema')
+it('trims a note, and treats a blank or missing note as none (null)', () =&gt; {
+  expect(createVocabularyBodySchema.parse({ ...valid, note: '  heard it in a podcast ' }).note)
+    .toBe('heard it in a podcast');
+  expect(createVocabularyBodySchema.parse({ ...valid, note: '   ' }).note).toBeNull();
+  expect(createVocabularyBodySchema.parse(valid).note).toBeNull();
+});
+
+it('limits a note to 500 characters', () =&gt; {
+  expect(createVocabularyBodySchema.safeParse({ ...valid, note: 'a'.repeat(500) }).success).toBe(true);
+  expect(createVocabularyBodySchema.safeParse({ ...valid, note: 'a'.repeat(501) }).success).toBe(false);
+});
+
+// inside describe('updateVocabularyBodySchema')
+it('leaves note out of the result when it is not sent, so it is not cleared', () =&gt; {
+  expect(updateVocabularyBodySchema.parse({ word: 'pear' })).not.toHaveProperty('note');
+  expect(updateVocabularyBodySchema.parse({ note: '' })).toEqual({ note: null });
+});
+
+// vocabulary.int.test.ts — next to the IPA tests
+it('keeps the note when another field changes, and clears it with a blank value', async () =&gt; {
+  const created = await create({ ...apple, note: 'an apple a day' });
+  const patch = (body: Record&lt;string, unknown&gt;) =&gt;
+    user.agent.patch(`/api/v1/vocabularies/${created.id}`).send(body).expect(200);
+
+  const renamed = (await patch({ englishMeaning: 'a fruit' })).body as { data: VocabularyBody };
+  const cleared = (await patch({ note: '' })).body as { data: VocabularyBody };
+
+  expect(renamed.data.note).toBe('an apple a day');
+  expect(cleared.data.note).toBeNull();
+});</code></pre>
+  <p>Run them: <code>npx vitest run src/modules/vocabulary/vocabulary.schemas.test.ts</code> (from PowerShell, Lesson 36). They must
+  fail now. TypeScript will also complain that <code>note</code> does not exist on <code>VocabularyBody</code> — add it to that test type.</p>
+</details>
+
+<h2 id="api">4. API validation: create and PATCH</h2>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/vocabulary/vocabulary.schemas.ts">Backend/src/modules/vocabulary/vocabulary.schemas.ts</a> · lines 26–57</figcaption>
+<pre><code class="language-ts">/**
+ * IPA is optional. A blank value means "none" and is stored as null, so PATCH `{ "ipa": "" }`
+ * (or null) clears it.
+ */
+export const ipa = z
+  .string()
+  .trim()
+  .max(VOCABULARY_LIMITS.ipaMax)
+  .nullish()
+  .transform((value) =&gt; (value === undefined || value === null || value === '' ? null : value));
+
+export const vocabularyIdParamsSchema = z.object({ id: z.uuid() });
+
+export const createVocabularyBodySchema = z.object({ ...vocabularyTextFields, wordClass, ipa });
+
+export const updateVocabularyBodySchema = z
+  .object({
+    ...vocabularyTextFields,
+    wordClass,
+    // Unlike create, an absent `ipa` must stay absent (not become null) or PATCH would clear it.
+    ipa: z
+      .string()
+      .trim()
+      .max(VOCABULARY_LIMITS.ipaMax)
+      .nullable()
+      .transform((value) =&gt; (value === '' ? null : value)),
+  })
+  .partial()
+  // `partial()` omits absent keys from the output (JSON cannot carry `undefined`).
+  .refine((value) =&gt; Object.keys(value).length &gt; 0, {
+    error: 'Provide at least one of: word, vietnameseMeaning, englishMeaning, wordClass, ipa',
+  });</code></pre>
+</figure>
+
+<p><strong>Your task:</strong> add <code>note</code> to both schemas with the same semantics as <code>ipa</code>. Export the create-side rule
+(you will reuse it for backup import in step 7).</p>
+
+<details class="hint"><summary>Hint</summary>
+  <p>Two rules, like IPA: the create rule uses <code>.nullish()</code> and turns absent/blank into <code>null</code>; the update rule uses
+  <code>.nullable()</code> so that “absent” stays absent after <code>.partial()</code>. Update the <code>refine</code> message too.</p>
+</details>
+<details class="hint"><summary>Solution</summary>
+<pre><code class="language-ts">/** A personal note is optional. Blank means "none" (null), so PATCH `{ "note": "" }` clears it. */
+export const note = z
+  .string()
+  .trim()
+  .max(VOCABULARY_LIMITS.noteMax)
+  .nullish()
+  .transform((value) =&gt; (value === undefined || value === null || value === '' ? null : value));
+
+export const createVocabularyBodySchema = z.object({ ...vocabularyTextFields, wordClass, ipa, note });
+
+export const updateVocabularyBodySchema = z
+  .object({
+    ...vocabularyTextFields,
+    wordClass,
+    ipa: /* unchanged */,
+    // Like ipa: an absent note must stay absent, or PATCH would clear it.
+    note: z
+      .string()
+      .trim()
+      .max(VOCABULARY_LIMITS.noteMax)
+      .nullable()
+      .transform((value) =&gt; (value === '' ? null : value)),
+  })
+  .partial()
+  .refine((value) =&gt; Object.keys(value).length &gt; 0, {
+    error: 'Provide at least one of: word, vietnameseMeaning, englishMeaning, wordClass, ipa, note',
+  });</code></pre>
+</details>
+
+<h2 id="mapper">5. Repository and mapper: the response shape</h2>
+<p>Good news first: the repository needs <strong>no change</strong>. It spreads the validated input straight into Prisma, so a
+field accepted by the schema is saved automatically:</p>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/vocabulary/vocabulary.repository.ts">Backend/src/modules/vocabulary/vocabulary.repository.ts</a> · lines 71–77</figcaption>
+<pre><code class="language-ts">    create(userId, input) {
+      return prisma.vocabulary.create({ data: { ...input, userId } });
+    },
+
+    async update(userId, id, input) {
+      try {
+        return await prisma.vocabulary.update({ where: { id, userId }, data: input });</code></pre>
+</figure>
+<p>But the API response is built by hand, field by field. That is deliberate: a new database column never leaks to
+clients by accident.</p>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/vocabulary/vocabulary.mapper.ts">Backend/src/modules/vocabulary/vocabulary.mapper.ts</a> · lines 7–41</figcaption>
+<pre><code class="language-ts">export interface VocabularyDto {
+  id: string;
+  word: string;
+  vietnameseMeaning: string;
+  englishMeaning: string;
+  /** Null only for words created before word classes existed. */
+  wordClass: WordClass | null;
+  ipa: string | null;
+  ...
+}
+
+export function toVocabularyDto(record: VocabularyRecord, imageBaseUrl: string): VocabularyDto {
+  return {
+    id: record.id,
+    ...
+    ipa: record.ipa,
+    image: toImageUrl(imageBaseUrl, record.imageKey),
+    ...
+  };
+}</code></pre>
+</figure>
+
+<p><strong>Your task:</strong> add <code>note: string | null</code> to the DTO and the mapping. Then run, in <code>Backend</code>:</p>
+<pre><code class="language-bash">npm run typecheck
+npm test
+npm run test:integration</code></pre>
+<p>Your tests from step 3 should now pass. If an older test compares a whole response with <code>toEqual</code>, it now fails
+because of the extra field — decide whether it should list <code>note: null</code> or use <code>toMatchObject</code> (Lesson 14).</p>
+
+<details class="hint"><summary>Solution</summary>
+<pre><code class="language-ts">  ipa: string | null;
+  /** The user's personal note, or null. */
+  note: string | null;
+...
+    ipa: record.ipa,
+    note: record.note,</code></pre>
+  <p>Finally, update the API contract: add <code>note</code> to <a href="../../Backend/AI/Features/vocabulary.md">Backend/AI/Features/vocabulary.md</a>
+  (request fields, limits, response example). Clients follow that document.</p>
+</details>
+
+<h2 id="webapp">6. WebApp: type, schema, form, detail page, translations</h2>
+<p>Five small edits. The current code for each:</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/vocabulary/types.ts">WebApp/src/features/vocabulary/types.ts</a> · lines 14–16 and 33–41</figcaption>
+<pre><code class="language-ts">  wordClass: WordClass | null;
+  /** International Phonetic Alphabet pronunciation, free text; null when not entered. */
+  ipa: string | null;
+...
+export type VocabularyFormValues = Pick&lt;
+  Vocabulary,
+  'word' | 'vietnameseMeaning' | 'englishMeaning'
+&gt; &amp; {
+  /** Required in the form (unlike `Vocabulary.wordClass`, which is null on legacy rows). */
+  wordClass: WordClass;
+  ipa?: string | null;
+};</code></pre>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/vocabulary/vocabularySchema.ts">WebApp/src/features/vocabulary/vocabularySchema.ts</a> · lines 10–19 (and <code>VOCABULARY_LIMITS</code> in <a href="../../WebApp/src/config/constants.ts">config/constants.ts</a> line 59)</figcaption>
+<pre><code class="language-ts">export const vocabularyFormSchema = z.object({
+  word: z.string().trim().min(1).max(VOCABULARY_LIMITS.wordMax),
+  vietnameseMeaning: z.string().trim().min(1).max(VOCABULARY_LIMITS.vietnameseMeaningMax),
+  englishMeaning: z.string().trim().min(1).max(VOCABULARY_LIMITS.englishMeaningMax),
+  ...
+  // nullish: the edit form is pre-filled with the API's `null` for a word without IPA.
+  ipa: z.string().trim().max(VOCABULARY_LIMITS.ipaMax).nullish(),
+});</code></pre>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/vocabulary/components/VocabularyForm.tsx">WebApp/src/features/vocabulary/components/VocabularyForm.tsx</a> · lines 95–107</figcaption>
+<pre><code class="language-tsx">        &lt;Form.Item
+          name="englishMeaning"
+          label={t('vocabulary.fields.englishMeaning')}
+          rules={[zodRule(shape.englishMeaning)]}
+          required
+        &gt;
+          &lt;Input.TextArea
+            autoSize={TEXTAREA_ROWS}
+            maxLength={VOCABULARY_LIMITS.englishMeaningMax}
+            showCount
+            placeholder={t('vocabulary.placeholders.englishMeaning')}
+          /&gt;
+        &lt;/Form.Item&gt;</code></pre>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/vocabulary/pages/VocabularyShowPage.tsx">WebApp/src/features/vocabulary/pages/VocabularyShowPage.tsx</a> · lines 111–121</figcaption>
+<pre><code class="language-tsx">            {vocabulary.ipa !== null &amp;&amp; (
+              &lt;Descriptions.Item label={t('vocabulary.fields.ipa')}&gt;
+                {vocabulary.ipa}
+              &lt;/Descriptions.Item&gt;
+            )}
+            &lt;Descriptions.Item label={t('vocabulary.fields.vietnameseMeaning')}&gt;
+              {vocabulary.vietnameseMeaning}
+            &lt;/Descriptions.Item&gt;
+            &lt;Descriptions.Item label={t('vocabulary.fields.englishMeaning')}&gt;
+              {vocabulary.englishMeaning}
+            &lt;/Descriptions.Item&gt;</code></pre>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/i18n/locales/en/vocabulary.json">WebApp/src/i18n/locales/en/vocabulary.json</a> · lines 6–24 (and the same keys in <a href="../../WebApp/src/i18n/locales/vi/vocabulary.json">vi/vocabulary.json</a>)</figcaption>
+<pre><code class="language-json">  "fields": {
+    "word": "English word",
+    "vietnameseMeaning": "Vietnamese meaning",
+    "englishMeaning": "English meaning",
+    "wordClass": "Word class",
+    "ipa": "IPA (pronunciation)",
+    ...
+  },
+  "placeholders": {
+    ...
+    "ipa": "e.g. /ˈæp.əl/"
+  },</code></pre>
+</figure>
+
+<p><strong>Your task:</strong> add <code>noteMax</code>, the <code>note</code> type fields, the schema rule, a multi-line form field after
+the English meaning, a detail row shown only when there is a note, and the keys <code>vocabulary.fields.note</code> and
+<code>vocabulary.placeholders.note</code> in <strong>both</strong> languages. Then run <code>npm run typecheck</code>, <code>npm run lint</code> and
+<code>npm test</code> in <code>WebApp</code>.</p>
+
+<details class="hint"><summary>Hint</summary>
+  <p>Add the key in English only, then run <code>npm run typecheck</code>: the Vietnamese file is typed as <code>typeof en</code>, so the
+  missing key is a compile error (Lesson 22). The note is user data: show it as it is, never through <code>t()</code>.</p>
+</details>
+<details class="hint"><summary>Solution</summary>
+<pre><code class="language-tsx">// types.ts
+  ipa: string | null;
+  /** The user's personal note; null when not entered. */
+  note: string | null;
+// VocabularyFormValues
+  ipa?: string | null;
+  note?: string | null;
+
+// vocabularySchema.ts
+  note: z.string().trim().max(VOCABULARY_LIMITS.noteMax).nullish(),
+
+// VocabularyForm.tsx — after the englishMeaning Form.Item
+        &lt;Form.Item name="note" label={t('vocabulary.fields.note')} rules={[zodRule(shape.note)]}&gt;
+          &lt;Input.TextArea
+            autoSize={TEXTAREA_ROWS}
+            maxLength={VOCABULARY_LIMITS.noteMax}
+            showCount
+            placeholder={t('vocabulary.placeholders.note')}
+          /&gt;
+        &lt;/Form.Item&gt;
+
+// VocabularyShowPage.tsx — after the englishMeaning item
+            {vocabulary.note !== null &amp;&amp; (
+              &lt;Descriptions.Item label={t('vocabulary.fields.note')}&gt;
+                {vocabulary.note}
+              &lt;/Descriptions.Item&gt;
+            )}</code></pre>
+<pre><code class="language-json">// en/vocabulary.json                       // vi/vocabulary.json
+"note": "Personal note",                    "note": "Ghi chú cá nhân",
+"note": "e.g. Don't confuse with “lend”"    "note": "VD: Đừng nhầm với “lend”"</code></pre>
+  <p>Page tests build words with fixtures in <a href="../../WebApp/src/test/fixtures.ts">src/test/fixtures.ts</a>; add
+  <code>note: null</code> there if TypeScript asks for it. Then add one page test: create a word with a note and check that the
+  request body contains it.</p>
+</details>
+
+<h2 id="backup">7. Backup: export it, import it, keep old files working</h2>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/backup/backup.service.ts">Backend/src/modules/backup/backup.service.ts</a> · lines 110–124 (export) and 214–233 (<code>toRow</code>)</figcaption>
+<pre><code class="language-ts">          const entry = {
+            id: record.id,
+            word: record.word,
+            vietnameseMeaning: record.vietnameseMeaning,
+            englishMeaning: record.englishMeaning,
+            wordClass: toWordClass(record.wordClass),
+            ipa: record.ipa,
+            ...
+            image: await exportImage(record),
+          };
+...
+function toRow(
+  record: ValidBackupRecord,
+  imageKey: string | null,
+  idTakenByAnotherAccount: boolean,
+): ImportedVocabularyRow {
+  return {
+    id: idTakenByAnotherAccount ? null : record.id,
+    ...
+    ipa: record.ipa,
+    imageKey,
+    ...</code></pre>
+</figure>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/backup/backupSchema.v1.ts">Backend/src/modules/backup/backupSchema.v1.ts</a> · lines 64–73 and 92–99</figcaption>
+<pre><code class="language-ts">const recordSchema = z.object({
+  id: z.uuid().transform((value) =&gt; value.toLowerCase()),
+  ...vocabularyTextFields,
+  // Added after the first v1 files were written, so a missing value means "none" (null), not an
+  // error: old backups must keep importing. A present but unknown word class is still invalid.
+  wordClass: z
+    .enum(WORD_CLASSES)
+    .nullish()
+    .transform((value) =&gt; value ?? null),
+  ipa,
+  ...
+export interface ValidBackupRecord {
+  id: string;
+  word: string;
+  vietnameseMeaning: string;
+  englishMeaning: string;
+  wordClass: WordClass | null;
+  ipa: string | null;
+  ...</code></pre>
+</figure>
+
+<p><strong>Your task:</strong> export <code>note</code>, accept it as optional on import, carry it through
+<code>ValidBackupRecord</code>, <code>toRow</code> and <code>ImportedVocabularyRow</code>
+(<a href="../../Backend/src/modules/backup/backup.repository.ts">backup.repository.ts</a> line 10). Keep the format at
+<strong>version 1</strong>. Add an integration test proving that a file <em>without</em> <code>note</code> still imports.</p>
+
+<details class="hint"><summary>Hint</summary>
+  <p>The create-side <code>note</code> rule you exported in step 4 already treats “missing” as <code>null</code> — exactly what an old
+  file needs, just like <code>ipa</code> is reused here. Model the test on “imports word class and IPA, accepts a file from before
+  they existed, rejects a bad class” in <a href="../../Backend/tests/integration/backup.int.test.ts">backup.int.test.ts</a>
+  (line 200). Should a new optional field bump the version? Re-read Lesson 29, section 4.</p>
+</details>
+<details class="hint"><summary>Solution</summary>
+<pre><code class="language-ts">// backupSchema.v1.ts
+import { ipa, note, vocabularyTextFields } from '../vocabulary/vocabulary.schemas.js';
+...
+  ipa,
+  // Added after the first v1 files: a missing note means none, so old backups keep importing.
+  note,
+...
+export interface ValidBackupRecord {
+  ...
+  ipa: string | null;
+  note: string | null;
+
+// backup.repository.ts — ImportedVocabularyRow
+  ipa: string | null;
+  note: string | null;
+
+// backup.service.ts — export entry and toRow
+            ipa: record.ipa,
+            note: record.note,
+...
+    ipa: record.ipa,
+    note: record.note,</code></pre>
+<pre><code class="language-ts">// backupSchema.v1.ts — validateBackupRecord lists the record's fields one by one (line 158)
+      ipa: value.ipa,
+      note: value.note,</code></pre>
+  <p>If you forget that last line, TypeScript tells you: <code>ValidBackupRecord</code> now requires <code>note</code>. Update <a href="../../Backend/AI/Features/backup.md">Backend/AI/Features/backup.md</a>.
+  The round-trip test (Lesson 29) will now compare notes as well.</p>
+</details>
+
+<h2 id="mobile">8. MobileApp: the same feature on the phone</h2>
+<p>The MobileApp copies the WebApp’s patterns (the projects share no code), plus one detail the WebApp does not have:
+a list of field names used to show server validation errors under the right input.</p>
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/features/vocabulary/components/VocabularyForm.tsx">MobileApp/src/features/vocabulary/components/VocabularyForm.tsx</a> · lines 22 and 50–58</figcaption>
+<pre><code class="language-tsx">const FIELDS = ['word', 'vietnameseMeaning', 'englishMeaning', 'wordClass', 'ipa'] as const;
+...
+  const form = useForm&lt;FormInput, unknown, VocabularyFormValues&gt;({
+    resolver: zodFormResolver(vocabularyFormSchema),
+    defaultValues: {
+      word: '',
+      vietnameseMeaning: '',
+      englishMeaning: '',
+      ipa: '',
+      ...initialValues,
+    },
+  });</code></pre>
+  <div class="explain"><p><code>FIELDS</code> is passed to <code>applyServerFieldErrors</code> (line 70). If you forget <code>'note'</code> here, a
+  server error about the note would show as a general failure instead of under the note input.</p></div>
+</figure>
+<figure class="code">
+  <figcaption><a href="../../MobileApp/src/features/vocabulary/screens/VocabularyEditScreen.tsx">MobileApp/src/features/vocabulary/screens/VocabularyEditScreen.tsx</a> · lines 40–47</figcaption>
+<pre><code class="language-tsx">        initialValues={{
+          word: vocabulary.word,
+          vietnameseMeaning: vocabulary.vietnameseMeaning,
+          englishMeaning: vocabulary.englishMeaning,
+          // Legacy rows have no word class; the form then requires one (Backend vocabulary.md).
+          ...(vocabulary.wordClass !== null &amp;&amp; { wordClass: vocabulary.wordClass }),
+          ipa: vocabulary.ipa ?? '',
+        }}</code></pre>
+</figure>
+
+<p><strong>Your task:</strong> make the same change in the MobileApp. The files that handle <code>ipa</code> today are your map:</p>
+<table>
+  <tr><th>File</th><th>What to add</th></tr>
+  <tr><td><a href="../../MobileApp/src/config/constants.ts">src/config/constants.ts</a></td><td><code>noteMax: 500</code></td></tr>
+  <tr><td><a href="../../MobileApp/src/features/vocabulary/types.ts">features/vocabulary/types.ts</a> (lines 12, 53)</td><td><code>note</code> on the API type and the form values</td></tr>
+  <tr><td><a href="../../MobileApp/src/features/vocabulary/vocabularySchema.ts">features/vocabulary/vocabularySchema.ts</a> (line 18)</td><td>The same rule as the WebApp</td></tr>
+  <tr><td><a href="../../MobileApp/src/features/vocabulary/components/VocabularyForm.tsx">components/VocabularyForm.tsx</a></td><td><code>'note'</code> in <code>FIELDS</code>, <code>note: ''</code> default, a multiline <code>FormTextInput</code></td></tr>
+  <tr><td><a href="../../MobileApp/src/features/vocabulary/screens/VocabularyEditScreen.tsx">screens/VocabularyEditScreen.tsx</a></td><td><code>note: vocabulary.note ?? ''</code></td></tr>
+  <tr><td><a href="../../MobileApp/src/features/vocabulary/screens/VocabularyDetailScreen.tsx">screens/VocabularyDetailScreen.tsx</a> (line 99)</td><td>A <code>Field</code> shown only when there is a note</td></tr>
+  <tr><td><a href="../../MobileApp/src/i18n/locales/en/vocabulary.json">i18n/locales/en</a> and <a href="../../MobileApp/src/i18n/locales/vi/vocabulary.json">vi</a> <code>vocabulary.json</code></td><td><code>fields.note</code>, <code>placeholders.note</code></td></tr>
+</table>
+
+<details class="hint"><summary>Solution (the form field)</summary>
+<pre><code class="language-tsx">const FIELDS = ['word', 'vietnameseMeaning', 'englishMeaning', 'wordClass', 'ipa', 'note'] as const;
+...
+      &lt;FormTextInput
+        control={form.control}
+        name="note"
+        label={t('vocabulary.fields.note')}
+        placeholder={t('vocabulary.placeholders.note')}
+        maxLength={VOCABULARY_LIMITS.noteMax}
+        multiline
+        disabled={submitting}
+      /&gt;</code></pre>
+  <p>Then, in <code>MobileApp</code>: <code>npm run typecheck</code>, <code>npm run lint</code>, <code>npm test</code>. Run the app on the emulator
+  (Lesson 35) and add a word with a note — or write in your report that the device check was not run.</p>
+</details>
+
+<h2 id="docs">9. Documentation and learning notes</h2>
+<p>A change is not done until the docs say the same thing as the code (Lesson 30). Update:</p>
+<ul>
+  <li><a href="../../Backend/AI/Features/vocabulary.md">Backend/AI/Features/vocabulary.md</a> and
+    <a href="../../Backend/AI/Features/backup.md">Backend/AI/Features/backup.md</a> — the contract.</li>
+  <li><a href="../../WebApp/AI/Features/vocabulary.md">WebApp/AI/Features/vocabulary.md</a> and
+    <a href="../../MobileApp/AI/Features/vocabulary.md">MobileApp/AI/Features/vocabulary.md</a> — link to the backend contract
+    instead of copying it (“each fact lives in one place”).</li>
+  <li>The <a href="../README.md">learning notes</a> — only if you learned something new: a surprising error, a
+    workaround, a technique the notes do not explain yet. A field that only repeats the IPA pattern does not need a note.</li>
+</ul>
+
+<h2 id="checks">10. Run every check</h2>
+<table>
+  <tr><th>Project</th><th>Commands</th></tr>
+  <tr><td>Backend</td><td><code>npm run typecheck</code> · <code>npm run lint</code> · <code>npm run format:check</code> · <code>npm test</code> · <code>npm run build</code> · <code>npm run test:integration</code></td></tr>
+  <tr><td>WebApp</td><td><code>npm run typecheck</code> · <code>npm run lint</code> · <code>npm run format:check</code> · <code>npm test</code> · <code>npm run build</code></td></tr>
+  <tr><td>MobileApp</td><td><code>npm run typecheck</code> · <code>npm run lint</code> · <code>npm run format:check</code> · <code>npm test</code> · <code>npm run build</code> · device or emulator check</td></tr>
+</table>
+<p>Then the manual end-to-end check in a browser: add a word with a note, edit another field and confirm the note
+survives, clear the note, export a backup, delete the word, import the backup, and confirm the note is back.</p>
+
+<div class="callout warn">
+  <span class="callout-title">Report honestly</span>
+  If a check failed or was not run, say so with the output. “All green” must mean you saw every command pass.
+</div>
+
+<h2 id="stretch">11. Stretch goals</h2>
+<ol>
+  <li><strong>Search in notes.</strong> Add <code>note</code> to <code>buildSearchFilter</code> in
+    <a href="../../Backend/src/modules/vocabulary/vocabulary.repository.ts">vocabulary.repository.ts</a> (line 121). Which existing
+    helper keeps <code>%</code> and <code>_</code> in a note search literal? Add an integration test, then highlight the match on the
+    Search page like the IPA (<a href="../../WebApp/src/features/search/pages/SearchPage.tsx">SearchPage.tsx</a> line 125).</li>
+  <li><strong>Show the note in review results.</strong> Before you add it, ask Lesson 30’s question: what does this field
+    reveal? A note like “not <em>borrow</em> but…” can give the answer away. Is it safe on the <em>results</em> page? On the
+    <em>question</em> card? Decide, write the reason in the feature doc, then implement only the safe one.</li>
+  <li><strong>List page.</strong> Show a small “has note” icon in the vocabulary list. Remember: icon plus text or an
+    accessible label, never colour alone (Lesson 22).</li>
+</ol>
+
+<h2 id="mistakes">Common mistakes in this capstone</h2>
+<table>
+  <tr><th>Mistake</th><th>What you will see</th><th>Fix</th></tr>
+  <tr><td>Column <code>note String</code> (not nullable)</td><td>The migration fails on your database with words</td><td><code>String?</code> (Lesson 30)</td></tr>
+  <tr><td>Reusing the create rule in the update schema</td><td>Editing a meaning erases the note</td><td>A separate <code>.nullable()</code> rule for PATCH</td></tr>
+  <tr><td>Forgetting the mapper</td><td>The note saves (Prisma Studio shows it) but never appears in the API</td><td>Add it to <code>VocabularyDto</code> and <code>toVocabularyDto</code></td></tr>
+  <tr><td>Adding the key in <code>en</code> only</td><td><code>typecheck</code> fails in the client</td><td>Add the same key in <code>vi</code></td></tr>
+  <tr><td>Passing the note through <code>t()</code></td><td>Missing-key warnings, wrong text</td><td>User data is shown as it is</td></tr>
+  <tr><td>Making <code>note</code> required on import or bumping the version</td><td>Every old backup is rejected</td><td>Optional field, version stays 1</td></tr>
+  <tr><td>Forgetting <code>'note'</code> in the MobileApp <code>FIELDS</code></td><td>A server error about the note shows as a general failure</td><td>Add it to the list</td></tr>
+  <tr><td>Running Vitest from Git Bash</td><td>Every test file fails at once</td><td>PowerShell or the VS Code terminal (Lesson 36)</td></tr>
+</table>
+
+<h2 id="practice">Practice: prove your tests</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> Remove <code>.trim()</code> from your backend <code>note</code> rule. Which of your tests fail?
+      Restore it.</li>
+    <li><span class="task-level">Medium</span> In the update schema, replace your PATCH rule with the create rule. Which test
+      catches the “edit erases the note” bug? If none does, write one.</li>
+    <li><span class="task-level">Medium</span> Delete <code>note: record.note</code> from the export. Which test fails — the
+      round-trip test, or one you wrote? Restore it.</li>
+    <li><span class="task-level">Challenge</span> Import a backup you exported <em>before</em> this capstone. Do all words import?
+      What is their note?</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>Why did the repository not need any change?</summary>
+    <p>It spreads the validated input into Prisma (<code>data: { ...input, userId }</code>), so any field the Zod schema accepts is
+    saved. The schema is the gate; the mapper decides what goes back out.</p></details>
+  <details><summary>Why is the response built field by field in the mapper instead of returning the Prisma row?</summary>
+    <p>So internal columns (<code>userId</code>, <code>imageKey</code>) and future columns never leak to clients by accident, and dates and
+    image URLs get the API’s shape.</p></details>
+  <details><summary>Why does the backup format stay at version 1?</summary>
+    <p>The new field is optional: old files without it are still valid, and old readers would simply ignore it. A version
+    bump is for incompatible changes, and would need an upgrader.</p></details>
+  <details><summary>Should the note appear on the review question card?</summary>
+    <p>Not without thinking: a note can reveal the answer. The project hides anything that gives the word away by
+    construction (the question DTO has no <code>word</code> or <code>ipa</code>). Results are safe; questions are not, by default.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Self-assessment checklist</h2>
+  <ul>
+    <li>☐ The migration adds a nullable <code>note VARCHAR(500)</code> and applies to a database that already has words.</li>
+    <li>☐ Create: trimmed, max 500, blank or missing → <code>null</code>. PATCH: absent keeps it, <code>""</code>/<code>null</code> clears it.</li>
+    <li>☐ I saw my new tests fail before the code, and pass after it.</li>
+    <li>☐ The API returns <code>note</code>; the contract doc says so.</li>
+    <li>☐ WebApp and MobileApp: form field, detail row, English and Vietnamese labels; typecheck, lint, test and build pass.</li>
+    <li>☐ A backup exports and re-imports the note; an old backup without notes still imports.</li>
+    <li>☐ Backend <code>test:integration</code> passes; the browser end-to-end check is done; the device check is done or reported as not run.</li>
+    <li>☐ Feature docs updated; learning notes updated if I learned something new.</li>
+    <li>☐ I can explain every changed line to someone else.</li>
+  </ul>
+  <p>If every box is ticked, congratulations: you have taken a feature from the database to two user interfaces and back,
+  safely. That is full-stack development. Keep the branch as a portfolio piece, or delete it with
+  <code>git switch -</code> (back to the branch you came from) and then <code>git branch -D practice/note-field</code>.</p>
+</section>
+
+</main>
+</div>
+</body>
+</html>

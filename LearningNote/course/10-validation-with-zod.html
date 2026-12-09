@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>10 · Validating input with Zod — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="10-validation-with-zod">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part B · Backend · Lesson 10</p>
+  <h1>Validating input with Zod</h1>
+  <p class="meta"><span class="badge intermediate">Intermediate</span><span>⏱ about 45 minutes</span><span>Needs: Lessons 04 and 09</span></p>
+  <p class="lead">TypeScript checks <em>your</em> code while you write it. It cannot check what a stranger sends over
+  the network at runtime. <strong>Zod</strong> fills that gap: you describe the shape you expect, and Zod checks real
+  data against it, cleans it up, and gives you a TypeScript type for free.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>Why every request must be validated, even from your own app.</li>
+    <li>The Zod basics: <code>z.object</code>, <code>z.string</code>, <code>z.enum</code>, <code>.trim()</code>, <code>.min()</code>/<code>.max()</code>, <code>optional</code>/<code>nullable</code>, <code>transform</code>.</li>
+    <li><code>parse</code> vs <code>safeParse</code>, and types from schemas with <code>z.infer</code> / <code>z.output</code>.</li>
+    <li>How the project turns Zod issues into one <code>400 VALIDATION_FAILED</code> shape with <code>withValidation</code>.</li>
+    <li>Create vs PATCH: why “absent” and “empty” are different values.</li>
+    <li>Query strings with <code>coerce</code>, cross-field rules with <code>superRefine</code>, and one list for allowed values.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="why">1. Never trust input</h2>
+<p>The WebApp checks the form before sending it. That is for the user’s comfort. The <strong>server must check again</strong>,
+because anyone can send any request with <code>curl</code>, an old app version may send old data, and a bug can send garbage.</p>
+
+<div class="compare">
+  <div class="bad"><div class="label">Trusting the body</div>
+<pre><code class="language-ts">app.post('/words', async (req, res) =&gt; {
+  // req.body is "any": it could be anything
+  await prisma.vocabulary.create({ data: req.body });
+  // a client could send reviewCount: 999,
+  // a 5 MB word, or no word at all
+});</code></pre></div>
+  <div class="good"><div class="label">Checking it first</div>
+<pre><code class="language-ts">const body = createSchema.safeParse(req.body);
+if (!body.success) {
+  // 400 with the list of problems
+}
+// body.data is typed AND cleaned: only known
+// fields, trimmed, length-checked</code></pre></div>
+</div>
+
+<div class="analogy">
+  A bouncer at a door with a printed checklist: “name on the list, age 18+, no bags over 5 kg”. The checklist is the
+  schema. The bouncer does not guess; anyone who fails gets a clear reason, and everyone who passes is known to match.
+</div>
+
+<h2 id="basics">2. Zod basics</h2>
+<div class="example">
+  <div class="example-title">Example — run with <code>npx tsx try-zod.ts</code> in <code>Backend/</code> (Zod is already installed)</div>
+<pre><code class="language-ts">import { z } from 'zod';
+
+const Fruit = z.object({
+  name: z.string().trim().min(1).max(20),       // trim first, then check length
+  price: z.number().int().min(0),
+  color: z.enum(['red', 'yellow', 'green']),    // only these values
+  note: z.string().optional(),                  // may be missing
+});
+
+type Fruit = z.infer&lt;typeof Fruit&gt;;             // { name: string; price: number; ... }
+
+console.log(Fruit.parse({ name: '  apple ', price: 10, color: 'red', extra: 1 }));
+// { name: 'apple', price: 10, color: 'red' }   ← trimmed, unknown key "extra" removed
+
+const bad = Fruit.safeParse({ name: '   ', price: -1, color: 'blue' });
+console.log(bad.success);                         // false
+if (!bad.success) {                               // narrows: now bad.error exists
+  console.log(bad.error.issues.map((i) =&gt; `${i.path.join('.')}: ${i.code}`));
+  // [ 'name: too_small', 'price: too_small', 'color: invalid_value' ]
+}</code></pre>
+  <div class="explain">
+    <ul>
+      <li><code>parse</code> returns the clean value or <strong>throws</strong>. <code>safeParse</code> returns <code>{ success, data }</code> or <code>{ success: false, error }</code> and never throws.</li>
+      <li>Zod reports <strong>every</strong> problem at once, not only the first.</li>
+      <li><code>z.object</code> <strong>strips unknown keys</strong> by default. That alone stops a client from sneaking in <code>reviewCount</code>.</li>
+      <li><code>z.infer</code> gives you the TypeScript type, so the schema and the type can never disagree.</li>
+    </ul>
+  </div>
+</div>
+
+<table>
+  <tr><th>Modifier</th><th>Accepts</th><th>Output when missing</th></tr>
+  <tr><td><code>.optional()</code></td><td>value or <code>undefined</code> (key missing)</td><td><code>undefined</code></td></tr>
+  <tr><td><code>.nullable()</code></td><td>value or <code>null</code></td><td>(missing is an error)</td></tr>
+  <tr><td><code>.nullish()</code></td><td>value, <code>null</code> or <code>undefined</code></td><td><code>undefined</code></td></tr>
+  <tr><td><code>.default(x)</code></td><td>value or missing</td><td><code>x</code></td></tr>
+  <tr><td><code>.transform(fn)</code></td><td>whatever the step before accepts</td><td>whatever <code>fn</code> returns</td></tr>
+</table>
+
+<h2 id="project-schemas">3. The vocabulary schemas</h2>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/vocabulary/vocabulary.schemas.ts">Backend/src/modules/vocabulary/vocabulary.schemas.ts</a> · lines 11–39</figcaption>
+<pre><code class="language-ts">/**
+ * Request schemas for /vocabularies (contract: Backend/AI/Features/vocabulary.md).
+ * Text is trimmed BEFORE length checks, so "   " fails the "required" (min 1) rule.
+ * Unknown keys are stripped (z.object default), so clients can never set review counters here.
+ */
+const word = z.string().trim().min(1).max(VOCABULARY_LIMITS.wordMax);
+const vietnameseMeaning = z.string().trim().min(1).max(VOCABULARY_LIMITS.vietnameseMeaningMax);
+const englishMeaning = z.string().trim().min(1).max(VOCABULARY_LIMITS.englishMeaningMax);
+
+/** The text fields and their rules, shared with backup import (same rules everywhere). */
+export const vocabularyTextFields = { word, vietnameseMeaning, englishMeaning };
+
+/** Word class is required on create/update: a fixed list, never free text. */
+export const wordClass = z.enum(WORD_CLASSES);
+
+/**
+ * IPA is optional. A blank value means "none" and is stored as null, so PATCH `{ "ipa": "" }`
+ * (or null) clears it.
+ */
+export const ipa = z
+  .string()
+  .trim()
+  .max(VOCABULARY_LIMITS.ipaMax)
+  .nullish()
+  .transform((value) =&gt; (value === undefined || value === null || value === '' ? null : value));
+
+export const vocabularyIdParamsSchema = z.object({ id: z.uuid() });
+
+export const createVocabularyBodySchema = z.object({ ...vocabularyTextFields, wordClass, ipa });</code></pre>
+  <div class="explain">
+    <ul>
+      <li><strong>Trim before length.</strong> <code>"   "</code> becomes <code>""</code>, which fails <code>.min(1)</code>. Without the order, three spaces would count as a word.</li>
+      <li>The limits come from <a href="../../Backend/src/config/constants.ts">constants.ts</a> and match the <code>VARCHAR</code> sizes in the database (Lesson 06), so a valid value always fits.</li>
+      <li>The text rules are exported and reused by the backup import (Lesson 29): one rule, one place.</li>
+      <li>For create, a missing, <code>null</code> or blank IPA all become <code>null</code>: one way to say “no IPA”.</li>
+      <li><code>z.uuid()</code> rejects a malformed id in the path before it reaches the database.</li>
+    </ul>
+  </div>
+</figure>
+
+<h3>One list of allowed values</h3>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/config/constants.ts">Backend/src/config/constants.ts</a> · lines 30–47</figcaption>
+<pre><code class="language-ts">/**
+ * Word classes (parts of speech) a vocabulary may have; stored as these keys. The WebApp mirrors
+ * the list and translates each key. wordClassMax above must fit the longest key.
+ */
+export const WORD_CLASSES = [
+  'noun',
+  'verb',
+  ...
+  'phrasal_verb',
+  'idiom',
+] as const;
+export type WordClass = (typeof WORD_CLASSES)[number];</code></pre>
+  <div class="explain"><p><code>as const</code> keeps the exact strings as a type. From this one array come the Zod enum
+  (<code>z.enum(WORD_CLASSES)</code>), the TypeScript type <code>WordClass</code>, and the mapper’s <code>toWordClass</code>. Adding a
+  word class is one line.</p></div>
+</figure>
+
+<h2 id="patch">4. Create vs PATCH: “absent” is a value too</h2>
+<p><code>PATCH</code> changes only the fields the client sends (Lesson 01). That creates a subtle trap: what should happen
+to <code>ipa</code> when the client edits only the English meaning?</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/vocabulary/vocabulary.schemas.ts">Backend/src/modules/vocabulary/vocabulary.schemas.ts</a> · lines 41–57</figcaption>
+<pre><code class="language-ts">export const updateVocabularyBodySchema = z
+  .object({
+    ...vocabularyTextFields,
+    wordClass,
+    // Unlike create, an absent `ipa` must stay absent (not become null) or PATCH would clear it.
+    ipa: z
+      .string()
+      .trim()
+      .max(VOCABULARY_LIMITS.ipaMax)
+      .nullable()
+      .transform((value) =&gt; (value === '' ? null : value)),
+  })
+  .partial()
+  // `partial()` omits absent keys from the output (JSON cannot carry `undefined`).
+  .refine((value) =&gt; Object.keys(value).length &gt; 0, {
+    error: 'Provide at least one of: word, vietnameseMeaning, englishMeaning, wordClass, ipa',
+  });</code></pre>
+</figure>
+
+<p>Real outputs of this schema (run through <code>tsx</code>):</p>
+<table>
+  <tr><th>PATCH body sent</th><th>Validated output</th><th>Effect on IPA</th></tr>
+  <tr><td><code>{ "englishMeaning": " a " }</code></td><td><code>{ "englishMeaning": "a" }</code></td><td>Unchanged: the key is absent</td></tr>
+  <tr><td><code>{ "ipa": "" }</code></td><td><code>{ "ipa": null }</code></td><td>Cleared on purpose</td></tr>
+  <tr><td><code>{ }</code></td><td>Error: <code>custom</code>, “Provide at least one of …”</td><td>Rejected: nothing to update</td></tr>
+</table>
+
+<div class="callout warn">
+  <span class="callout-title">The bug this prevents</span>
+  If the update schema reused the create rule for <code>ipa</code>, a missing key would become <code>null</code>, and
+  <em>every</em> edit of another field would silently erase the pronunciation. <code>.partial()</code> makes every field
+  optional and leaves absent keys out of the output, so Prisma does not touch those columns.
+</div>
+
+<h2 id="withvalidation">5. One error shape: <code>withValidation</code></h2>
+<p>Controllers never call <code>safeParse</code> themselves. They wrap the handler with <code>withValidation</code>, which checks
+<code>params</code>, <code>query</code> and <code>body</code> and only then calls the handler with typed values.</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/shared/http/validation.ts">Backend/src/shared/http/validation.ts</a> · lines 65–90</figcaption>
+<pre><code class="language-ts">/**
+ * Wraps a controller with validation: the handler receives typed, validated input, or the
+ * request fails with `400 VALIDATION_FAILED` before the handler runs.
+ *
+ * Why not a middleware that rewrites `req.query`: in Express 5 `req.query` is a getter and
+ * cannot be replaced, and passing input explicitly keeps the handler's types honest.
+ */
+export function withValidation&lt;S extends RequestSchemas&gt;(
+  schemas: S,
+  handler: (input: ValidatedInput&lt;S&gt;, req: Request, res: Response) =&gt; unknown,
+): RequestHandler {
+  return async (req: Request, res: Response, next: NextFunction) =&gt; {
+    const result = validateRequestParts(schemas, {
+      params: req.params,
+      query: req.query,
+      body: req.body as unknown,
+    });
+    if (!result.ok) {
+      next(
+        new AppError('VALIDATION_FAILED', 'Request validation failed', { issues: result.issues }),
+      );
+      return;
+    }
+    await handler(result.value, req, res);
+  };
+}</code></pre>
+  <div class="explain"><p><code>withValidation</code> is a <strong>function that returns a middleware</strong>. The checking itself lives in
+  <code>validateRequestParts</code> (lines 38–63), a pure function with no Express in it, so it has its own fast unit tests
+  (<a href="../../Backend/src/shared/http/validation.test.ts">validation.test.ts</a>). The handler’s <code>input</code> type is computed from the
+  schemas: <code>withValidation({ body: createVocabularyBodySchema }, async ({ body }) =&gt; …)</code> knows <code>body.word</code> is a string.</p></div>
+</figure>
+
+<p>Here is the real result for a body with <code>word: "   "</code> and <code>wordClass: "nounz"</code> (captured by running the code):</p>
+<pre><code class="language-json">{
+  "error": {
+    "code": "VALIDATION_FAILED",
+    "message": "Request validation failed",
+    "details": {
+      "issues": [
+        { "location": "body", "path": "word", "code": "too_small",
+          "params": { "minimum": 1, "inclusive": true, "origin": "string" } },
+        { "location": "body", "path": "wordClass", "code": "invalid_value",
+          "params": { "values": ["noun", "verb", "adjective", "..."] } }
+      ]
+    }
+  }
+}</code></pre>
+<p>Each issue has a <code>location</code>, a dotted <code>path</code>, a Zod <code>code</code> and <code>params</code>. The WebApp turns
+<code>too_small</code> + <code>minimum: 1</code> into “This field is required” in English or Vietnamese and shows it under the right
+field. The API never sends a sentence for the user (Lesson 01).</p>
+
+<h2 id="advanced">6. Query strings, cross-field rules, and the client side</h2>
+<h3>Query values arrive as text: <code>coerce</code></h3>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/shared/http/pagination.ts">Backend/src/shared/http/pagination.ts</a> · lines 5–9</figcaption>
+<pre><code class="language-ts">/** `?page=1&amp;pageSize=20` (1-based). Query values arrive as strings, hence `coerce`. */
+export const paginationQueryShape = {
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(MAX_PAGE_SIZE).default(DEFAULT_PAGE_SIZE),
+};</code></pre>
+  <div class="explain"><p><code>z.coerce.number()</code> converts <code>"2"</code> to <code>2</code> before checking it. With the list schema, the
+  query <code>?q=%20%20%20&amp;page=2</code> becomes <code>{ page: 2, pageSize: 20, sortBy: "createdAt", sortOrder: "desc" }</code>:
+  the blank search disappears (“whitespace-only search means no search”) and the defaults are filled in
+  (<a href="../../Backend/src/modules/vocabulary/vocabulary.schemas.ts">vocabulary.schemas.ts</a>, lines 59–70).</p></div>
+</figure>
+
+<h3>Rules that look at several values: <code>superRefine</code></h3>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/review/review.schemas.ts">Backend/src/modules/review/review.schemas.ts</a> · lines 34–53</figcaption>
+<pre><code class="language-ts">export const submissionBodySchema = z.object({
+  submissionId: uuid,
+  answers: z
+    .array(answerSchema)
+    .min(1)
+    .max(REVIEW_MAX_QUESTIONS)
+    .superRefine((answers, context) =&gt; {
+      const seen = new Set&lt;string&gt;();
+      answers.forEach(({ vocabularyId }, index) =&gt; {
+        if (seen.has(vocabularyId)) {
+          context.addIssue({
+            code: 'custom',
+            path: [index, 'vocabularyId'],
+            message: 'Each vocabularyId may appear only once',
+          });
+        }
+        seen.add(vocabularyId);
+      });
+    }),
+});</code></pre>
+  <div class="explain"><p>Each answer is valid on its own; the rule “no word answered twice” needs the whole list. <code>superRefine</code>
+  runs after the normal checks and can add issues with an exact path such as <code>answers.3.vocabularyId</code>. Without this,
+  a client could answer the same word twice and count it twice (Lesson 24).</p></div>
+</figure>
+
+<h3>The same rules in the browser</h3>
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/vocabulary/vocabularySchema.ts">WebApp/src/features/vocabulary/vocabularySchema.ts</a> · lines 5–19</figcaption>
+<pre><code class="language-ts">/**
+ * Client-side mirror of the backend create/update rules (text fields and word class
+ * required, IPA optional; trimmed and length-limited). It only gives instant feedback; the
+ * backend re-validates.
+ */
+export const vocabularyFormSchema = z.object({
+  word: z.string().trim().min(1).max(VOCABULARY_LIMITS.wordMax),
+  vietnameseMeaning: z.string().trim().min(1).max(VOCABULARY_LIMITS.vietnameseMeaningMax),
+  englishMeaning: z.string().trim().min(1).max(VOCABULARY_LIMITS.englishMeaningMax),
+  ...
+  wordClass: z.string().pipe(z.enum(WORD_CLASSES)),
+  ...
+});</code></pre>
+  <div class="explain"><p>The WebApp has its own copy (the projects share no code, only the API). An adapter,
+  <a href="../../WebApp/src/shared/forms/zodRule.ts">zodRule.ts</a>, plugs a Zod schema into an Ant Design form field. Because both sides
+  produce Zod issue codes, the form and the server show the same translated messages (Lesson 20).</p></div>
+</figure>
+
+<h2 id="mistakes">Common mistakes and real problems from this project</h2>
+<table>
+  <tr><th>Symptom / mistake</th><th>Cause</th><th>Fix / lesson</th></tr>
+  <tr><td><code>"   "</code> accepted as a word</td><td><code>.min(1)</code> before <code>.trim()</code>, or no trim</td><td>Trim first, then check length</td></tr>
+  <tr><td>Editing a meaning erased the IPA</td><td>Absent and empty treated the same on PATCH</td><td>Absent stays absent; <code>""</code> clears. In partial updates, “not sent” is a value too.</td></tr>
+  <tr><td><code>page=2</code> rejected as “expected number”</td><td>Query values are strings</td><td><code>z.coerce.number()</code></td></tr>
+  <tr><td>Lint: Zod <code>message</code> deprecated</td><td>Zod 4 API change</td><td>Use <code>error:</code> instead of <code>message:</code> in options (see the <code>.refine</code> above)</td></tr>
+  <tr><td>An integration test broke after adding <code>id</code> to error details</td><td><code>toEqual</code> demanded the exact object</td><td><code>toMatchObject</code> for the parts the test cares about (Lesson 14)</td></tr>
+  <tr><td>Rewriting <code>req.query</code> in a middleware fails</td><td>In Express 5 <code>req.query</code> is a getter</td><td>Pass validated input to the handler, as <code>withValidation</code> does</td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> Run the “Fruit” example from section 2. Change <code>.trim().min(1)</code> to <code>.min(1).trim()</code> and parse <code>{ name: "   ", … }</code>. What changes?</li>
+    <li><span class="task-level">Easy</span> In the WebApp DevTools Network tab, try to add a word whose meaning is only spaces. The form stops you; now send the same body with curl or the console (<code>fetch</code> with <code>credentials: 'include'</code>). What does the API answer?</li>
+    <li><span class="task-level">Medium</span> Edit only the English meaning of a word that has an IPA. In the Network tab, check the PATCH body: is <code>ipa</code> in it? Then clear the IPA field and save: what is sent now?</li>
+    <li><span class="task-level">Medium</span> Remove <code>.trim()</code> from <code>word</code> in <code>vocabulary.schemas.ts</code> and run <code>npm test</code> in <code>Backend/</code>. Which test in <a href="../../Backend/src/modules/vocabulary/vocabulary.schemas.test.ts">vocabulary.schemas.test.ts</a> fails? Undo it.</li>
+    <li><span class="task-level">Challenge</span> Write a schema for <code>{ start: number, end: number }</code> that rejects <code>end &lt; start</code> with an issue on the path <code>end</code>, using <code>superRefine</code>.</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>The WebApp already validates the form. Why validate again on the server?</summary>
+    <p>Requests can come from anywhere (curl, old app versions, bugs). Client checks are for comfort; server checks are for correctness and safety.</p></details>
+  <details><summary>What is the difference between <code>parse</code> and <code>safeParse</code>?</summary>
+    <p><code>parse</code> returns the value or throws; <code>safeParse</code> returns a result object with <code>success</code> and never throws.</p></details>
+  <details><summary>A client sends <code>{ "word": "apple", …, "reviewCount": 999 }</code> to create a word. What happens to <code>reviewCount</code>?</summary>
+    <p><code>z.object</code> strips unknown keys, so it is removed before the service sees the input. The counter starts at 0.</p></details>
+  <details><summary>Why can’t the update schema use the same <code>ipa</code> rule as create?</summary>
+    <p>The create rule turns a missing value into <code>null</code>. On PATCH that would clear the IPA whenever another field is edited.</p></details>
+  <details><summary>Where does the list of allowed word classes live, and what is derived from it?</summary>
+    <p>In <code>WORD_CLASSES</code> in <code>constants.ts</code>. The Zod enum, the <code>WordClass</code> type and <code>toWordClass</code> all come from it.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>Validate every request on the server; Zod checks, cleans and types the data in one step.</li>
+    <li>Trim before length checks; unknown keys are stripped; limits match the database columns.</li>
+    <li><code>withValidation</code> runs the schemas and answers <code>400 VALIDATION_FAILED</code> with <code>details.issues</code> (location, path, code, params).</li>
+    <li>On PATCH, absent means “leave it” and <code>""</code> means “clear it”.</li>
+    <li><code>coerce</code> for query strings, <code>superRefine</code> for rules across values, and one constant list for allowed values.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

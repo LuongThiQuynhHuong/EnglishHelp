@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>13 · File uploads done safely — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="13-file-uploads">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part B · Backend · Lesson 13</p>
+  <h1>File uploads done safely</h1>
+  <p class="meta"><span class="badge intermediate">Intermediate</span><span>⏱ about 50 minutes</span><span>Needs: Lessons 08, 09, 11</span></p>
+  <p class="lead">Each word can have one picture. That small feature touches the network (multipart bodies), security
+  (never trust a file name), the file system (where bytes live) and consistency (disk and database must agree). This
+  lesson shows how English Helper handles each part.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>How a file travels in an HTTP request (<code>multipart/form-data</code>) and how <code>multer</code> reads it.</li>
+    <li>Why a file’s name and declared type prove nothing, and how “magic bytes” reveal what a file really is.</li>
+    <li>How a storage <strong>interface</strong> keeps services independent of the disk, and how keys block path traversal.</li>
+    <li>The order of operations that keeps two stores (disk + database) consistent, and why a row lock is needed.</li>
+    <li>How images are served back to another origin, only to their owner.</li>
+    <li>How the WebApp sends a file with <code>FormData</code> and saves text and image in two steps.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="multipart">1. How a file travels: multipart/form-data</h2>
+<p>JSON is text. A picture is binary bytes. Browsers send files with a different body format,
+<strong><code>multipart/form-data</code></strong>: the body is split into <em>parts</em>, separated by a random
+<em>boundary</em> line. Each part has its own small headers (field name, file name, type) and then the raw bytes.</p>
+
+<pre class="diagram">
+PUT /api/v1/vocabularies/0193…/image HTTP/1.1
+Content-Type: multipart/form-data; boundary=----X7a9
+
+------X7a9
+Content-Disposition: form-data; name="image"; filename="apple.png"
+Content-Type: image/png
+
+‰PNG␍␊␚␊ …binary bytes of the picture…
+------X7a9--
+</pre>
+
+<div class="example">
+  <div class="example-title">Example — upload from the browser console (run on http://localhost:5173 while signed in)</div>
+<pre><code class="language-js">// Pick any file first: an &lt;input type="file"&gt; gives you a File object.
+const input = document.createElement('input');
+input.type = 'file';
+input.onchange = async () =&gt; {
+  const form = new FormData();
+  form.append('image', input.files[0]);          // field name "image"
+  const response = await fetch('http://localhost:3000/api/v1/vocabularies/&lt;word-id&gt;/image', {
+    method: 'PUT',
+    body: form,                                   // no Content-Type header: the browser adds it
+    credentials: 'include',
+  });
+  console.log(response.status, await response.json());
+};
+input.click();</code></pre>
+  <div class="explain"><p>Replace <code>&lt;word-id&gt;</code> with the id of one of your words (open a word; the id is in the
+  URL). Do <em>not</em> set <code>Content-Type</code> yourself: the browser must add the boundary to it. The project’s
+  <code>httpClient</code> follows the same rule (Lesson 01, <code>isMultipart</code>).</p></div>
+</div>
+
+<h3>Reading the upload with multer</h3>
+<p><code>express.json()</code> cannot read multipart bodies. <strong>multer</strong> is the middleware that parses them. The
+project wraps it in one factory that is used for both image uploads and backup imports:</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/middleware/fileUpload.ts">Backend/src/middleware/fileUpload.ts</a> · lines 15–54</figcaption>
+<pre><code class="language-ts">/**
+ * Parses a single-file `multipart/form-data` upload into `req.file` (kept in memory). Used for
+ * image uploads and backup imports.
+ *
+ * Memory storage on purpose: the bytes are validated (size, type, signature, JSON structure)
+ * BEFORE anything touches the disk, and the size limit keeps memory bounded. Multer's own
+ * errors are translated here into our error codes, so the rest of the app never sees multer.
+ */
+export function createFileUploadMiddleware({
+  field,
+  maxBytes,
+  tooLargeCode,
+}: FileUploadOptions): RequestHandler {
+  const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: maxBytes, files: 1, fields: 0 },
+  }).single(field);
+
+  return (req: Request, res: Response, next: NextFunction) =&gt; {
+    upload(req, res, (error: unknown) =&gt; {
+      if (error instanceof multer.MulterError) {
+        next(toUploadError(error, { field, maxBytes, tooLargeCode }));
+        return;
+      }
+      next(error);
+    });
+  };
+}
+
+function toUploadError(error: multer.MulterError, options: FileUploadOptions): AppError {
+  if (error.code === 'LIMIT_FILE_SIZE') {
+    return new AppError(options.tooLargeCode, `File exceeds ${String(options.maxBytes)} bytes`, {
+      maxBytes: options.maxBytes,
+    });
+  }
+  // Wrong field name, several files, or extra form fields.
+  return new AppError('VALIDATION_FAILED', `Invalid upload: ${error.code}`, {
+    issues: [{ location: 'body', path: error.field ?? options.field, code: 'invalid_value' }],
+  });
+}</code></pre>
+  <div class="explain">
+    <ul>
+      <li><strong>Memory storage</strong>: the file stays in RAM (<code>req.file.buffer</code>) until it is validated. Nothing
+        unverified touches the disk.</li>
+      <li><strong>Limits</strong>: one file, no other form fields, and a maximum size (5 MB by default,
+        <code>IMAGE_MAX_BYTES</code>). Without the size limit, one request could fill the server’s memory.</li>
+      <li><strong>Error translation</strong>: multer’s own errors become the project’s <code>AppError</code> codes (Lesson 11),
+        so no other file knows multer exists.</li>
+    </ul>
+  </div>
+</figure>
+
+<p>The middleware runs only on the one route that needs it
+(<a href="../../Backend/src/modules/vocabulary/vocabulary.routes.ts">vocabulary.routes.ts</a>, line 19:
+<code>router.put('/:id/image', imageUpload, controller.setImage)</code>). The controller then hands plain data to the
+service — no Express types beyond this point:</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/vocabulary/vocabulary.controller.ts">Backend/src/modules/vocabulary/vocabulary.controller.ts</a> · lines 65–75</figcaption>
+<pre><code class="language-ts">    // Runs after the multipart middleware has put the file in memory (req.file).
+    setImage: withValidation({ params: vocabularyIdParamsSchema }, async ({ params }, req, res) =&gt; {
+      const file = req.file;
+      if (file === undefined) throw missingFileError(IMAGE_UPLOAD_FIELD);
+      const record = await service.setImage(getUserId(res), params.id, {
+        data: file.buffer,
+        mimeType: file.mimetype,
+        fileName: file.originalname,
+      });
+      sendData(res, toVocabularyDto(record, getImageBaseUrl(req)));
+    }),</code></pre>
+</figure>
+
+<h2 id="trust">2. Never trust the client about a file</h2>
+<p>The client tells you three things about a file: its <strong>name</strong> (<code>apple.png</code>), its declared
+<strong>MIME type</strong> (<code>image/png</code>), and its <strong>bytes</strong>. The first two are just text the client
+chose. Anyone can rename <code>virus.exe</code> to <code>cat.png</code> and claim <code>image/png</code>. Only the bytes tell the
+truth — and most file formats start with a fixed <strong>signature</strong>, also called <em>magic bytes</em>.</p>
+
+<table>
+  <tr><th>Format</th><th>First bytes (hex)</th><th>As text</th></tr>
+  <tr><td>PNG</td><td><code>89 50 4E 47 0D 0A 1A 0A</code></td><td><code>‰PNG…</code></td></tr>
+  <tr><td>JPEG</td><td><code>FF D8 FF</code></td><td>—</td></tr>
+  <tr><td>GIF</td><td><code>47 49 46 38 37/39 61</code></td><td><code>GIF87a</code> / <code>GIF89a</code></td></tr>
+  <tr><td>WebP</td><td><code>52 49 46 46 …(4 bytes)… 57 45 42 50</code></td><td><code>RIFF····WEBP</code></td></tr>
+</table>
+
+<div class="example">
+  <div class="example-title">Example — look at a file’s first bytes (Node, any PNG on your disk)</div>
+<pre><code class="language-js">import { readFileSync } from 'node:fs';
+const bytes = readFileSync('apple.png');
+console.log(bytes.subarray(0, 8));   // &lt;Buffer 89 50 4e 47 0d 0a 1a 0a&gt;</code></pre>
+  <div class="explain"><p>Save as <code>peek.mjs</code> next to a PNG file and run <code>node peek.mjs</code>. Rename a
+  <code>.txt</code> file to <code>.png</code> and try again: the bytes do not change, only the name did.</p></div>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/images/imageValidation.ts">Backend/src/modules/images/imageValidation.ts</a> · lines 3–51 (shortened)</figcaption>
+<pre><code class="language-ts">/**
+ * Pure upload validation (Backend/AI/Features/images.md → Validation).
+ *
+ * Three independent claims must agree: the MIME type the client sent, the file name's
+ * extension, and the file's actual first bytes (its "magic number"). Checking only the MIME
+ * type or the name would let any file in by renaming it. The image is not decoded; the
+ * browser displays it, and Content-Type is always taken from the verified signature.
+ */
+...
+export function validateImage({
+  data,
+  mimeType,
+  fileName,
+  maxBytes,
+}: ImageUploadInput): ImageValidationResult {
+  if (data.byteLength &gt; maxBytes) return { ok: false, code: 'IMAGE_TOO_LARGE' };
+
+  const detected = detectImageExtension(data);
+  const fromName = extensionFromFileName(fileName);
+  if (
+    detected === null ||
+    fromName !== detected ||
+    mimeType.toLowerCase() !== IMAGE_TYPES[detected]
+  ) {
+    return { ok: false, code: 'IMAGE_INVALID_TYPE' };
+  }
+  return { ok: true, extension: detected };
+}
+
+/** Identifies JPEG, PNG, GIF and WebP by their leading bytes; null for anything else. */
+export function detectImageExtension(data: Uint8Array): ImageExtension | null {
+  if (startsWith(data, [0xff, 0xd8, 0xff])) return 'jpg';
+  if (startsWith(data, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'png';
+  if (startsWithAscii(data, 'GIF87a') || startsWithAscii(data, 'GIF89a')) return 'gif';
+  // RIFF container: "RIFF" + 4-byte size + "WEBP"
+  if (startsWithAscii(data, 'RIFF') &amp;&amp; asciiAt(data, 8, 4) === 'WEBP') return 'webp';
+  return null;
+}</code></pre>
+  <div class="explain">
+    <p>The function is <strong>pure</strong>: bytes and strings in, a result out. No disk, no database. That makes it easy
+    to test every case. It <em>returns</em> a result instead of throwing; the service decides to throw (Lesson 11).</p>
+  </div>
+</figure>
+
+<div class="callout warn">
+  <span class="callout-title">Why is SVG not allowed?</span>
+  SVG is an image format written as XML text, and it can contain <code>&lt;script&gt;</code>. A browser opening such an
+  “image” directly may run the script. The allowed list lives in one place, without SVG:
+<pre><code class="language-ts">/**
+ * Allowed image formats: stored extension → Content-Type. SVG is deliberately absent (it can
+ * contain scripts). An upload must agree on MIME type, file extension AND file signature.
+ */
+export const IMAGE_TYPES = {
+  jpg: 'image/jpeg',
+  png: 'image/png',
+  gif: 'image/gif',
+  webp: 'image/webp',
+} as const;</code></pre>
+  <p>(<a href="../../Backend/src/config/constants.ts">Backend/src/config/constants.ts</a>, lines 70–79.)</p>
+</div>
+
+<h2 id="storage">3. Where bytes live: an interface, and safe keys</h2>
+<p>The service never calls <code>fs</code> directly. It talks to an <strong>interface</strong> with three methods. Today the
+implementation writes to a local folder; later it could be cloud storage, and the service would not change.</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/images/imageStorage.ts">Backend/src/modules/images/imageStorage.ts</a> · lines 11–34</figcaption>
+<pre><code class="language-ts">/**
+ * Where image bytes live. Services depend on this interface only, never on `fs`, so local disk
+ * can later be swapped for cloud storage or an online image source (spec requirement).
+ */
+export interface ImageStorage {
+  /** Stores the bytes under a new, server-generated key ("&lt;uuid&gt;.&lt;ext&gt;") and returns the key. */
+  save(data: Uint8Array, extension: ImageExtension): Promise&lt;string&gt;;
+  /** Null when the key is malformed or nothing is stored under it. */
+  read(key: string): Promise&lt;StoredImage | null&gt;;
+  /** Idempotent: removing a missing (or malformed) key is not an error. */
+  remove(key: string): Promise&lt;void&gt;;
+}
+
+const IMAGE_KEY_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|gif|webp)$/;
+
+/**
+ * Validates a storage key and returns its extension. Keys come back from URLs, so this strict
+ * pattern is the first defense against path traversal ("../../.env") and odd file names.
+ */
+export function parseImageKey(key: string): { extension: ImageExtension } | null {
+  const extension = IMAGE_KEY_PATTERN.exec(key)?.[1];
+  return extension === undefined ? null : { extension: extension as ImageExtension };
+}</code></pre>
+  <div class="explain">
+    <p><strong>Path traversal</strong> is an attack where a “file name” such as <code>../../.env</code> walks out of the image
+    folder and reads a secret file. Here the user never chooses the file name: the server generates
+    <code>&lt;uuid&gt;.&lt;ext&gt;</code>, and any key that comes back in a URL must match that exact pattern.</p>
+  </div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/images/localImageStorage.ts">Backend/src/modules/images/localImageStorage.ts</a> · lines 15–31</figcaption>
+<pre><code class="language-ts">export function createLocalImageStorage(directory: string): ImageStorage {
+  const root = resolve(directory);
+  mkdirSync(root, { recursive: true });
+
+  function pathFor(key: string): string | null {
+    if (parseImageKey(key) === null) return null;
+    const path = resolve(root, key);
+    return dirname(path) === root ? path : null;
+  }
+
+  return {
+    async save(data, extension) {
+      const key = `${randomUUID()}.${extension}`;
+      // 'wx' fails instead of overwriting, should a UUID ever collide.
+      await writeFile(resolve(root, key), data, { flag: 'wx' });
+      return key;
+    },</code></pre>
+  <div class="explain">
+    <p>Two layers of defence: the key pattern, then a check that the final path sits <em>directly</em> inside the folder.
+    The <code>'wx'</code> flag means “write, but fail if the file exists” — an old image can never be silently overwritten.</p>
+  </div>
+</figure>
+
+<div class="analogy">
+  A cloakroom. You hand over your coat and get a numbered ticket; you never choose the hook. When you come back, the
+  attendant only accepts tickets in the exact ticket format, and only for hooks in this room.
+</div>
+
+<h2 id="order">4. Two stores, one truth: order of operations</h2>
+<p>Replacing an image changes <strong>two</strong> places: a file on disk, and the <code>image_key</code> column in the
+database. They cannot be updated in one atomic step. So the order must make every possible failure harmless.</p>
+
+<div class="flow">
+  <div class="step">1. save new file <small>disk</small></div>
+  <div class="arrow">→</div>
+  <div class="step">2. update the row <small>database, with a lock</small></div>
+  <div class="arrow">→</div>
+  <div class="step">3. delete old file <small>only after the DB succeeded</small></div>
+</div>
+
+<table>
+  <tr><th>If this step fails…</th><th>Result</th><th>Harmful?</th></tr>
+  <tr><td>1. saving</td><td>Nothing changed</td><td>No</td></tr>
+  <tr><td>2. the database</td><td>The new file is removed again; the word keeps its old image</td><td>No</td></tr>
+  <tr><td>3. deleting the old file</td><td>An unused (“orphan”) file stays on disk; a warning is logged</td><td>No — just wasted space</td></tr>
+</table>
+<p>The dangerous state is a database row pointing at a file that does not exist. This order never produces it.</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/vocabulary/vocabulary.service.ts">Backend/src/modules/vocabulary/vocabulary.service.ts</a> · lines 42–62 and 92–112</figcaption>
+<pre><code class="language-ts">/**
+ * Vocabulary business logic: text rules live in the schemas; this service owns the image
+ * lifecycle, whose ORDER is what keeps disk and database consistent (images.md → Lifecycle):
+ *   write new file → update DB → only after commit, delete the old file.
+ * If the DB step fails, the new file is removed. If deleting an old file fails, we only log it:
+ * an orphan file is harmless, a DB row pointing at a missing file is not.
+ */
+...
+  async function removeFileQuietly(key: string | null): Promise&lt;void&gt; {
+    if (key === null) return;
+    try {
+      await imageStorage.remove(key);
+    } catch (error) {
+      logger.warn({ err: error, imageKey: key }, 'Could not delete image file; it is now orphaned');
+    }
+  }
+...
+    async setImage(userId, id, upload) {
+      const validation = validateImage({ ...upload, maxBytes: maxImageBytes });
+      if (!validation.ok) {
+        throw new AppError(validation.code, 'Image rejected', { maxBytes: maxImageBytes });
+      }
+
+      const newKey = await imageStorage.save(upload.data, validation.extension);
+      let replaced: Awaited&lt;ReturnType&lt;VocabularyRepository['replaceImageKey']&gt;&gt;;
+      try {
+        replaced = await repository.replaceImageKey(userId, id, newKey);
+      } catch (error) {
+        await removeFileQuietly(newKey);
+        throw error;
+      }
+      if (replaced === null) {
+        await removeFileQuietly(newKey);
+        throw notFound(id);
+      }
+      await removeFileQuietly(replaced.previousKey);
+      return replaced.record;
+    },</code></pre>
+</figure>
+
+<h3>A race: two uploads at the same time</h3>
+<p>Imagine two uploads for the same word arrive together. Both read “the old key is A”. Upload 1 writes B, upload 2
+writes C. Both then delete A — and file B is left on disk with nothing pointing at it. The fix is a <strong>row
+lock</strong>: <code>SELECT … FOR UPDATE</code> inside a transaction makes the second request wait until the first has
+finished, so each sees the key it really replaced.</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/vocabulary/vocabulary.repository.ts">Backend/src/modules/vocabulary/vocabulary.repository.ts</a> · lines 93–105</figcaption>
+<pre><code class="language-ts">    replaceImageKey(userId, id, imageKey) {
+      // Row lock (FOR UPDATE) so two concurrent uploads for the same word are serialized and
+      // each sees the key it really replaced; otherwise one replaced file could be orphaned.
+      return prisma.$transaction(async (tx) =&gt; {
+        const rows = await tx.$queryRaw&lt;{ image_key: string | null }[]&gt;`
+          SELECT image_key FROM vocabularies
+          WHERE id = ${id}::uuid AND user_id = ${userId}::uuid FOR UPDATE`;
+        const current = rows[0];
+        if (current === undefined) return null;
+        const record = await tx.vocabulary.update({ where: { id, userId }, data: { imageKey } });
+        return { record, previousKey: current.image_key };
+      });
+    },</code></pre>
+  <div class="explain"><p>The <code>${id}</code> values inside <code>$queryRaw`…`</code> are sent as parameters, not pasted into
+  the SQL, so this raw query is still safe from SQL injection. Lesson 25 goes deeper into transactions and locks.</p></div>
+</figure>
+
+<p>The order is itself a business rule, so a test checks it. Fakes write every call into one shared log:</p>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/vocabulary/vocabulary.image.test.ts">Backend/src/modules/vocabulary/vocabulary.image.test.ts</a> · lines 86–97</figcaption>
+<pre><code class="language-ts">  it('replace: writes the new file, updates the DB, THEN deletes the old file', async () =&gt; {
+    const { service, log } = setup();
+
+    const result = await service.setImage(USER_ID, ID, pngUpload);
+
+    expect(result.imageKey).toBe(NEW_KEY);
+    expect(log).toEqual([
+      'storage.save',
+      `db.replaceImageKey ${NEW_KEY}`,
+      `storage.remove ${OLD_KEY}`,
+    ]);
+  });</code></pre>
+</figure>
+
+<h2 id="serving">5. Serving images back: owner only, cross-origin</h2>
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/images/images.routes.ts">Backend/src/modules/images/images.routes.ts</a> · lines 11–43</figcaption>
+<pre><code class="language-ts">/**
+ * GET /api/v1/images/:key — serves a stored image.
+ *
+ * - Owner-only: the key must belong to one of the signed-in user's words. Someone else's image,
+ *   an orphaned file, a malformed key and an unknown key all answer the same 404, so nothing
+ *   reveals what exists on disk or in other accounts.
+ * - Content-Type comes from the key's verified extension, never from the client.
+ * - `Cross-Origin-Resource-Policy: cross-origin` overrides helmet's `same-origin` default;
+ *   without it the WebApp (a different origin) could not display images.
+ */
+export function createImagesRouter(
+  storage: ImageStorage,
+  ownsImage: (userId: string, imageKey: string) =&gt; Promise&lt;boolean&gt;,
+): Router {
+  const router = Router();
+
+  router.get('/:key', async (req, res) =&gt; {
+    const { key } = req.params;
+    const image = (await ownsImage(getUserId(res), key)) ? await storage.read(key) : null;
+    if (image === null) {
+      throw new AppError('IMAGE_NOT_FOUND', 'Image not found');
+    }
+    res.set({
+      'Content-Type': IMAGE_TYPES[image.extension],
+      'Content-Length': String(image.size),
+      'Cache-Control': IMAGE_CACHE_CONTROL,
+      'Cross-Origin-Resource-Policy': 'cross-origin',
+    });
+    await pipeline(image.stream, res);
+  });
+
+  return router;
+}</code></pre>
+  <div class="explain">
+    <ul>
+      <li><strong>Same 404 for everything</strong>: an attacker cannot learn whether a key exists in another account.</li>
+      <li><strong>Streaming</strong>: <code>pipeline(image.stream, res)</code> sends the file in chunks instead of loading it all
+        into memory.</li>
+      <li><strong>Caching</strong>: a key is never reused for different content, so the browser may cache it for a year
+        (<code>private, max-age=31536000, immutable</code>); <code>private</code> keeps shared proxies from storing it.</li>
+    </ul>
+  </div>
+</figure>
+
+<div class="callout warn">
+  <span class="callout-title">A real problem from this project</span>
+  Images did not show in the WebApp at first. <code>helmet</code> (Lesson 08) sends
+  <code>Cross-Origin-Resource-Policy: same-origin</code> by default, and the WebApp (<code>localhost:5173</code>) is another
+  origin than the API (<code>:3000</code>). The fix relaxes that header <em>on the image route only</em>.
+  <strong>Lesson:</strong> security headers have side effects; relax them narrowly.
+</div>
+
+<h2 id="client">6. The WebApp side: intent first, text first</h2>
+<p>The image picker does <strong>not</strong> upload anything. It only records what the user wants, as a small union
+type (Lesson 04):</p>
+<pre><code class="language-ts">export type ImageChange = { type: 'keep' } | { type: 'set'; file: File } | { type: 'remove' };</code></pre>
+<p>(<a href="../../WebApp/src/features/vocabulary/types.ts">WebApp/src/features/vocabulary/types.ts</a>, line 31.) When the
+user presses Save, the text is saved first as plain JSON. Only then is the image change applied:</p>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/vocabulary/hooks/useFinishVocabularySave.ts">WebApp/src/features/vocabulary/hooks/useFinishVocabularySave.ts</a> · lines 12–51</figcaption>
+<pre><code class="language-ts">/**
+ * Runs after the word's TEXT was saved (Refine create/update succeeded):
+ *   1. apply the image change (upload or remove),
+ *   2. refresh cached word data (the image URL changed),
+ *   3. open the word's detail page.
+ *
+ * Why after, not together: the image belongs to an existing word (no orphan files on the
+ * backend), and text stays plain JSON. If the image step fails the word is already saved, so
+ * the user is told exactly that and taken to the edit page to try the image again.
+ */
+export function useFinishVocabularySave() {
+  ...
+  return useCallback(
+    async (word: Vocabulary, change: ImageChange) =&gt; {
+      try {
+        if (change.type === 'set') await uploadVocabularyImage(word.id, change.file);
+        if (change.type === 'remove') await deleteVocabularyImage(word.id);
+        if (change.type !== 'keep') {
+          await invalidate({
+            resource: VOCABULARY_RESOURCE,
+            invalidates: ['detail', 'list'],
+            id: word.id,
+          });
+        }
+        void navigate(VOCABULARY_ROUTES.show(word.id));
+      } catch (error) {
+        open?.({
+          type: 'error',
+          message: t('vocabulary.image.saveFailed', {
+            word: word.word,
+            reason: getErrorMessage(error),
+          }),
+        });
+        void navigate(VOCABULARY_ROUTES.edit(word.id));
+      }
+    },</code></pre>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../WebApp/src/features/vocabulary/api/vocabularyImageApi.ts">WebApp/src/features/vocabulary/api/vocabularyImageApi.ts</a> · lines 10–16</figcaption>
+<pre><code class="language-ts">const imagePath = (id: string) =&gt; `/vocabularies/${encodeURIComponent(id)}/image`;
+
+export async function uploadVocabularyImage(id: string, file: File): Promise&lt;Vocabulary&gt; {
+  const form = new FormData();
+  form.append(IMAGE_UPLOAD.field, file);
+  return (await apiRequest&lt;Vocabulary&gt;(imagePath(id), { method: 'PUT', body: form })).data;
+}</code></pre>
+  <div class="explain"><p>The WebApp also checks type and size before upload
+  (<a href="../../WebApp/src/features/vocabulary/imageFile.ts">imageFile.ts</a>), only to give quick feedback. The backend
+  checks again, because a client can always be bypassed. The phone app sends files differently; see Lesson 34.</p></div>
+</figure>
+
+<h2 id="mistakes">Common mistakes</h2>
+<table>
+  <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+  <tr><td>Trusting the file name or MIME type</td><td>Any file gets in by renaming it</td><td>MIME + extension + magic bytes must agree</td></tr>
+  <tr><td>Allowing SVG “because it is an image”</td><td>Stored script can run in the browser</td><td>Raster formats only</td></tr>
+  <tr><td>Using the client’s file name on disk</td><td>Path traversal, overwritten files, odd characters</td><td>Server-generated UUID keys, strict key pattern, <code>'wx'</code></td></tr>
+  <tr><td>Deleting the old file before the DB update</td><td>A failed update leaves a row pointing at nothing</td><td>Save new → update DB → delete old</td></tr>
+  <tr><td>Read-then-write without a lock</td><td>Two uploads at once orphan a file</td><td><code>SELECT … FOR UPDATE</code> in a transaction</td></tr>
+  <tr><td>Setting <code>Content-Type</code> by hand for <code>FormData</code></td><td>Missing boundary; the server cannot parse the body</td><td>Let the browser set it</td></tr>
+  <tr><td>Two files whose names differ only by case (<code>DictionaryLinks.tsx</code> / <code>dictionaryLinks.ts</code>)</td><td>Windows treats them as the same file; TypeScript got confused</td><td>Never name two files the same apart from case</td></tr>
+  <tr><td>Test image bytes inside <code>src/</code></td><td>They would ship in the build</td><td>Keep fixtures in <code>tests/fixtures/</code></td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> Rename a <code>.txt</code> file to <code>.png</code> and upload it as a word’s image
+      in the WebApp. What message appears? Look in <code>Backend/storage/images</code>: was anything written?</li>
+    <li><span class="task-level">Easy</span> Upload an image, replace it with another, then delete the word. Watch the files
+      in <code>Backend/storage/images</code> after each step. Which step removes which file?</li>
+    <li><span class="task-level">Medium</span> In the Network tab, open the image request (<code>/api/v1/images/…</code>). Find
+      <code>Cross-Origin-Resource-Policy</code> and <code>Cache-Control</code>. Copy the image URL into a private window. What
+      status do you get, and why?</li>
+    <li><span class="task-level">Medium</span> Run the peek example from section 2 on a JPEG and a GIF. Do the bytes match the
+      table? Find the same bytes in <code>detectImageExtension</code>.</li>
+    <li><span class="task-level">Challenge</span> In <code>vocabulary.service.ts</code>, move
+      <code>await removeFileQuietly(replaced.previousKey)</code> so it runs <em>before</em>
+      <code>repository.replaceImageKey(...)</code> (you will need the old key from <code>findById</code>). Run
+      <code>npm test</code> in <code>Backend</code>. Which test explains why that order is wrong? Restore the code.</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>Why does multer keep the file in memory instead of writing it to disk?</summary>
+    <p>So the bytes can be validated before anything is written. Unverified data never reaches the disk, and the size
+    limit keeps memory use bounded.</p></details>
+  <details><summary>A file is named <code>cat.png</code>, declared as <code>image/png</code>, but starts with <code>FF D8 FF</code>. Accepted?</summary>
+    <p>No. The bytes say JPEG, the name says PNG, so the three claims disagree and the answer is
+    <code>415 IMAGE_INVALID_TYPE</code>.</p></details>
+  <details><summary>What would happen if a URL asked for the key <code>../../.env</code>?</summary>
+    <p>The key does not match <code>IMAGE_KEY_PATTERN</code>, so <code>parseImageKey</code> returns <code>null</code> and the
+    request gets the same 404 as any unknown image. Before that, <code>ownsImage</code> also finds no word with that key.</p></details>
+  <details><summary>Deleting the old file fails after the database was updated. What does the user see?</summary>
+    <p>Success: the word shows the new image. The old file stays on disk as an orphan and a warning is logged. That is
+    harmless, unlike a row pointing at a missing file.</p></details>
+  <details><summary>Why does the WebApp save the text before uploading the image?</summary>
+    <p>The image belongs to an existing word, so for a new word the id must exist first. It also keeps the text request
+    plain JSON. If only the image fails, the user is told the word was saved and is taken to the edit page to retry.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>Files travel as <code>multipart/form-data</code>; multer parses them into memory with strict limits, and its errors
+      become <code>AppError</code> codes.</li>
+    <li>Name, MIME type and magic bytes must all agree; SVG is refused.</li>
+    <li>Services use the <code>ImageStorage</code> interface; keys are server-generated UUIDs checked by a strict pattern.</li>
+    <li>Order keeps disk and database consistent: save new → update row (locked) → delete old.</li>
+    <li>Images are served only to their owner, streamed, cached privately, with a narrow CORP exception.</li>
+    <li>The WebApp records intent (<code>keep / set / remove</code>), saves text first, then the image with <code>FormData</code>.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>

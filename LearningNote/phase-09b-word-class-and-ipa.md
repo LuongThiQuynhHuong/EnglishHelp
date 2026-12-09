@@ -16,7 +16,7 @@
 |---|---|---|
 | The one list of word classes | [constants.ts:34](../Backend/src/config/constants.ts#L34) | `WORD_CLASSES`, `toWordClass` |
 | Required on create, optional on PATCH | [vocabulary.schemas.ts:24](../Backend/src/modules/vocabulary/vocabulary.schemas.ts#L24) | `wordClass`, `ipa`, and the comment at line 45 |
-| Backfill that never overwrites | [migration.sql:29](../Backend/prisma/migrations/20261207130000_backfill_sample_word_class_and_ipa/migration.sql#L29) | `AND v."word_class" IS NULL AND v."ipa" IS NULL` |
+| Backfill that never overwrites | [migration.sql:31](../Backend/prisma/migrations/20261207130000_backfill_sample_word_class_and_ipa/migration.sql#L31) | `AND v."word_class" IS NULL AND v."ipa" IS NULL` |
 | Clue without the answer | [review.mapper.ts:17](../Backend/src/modules/review/review.mapper.ts#L17) | `ipa` is deliberately not sent |
 | Old backups still import | [backupSchema.v1.ts:69](../Backend/src/modules/backup/backupSchema.v1.ts#L69) | `wordClass` and `ipa` optional |
 | Shared UI piece | [QuestionCard.tsx](../WebApp/src/features/review/components/QuestionCard.tsx), [SearchPage.tsx](../WebApp/src/features/search/pages/SearchPage.tsx) | `WordClassTag` |

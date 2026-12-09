@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>14 · Testing the backend: unit and integration tests — English Helper Full-Stack Course</title>
+<link rel="stylesheet" href="assets/course.css">
+<script src="assets/course.js" defer></script>
+</head>
+<body data-lesson="14-testing-the-backend">
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Lessons"></nav>
+<main class="lesson">
+
+<header>
+  <p class="crumb">Part B · Backend · Lesson 14</p>
+  <h1>Testing the backend: unit and integration tests</h1>
+  <p class="meta"><span class="badge intermediate">Intermediate</span><span>⏱ about 60 minutes</span><span>Needs: Lessons 03, 04, 09, 11</span></p>
+  <p class="lead">A test is a small program that runs your code and checks the result. English Helper’s backend has
+  fast <strong>unit tests</strong> for pure logic and <strong>integration tests</strong> that run the real Express app against
+  a real PostgreSQL test database. This lesson teaches you to read, run, write — and break — both.</p>
+</header>
+
+<section class="goals">
+  <h2>You will learn</h2>
+  <ul>
+    <li>Why tests exist, and the “test pyramid”: many small tests, fewer big ones.</li>
+    <li>Vitest basics: <code>describe</code>, <code>it</code>, <code>expect</code>, <code>it.each</code>, and <code>toEqual</code> vs <code>toMatchObject</code>.</li>
+    <li>How to test pure functions, including code that uses randomness.</li>
+    <li>How to replace dependencies with <strong>fakes</strong> and typed <strong>mocks</strong>.</li>
+    <li>How integration tests run the whole app with Supertest on a safe test database.</li>
+    <li>How to prove a test really protects your code (the mutation check), and the Windows shell trap.</li>
+  </ul>
+</section>
+
+<nav class="toc" id="toc" aria-label="On this page"></nav>
+
+<h2 id="why">1. Why test, and what to test</h2>
+<p>Clicking through the app after each change is slow and you will forget a case. A test suite checks hundreds of cases
+in seconds, every time. It also documents the rules: the test names read like a specification.</p>
+
+<pre class="diagram">
+              ▲  slower, fewer, more realistic
+             ╱ ╲
+            ╱ E2E╲        a person or a browser drives the whole product (manual checklist here)
+           ╱──────╲
+          ╱integra-╲      the real app + real database, through HTTP     → tests/integration/*.int.test.ts
+         ╱  tion    ╲
+        ╱────────────╲
+       ╱    unit      ╲    one function or one service, no I/O          → src/**/*.test.ts
+      ╱────────────────╲
+              ▼  faster, many, very precise
+</pre>
+
+<div class="analogy">
+  Building a car. Unit tests check each part on a bench (does this brake pad grip?). Integration tests put the parts
+  together and drive around the factory yard (does the car stop when you press the pedal?). You need both: a perfect
+  brake pad is useless if it is bolted on backwards.
+</div>
+
+<table>
+  <tr><th></th><th>Unit tests</th><th>Integration tests</th></tr>
+  <tr><td>Command</td><td><code>npm test</code></td><td><code>npm run test:integration</code></td></tr>
+  <tr><td>Where</td><td>next to the code: <code>src/**/*.test.ts</code></td><td><code>Backend/tests/integration/*.int.test.ts</code></td></tr>
+  <tr><td>Needs</td><td>nothing</td><td>PostgreSQL running (<code>npm run db:up</code>) and <code>TEST_DATABASE_URL</code></td></tr>
+  <tr><td>Speed</td><td>milliseconds each</td><td>slower; files run one after another</td></tr>
+</table>
+
+<h2 id="vitest">2. Vitest basics</h2>
+<p><strong>Vitest</strong> is the test runner. A test file groups tests with <code>describe</code>, defines each test with
+<code>it</code>, and checks results with <code>expect(...)</code> plus a <em>matcher</em> such as <code>toBe</code>.</p>
+
+<div class="example">
+  <div class="example-title">Example — <code>Backend/src/demo.test.ts</code> (create it, run <code>npx vitest run src/demo.test.ts</code>, then delete it)</div>
+<pre><code class="language-ts">import { describe, expect, it } from 'vitest';
+
+function add(a: number, b: number): number {
+  return a + b;
+}
+
+describe('add', () =&gt; {
+  it('adds two numbers', () =&gt; {
+    expect(add(2, 3)).toBe(5);
+  });
+
+  // One test per row: the table reads like a specification.
+  it.each([
+    [0, 0, 0],
+    [-1, 1, 0],
+    [0.1, 0.2, 0.30000000000000004],
+  ])('add(%d, %d) = %d', (a, b, expected) =&gt; {
+    expect(add(a, b)).toBe(expected);
+  });
+});</code></pre>
+</div>
+
+<h3>Which matcher?</h3>
+<table>
+  <tr><th>Matcher</th><th>Checks</th><th>Use for</th></tr>
+  <tr><td><code>toBe(x)</code></td><td>exactly the same value (<code>Object.is</code>)</td><td>numbers, strings, booleans</td></tr>
+  <tr><td><code>toEqual(x)</code></td><td>same structure, deeply, <em>all</em> fields</td><td>arrays and objects you control fully</td></tr>
+  <tr><td><code>toMatchObject(x)</code></td><td>the fields you list match; extra fields are allowed</td><td>API responses, where only some fields matter</td></tr>
+  <tr><td><code>toHaveBeenCalledWith(...)</code></td><td>a mock was called with these arguments</td><td>checking what a service asked its repository</td></tr>
+  <tr><td><code>await expect(p).rejects…</code></td><td>a promise fails</td><td>error paths</td></tr>
+</table>
+
+<div class="callout warn">
+  <span class="callout-title">A real problem from this project</span>
+  An integration test failed after <code>id</code> was added to the details of an error. It used <code>toEqual</code>, which
+  demands the <em>exact</em> object, so a harmless extra field broke it. Switching to <code>toMatchObject</code> for the
+  parts the test cares about fixed it. <strong>Lesson:</strong> assert on what matters; over-exact tests break on harmless
+  additions.
+</div>
+
+<h2 id="pure">3. Unit tests for pure functions</h2>
+<p>A <strong>pure function</strong> takes inputs and returns an output, with no database, clock, network or randomness
+inside. It is the easiest code to test: no setup, no cleanup. That is one reason the project keeps business rules pure
+(Lesson 24).</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/review/answerNormalization.ts">Backend/src/modules/review/answerNormalization.ts</a> · line 10–12</figcaption>
+<pre><code class="language-ts">export function normalizeAnswer(value: string): string {
+  return value.normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en');
+}</code></pre>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/review/answerNormalization.test.ts">Backend/src/modules/review/answerNormalization.test.ts</a> · lines 5–17 and 40–47</figcaption>
+<pre><code class="language-ts">describe('normalizeAnswer', () =&gt; {
+  it.each([
+    ['trims surrounding whitespace', '  apple \n', 'apple'],
+    ['lower-cases', 'ApPLE', 'apple'],
+    ['collapses runs of internal spaces', 'look   after', 'look after'],
+    ['collapses tabs and newlines inside', 'look\t\nafter', 'look after'],
+    ...
+    ['lower-cases without locale surprises', 'I', 'i'],
+  ])('%s', (_name, input, expected) =&gt; {
+    expect(normalizeAnswer(input)).toBe(expected);
+  });
+});
+...
+  it.each([
+    ['a different word', 'apples', 'apple'],
+    ['a missing space', 'lookafter', 'look after'],
+    ['a skipped answer', null, 'apple'],
+    ['a blank answer', '   ', 'apple'],
+  ])('rejects %s', (_name, answer, word) =&gt; {
+    expect(isCorrectAnswer(answer, word)).toBe(false);
+  });</code></pre>
+  <div class="explain"><p>Each row has a human-readable name as its first column, so a failure says <em>which rule</em>
+  broke (“collapses runs of internal spaces”), not just “expected X, got Y”. Notice the tests cover what must be
+  <em>rejected</em> too, not only the happy path.</p></div>
+</figure>
+
+<h3>Testing code that uses randomness</h3>
+<p>“Pick 10 random words” cannot be tested if the result changes on every run. The solution: the function
+<em>receives</em> its random source as a parameter. Production passes <code>Math.random</code>
+(<a href="../../Backend/src/app.ts">app.ts</a>, line 214); tests pass a <strong>seeded</strong> generator that always returns
+the same sequence.</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/review/selection.test.ts">Backend/src/modules/review/selection.test.ts</a> · lines 35–46 and 172–178</figcaption>
+<pre><code class="language-ts">/** Deterministic RNG (mulberry32), so "random" tests are reproducible. */
+function seeded(seed: number): RandomSource {
+  let state = seed;
+  return () =&gt; {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state &gt;&gt;&gt; 15), 1 | state);
+    t = (t + Math.imul(t ^ (t &gt;&gt;&gt; 7), 61 | t)) ^ t;
+    return ((t ^ (t &gt;&gt;&gt; 14)) &gt;&gt;&gt; 0) / 4_294_967_296;
+  };
+}
+
+const notRandom: RandomSource = () =&gt; 0;
+...
+describe('sampleWithoutReplacement', () =&gt; {
+  it('never repeats an id, even with an RNG stuck at its extremes', () =&gt; {
+    for (const random of [() =&gt; 0, () =&gt; 0.999_999, () =&gt; 1]) {
+      const sample = sampleWithoutReplacement(['a', 'b', 'c', 'd'], 4, random);
+      expect([...sample].sort()).toEqual(['a', 'b', 'c', 'd']);
+    }
+  });</code></pre>
+  <div class="explain"><p>You do not need to understand the bit operations in <code>seeded</code>: it is a known small
+  random-number algorithm. What matters is the idea — <strong>inject what you cannot control</strong> (time, randomness,
+  the network) so tests can control it. The second test feeds extreme values (always 0, always almost 1) to hunt edge
+  cases.</p></div>
+</figure>
+
+<h2 id="fakes">4. Fakes and typed mocks for services</h2>
+<p>A service needs a repository, and the repository needs a database. To unit-test the service alone, pass it a
+<strong>fake</strong> repository: an object with the same methods that returns prepared data. Vitest’s <code>vi.fn()</code>
+creates a <strong>mock</strong> function that also records every call, so the test can check what was asked.</p>
+
+<div class="example">
+  <div class="example-title">Example — a mock records its calls</div>
+<pre><code class="language-ts">import { expect, it, vi } from 'vitest';
+
+it('greets through the sender', () =&gt; {
+  const send = vi.fn&lt;(text: string) =&gt; void&gt;();   // typed: only (string) =&gt; void allowed
+  const greet = (name: string, sender: (t: string) =&gt; void) =&gt; sender(`Hello ${name}`);
+
+  greet('Ann', send);
+
+  expect(send).toHaveBeenCalledWith('Hello Ann');
+  expect(send).toHaveBeenCalledTimes(1);
+});</code></pre>
+</div>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/src/modules/vocabulary/vocabulary.service.test.ts">Backend/src/modules/vocabulary/vocabulary.service.test.ts</a> · lines 43–76</figcaption>
+<pre><code class="language-ts">/** Text-field behavior only; the image lifecycle is covered in vocabulary.image.test.ts. */
+function serviceWith(repository: VocabularyRepository) {
+  return createVocabularyService({
+    repository,
+    imageStorage: { save: vi.fn(), read: vi.fn(), remove: vi.fn() },
+    maxImageBytes: 1024,
+    logger: { warn: vi.fn() },
+  });
+}
+
+describe('vocabulary service', () =&gt; {
+  it('translates page/pageSize into skip/take and returns pagination meta', async () =&gt; {
+    const list = vi.fn&lt;VocabularyRepository['list']&gt;(() =&gt;
+      Promise.resolve({ items: [record], total: 41 }),
+    );
+    const service = serviceWith(fakeRepository({ list }));
+
+    const result = await service.list(USER_ID, {
+      q: 'app',
+      page: 3,
+      pageSize: 20,
+      sortBy: 'word',
+      sortOrder: 'asc',
+    });
+
+    expect(list).toHaveBeenCalledWith(USER_ID, {
+      search: 'app',
+      sortBy: 'word',
+      sortOrder: 'asc',
+      skip: 40,
+      take: 20,
+    });
+    expect(result.meta).toEqual({ page: 3, pageSize: 20, total: 41 });
+  });</code></pre>
+  <div class="explain">
+    <p>Two habits worth copying:</p>
+    <ul>
+      <li><strong><code>serviceWith(...)</code></strong> builds the service with harmless defaults for everything the test does not
+        care about. When the service later gained new dependencies (storage, size limit, logger), only this helper had
+        to change — not every test.</li>
+      <li><strong><code>vi.fn&lt;VocabularyRepository['list']&gt;</code></strong> gives the mock the exact type of the real method.
+        A fake that returns the wrong shape is now a compile error.</li>
+    </ul>
+    <p>This is only possible because the service <em>receives</em> its repository (dependency injection, Lesson 09).</p>
+  </div>
+</figure>
+
+<div class="callout note">
+  <span class="callout-title">Problems the project hit with mocks</span>
+  <ul>
+    <li>Lint rule <code>unbound-method</code> fired on <code>expect(repository.insertMany)</code>: asserting on an object’s method
+      detaches it from <code>this</code>. Fix: standalone typed mocks, <code>const insertMany = vi.fn&lt;BackupRepository['insertMany']&gt;()</code>
+      (<a href="../../Backend/src/modules/backup/backup.service.test.ts">backup.service.test.ts</a>, lines 57–61).</li>
+    <li>Wrapping a <em>generic</em> method in <code>vi.fn(...)</code> lost its type parameters. Fix: write that fake as a plain
+      method. Mocks can erase types; keep fakes typed.</li>
+  </ul>
+</div>
+
+<h2 id="integration">5. Integration tests: the real app on a real test database</h2>
+<p>Unit tests cannot catch a wrong SQL filter, a missing route, or a middleware in the wrong order. Integration tests
+send real HTTP requests to the real Express app with <strong>Supertest</strong>, which calls the app in-process — no port,
+no running server.</p>
+
+<p>This works because of the <strong>app factory</strong> (Lesson 08): <code>createApp(dependencies)</code> receives its database
+client, logger and image storage. Tests pass test versions:</p>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/tests/integration/support/testContext.ts">Backend/tests/integration/support/testContext.ts</a> · lines 71–94 and 110–118</figcaption>
+<pre><code class="language-ts">/**
+ * The real app wired to the test database (DATABASE_URL is set to the test database by
+ * vitest.integration.config.ts) and a fresh temporary image folder. One per test file.
+ */
+export function createTestContext(
+  databaseUrl = requireDatabaseUrl(),
+  { googleEnabled = true }: TestContextOptions = {},
+): TestContext {
+  const prisma = createPrismaClient(databaseUrl);
+  const imageDir = mkdtempSync(join(tmpdir(), 'englishhelper-images-'));
+  const app = createApp({
+    config: {
+      corsOrigins: [TEST_ALLOWED_ORIGIN],
+      imageMaxBytes: TEST_IMAGE_MAX_BYTES,
+      ...
+    },
+    logger: createLogger('test'),
+    prisma,
+    imageStorage: createLocalImageStorage(imageDir),
+    googleVerifier: googleEnabled ? fakeGoogleVerifier : null,
+  });
+  ...
+}
+
+/**
+ * Restores the empty, freshly-migrated state: no accounts, sessions, vocabulary, submissions or
+ * settings (settings rows are created per user on first use). CASCADE also empties every table
+ * that references `users`, including rows that have no owner.
+ * Raw SQL is fine here: tests are not bound by the "only repositories call Prisma" rule.
+ */
+export async function resetDatabase(prisma: PrismaClient): Promise&lt;void&gt; {
+  await prisma.$executeRaw`TRUNCATE TABLE users CASCADE`;
+}</code></pre>
+  <div class="explain"><p>Small upload limits (64 KB) let “file too large” be tested without megabytes of data. A fake
+  Google verifier means no test touches the network (Lesson 28). <code>resetDatabase</code> runs before each test, so tests
+  never depend on each other’s data.</p></div>
+</figure>
+
+<figure class="code">
+  <figcaption><a href="../../Backend/tests/integration/vocabulary.int.test.ts">Backend/tests/integration/vocabulary.int.test.ts</a> · lines 26–39 and 402–427</figcaption>
+<pre><code class="language-ts">describe('/api/v1/vocabularies', () =&gt; {
+  const context = createTestContext();
+  const { app, prisma } = context;
+
+  let user: TestUser;
+
+  beforeEach(async () =&gt; {
+    await resetDatabase(prisma);
+    user = await signIn(app);
+  });
+
+  afterAll(async () =&gt; {
+    await context.dispose();
+  });
+  ...
+    async function search(q: string): Promise&lt;string[]&gt; {
+      const response = await user.agent.get('/api/v1/vocabularies').query({ q }).expect(200);
+      return (response.body as { data: VocabularyBody[] }).data.map((item) =&gt; item.word).sort();
+    }
+    ...
+    it('matches % and _ literally, not as wildcards', async () =&gt; {
+      expect(await search('50%')).toEqual(['discount']);
+      expect(await search('a_b')).toEqual(['discount']);
+      expect(await search('m%y')).toEqual([]);
+    });
+
+    it('treats a blank search as no filter', async () =&gt; {
+      expect(await search('   ')).toHaveLength(3);
+    });</code></pre>
+  <div class="explain"><p><code>signIn</code> registers an account through the real API and returns a Supertest
+  <em>agent</em> that keeps the session cookie, like a browser tab. <code>beforeEach</code> runs before every test,
+  <code>afterAll</code> once at the end. These tests are the API contract: if they pass, the WebApp and the MobileApp can rely
+  on the behaviour.</p></div>
+</figure>
+
+<h3>Guards that protect your real data</h3>
+<p><code>resetDatabase</code> deletes everything. Pointing it at your development database by mistake would wipe your words.
+So the project makes that mistake <em>impossible</em>: the test database name must end in <code>_test</code>.</p>
+<figure class="code">
+  <figcaption><a href="../../Backend/tests/integration/support/testDatabaseUrl.ts">Backend/tests/integration/support/testDatabaseUrl.ts</a> · lines 7–31</figcaption>
+<pre><code class="language-ts">/**
+ * The integration-test database URL: TEST_DATABASE_URL from the shell, else from Backend/.env.
+ *
+ * Safety: tests TRUNCATE tables, so the database name MUST end in `_test`. This guard is what
+ * keeps a misconfigured run from wiping development data.
+ */
+export function resolveTestDatabaseUrl(): string {
+  ...
+  if (!new URL(url).pathname.endsWith('_test')) {
+    throw new Error(
+      `Refusing to run integration tests: database name in "${url}" must end in _test.`,
+    );
+  }
+  return url;
+}</code></pre>
+  <div class="explain"><p>The guard works in both directions: the seed script refuses a <code>*_test</code> database
+  (<a href="../../Backend/prisma/seed.ts">prisma/seed.ts</a>, lines 140–141). <strong>Make the dangerous mistake impossible,
+  not just unlikely.</strong> The integration config also sets <code>fileParallelism: false</code>, because all files share one
+  database (<a href="../../Backend/vitest.integration.config.ts">vitest.integration.config.ts</a>).</p></div>
+</figure>
+
+<h3>The journey test</h3>
+<p>Each feature has its own test file. One more file,
+<a href="../../Backend/tests/integration/journey.int.test.ts">journey.int.test.ts</a>, walks one user through
+<em>everything</em> in order: add words with an image → change settings → review → statistics → export → wipe → import →
+import again. Its steps share state on purpose. It proves the features fit together, which per-feature tests cannot.</p>
+
+<h2 id="mutation">6. Prove the test works: the mutation check</h2>
+<p>A green test proves nothing until you have seen it go red for the right reason. A <strong>mutation check</strong> is
+simple: break the code on purpose, run the tests, and confirm a test fails with a message that explains the bug. Then
+restore the code.</p>
+
+<div class="flow">
+  <div class="step">tests green</div>
+  <div class="arrow">→</div>
+  <div class="step">break one line <small>on purpose</small></div>
+  <div class="arrow">→</div>
+  <div class="step">a test goes red? <small>with a clear name</small></div>
+  <div class="arrow">→</div>
+  <div class="step">restore <small><code>git diff</code> is empty</small></div>
+</div>
+
+<div class="callout warn">
+  <span class="callout-title">A real problem from this project</span>
+  A concurrency test for duplicate review submissions was green — but the “pre-check” could catch every duplicate on
+  its own, so the database fallback was never exercised. The fix was a test that holds a row lock so both requests pass
+  the pre-check; the fallback was then disabled temporarily to watch that test fail
+  (<a href="../../Backend/tests/integration/review.int.test.ts">review.int.test.ts</a>, lines 399–423; Lesson 25).
+</div>
+
+<h3>Running the tests — and the Windows trap</h3>
+<pre><code class="language-bash">cd Backend
+npm test                                   # all unit tests
+npx vitest run src/shared/db               # one folder
+npx vitest run -t "escapes"                # tests whose name matches
+npm run db:up                              # integration tests need PostgreSQL
+npm run test:integration</code></pre>
+
+<div class="callout warn">
+  <span class="callout-title">Every test fails at once? Check your terminal.</span>
+  Run Vitest from <strong>PowerShell or the VS Code terminal</strong>, not Git Bash. From Git Bash, Node can see the folder
+  as <code>e:\…</code> while Vitest uses <code>E:\…</code>; Vitest then loads two copies of its runner and <em>every</em> file
+  fails with <code>Cannot read properties of undefined (reading 'config')</code> — even untouched files.
+  (<a href="../../Backend/AI/Rules/testing.md">Backend/AI/Rules/testing.md</a>.) <strong>When everything fails at once, suspect
+  the environment before the code.</strong>
+</div>
+
+<h2 id="mistakes">Common mistakes</h2>
+<table>
+  <tr><th>Mistake</th><th>What happens</th><th>Fix</th></tr>
+  <tr><td>Only testing the happy path</td><td>Edge cases (blank, too long, special characters) break unnoticed</td><td><code>it.each</code> tables with “rejects …” rows</td></tr>
+  <tr><td><code>toEqual</code> on a whole API response</td><td>A harmless new field breaks the test</td><td><code>toMatchObject</code> for the fields that matter</td></tr>
+  <tr><td>Using <code>Math.random()</code> or <code>new Date()</code> inside logic</td><td>Tests are flaky or cannot check results</td><td>Inject <code>random</code> and <code>now</code>; use a seeded generator in tests</td></tr>
+  <tr><td>Tests that share data</td><td>Pass alone, fail together (or the other way round)</td><td><code>resetDatabase</code> in <code>beforeEach</code>; clean globals</td></tr>
+  <tr><td>A fake that behaves differently from the real thing</td><td>Tests lie: green tests, broken app</td><td>Keep fakes typed and faithful; back them with integration tests</td></tr>
+  <tr><td>Trusting a test you never saw fail</td><td>It may not test the path you think</td><td>Mutation check</td></tr>
+  <tr><td>Running Vitest from Git Bash on Windows</td><td>Every file fails with “reading 'config'”</td><td>PowerShell or the VS Code terminal</td></tr>
+  <tr><td>A test request returned a “different” result on replay</td><td>Supertest uses a new port per request, and image URLs include the host</td><td>Set a fixed <code>Host</code> header (see the journey test)</td></tr>
+</table>
+
+<h2 id="practice">Practice</h2>
+<section class="practice">
+  <ol>
+    <li><span class="task-level">Easy</span> In <code>Backend</code> (PowerShell), run <code>npm test</code>. How many test files and
+      tests pass? Then run only the normalization tests: <code>npx vitest run src/modules/review/answerNormalization</code>.</li>
+    <li><span class="task-level">Easy</span> Add one row to the <code>normalizeAnswer</code> table: a leading tab and
+      upper-case letters, for example <code>['mixed case and tab', '\tBANK', 'bank']</code>. Run it. Then remove the row (or
+      keep it, if you think it documents a rule).</li>
+    <li><span class="task-level">Medium</span> Mutation check: in <code>escapeLikePattern.ts</code>, change the regex to
+      <code>/[%_]/g</code> (forgetting the backslash). Run <code>npm test</code>. Which row fails? Restore the file and check
+      <code>git diff</code> is empty.</li>
+    <li><span class="task-level">Medium</span> Start the database and run <code>npm run test:integration</code>. Then temporarily
+      change <code>TEST_DATABASE_URL</code> in <code>Backend/.env</code> so the name no longer ends in <code>_test</code> and run it
+      again. What stops the run? Restore the value.</li>
+    <li><span class="task-level">Challenge</span> Write a new unit test file for <code>toSkipTake</code>
+      (<code>Backend/src/shared/http/pagination.test.ts</code>) with an <code>it.each</code> table: page 1, page 2, page 3 with size
+      25. Then break <code>toSkipTake</code> to <code>page * pageSize</code> and watch your test catch it. Restore the code.</li>
+  </ol>
+</section>
+
+<h2 id="quiz">Check yourself</h2>
+<section class="quiz">
+  <details><summary>What is the difference between <code>toEqual</code> and <code>toMatchObject</code>?</summary>
+    <p><code>toEqual</code> requires the same structure with all fields. <code>toMatchObject</code> only requires the fields you
+    list to match; extra fields are allowed.</p></details>
+  <details><summary>How can a test check a function that picks words at random?</summary>
+    <p>The function receives its random source as a parameter. Tests pass a seeded generator (or a fixed function like
+    <code>() =&gt; 0</code>), so the “random” result is the same on every run.</p></details>
+  <details><summary>Why can integration tests run the app without starting a server on a port?</summary>
+    <p><code>createApp</code> builds the Express app without listening, and Supertest calls it in-process. The test passes
+    its own dependencies (test database, temporary image folder, fake Google verifier).</p></details>
+  <details><summary>What prevents the integration tests from wiping your development words?</summary>
+    <p>The test database URL must end in <code>_test</code>; otherwise <code>resolveTestDatabaseUrl</code> and
+    <code>createTestContext</code> throw before any test runs. The seed refuses <code>_test</code> databases in the other
+    direction.</p></details>
+  <details><summary>All 40 test files fail with the same strange error after you changed one line. First step?</summary>
+    <p>Suspect the environment: on Windows, check that you are not running from Git Bash (drive-letter case). One line
+    rarely breaks every file at once.</p></details>
+</section>
+
+<section class="summary">
+  <h2>Summary</h2>
+  <ul>
+    <li>Many fast unit tests (<code>npm test</code>), fewer integration tests (<code>npm run test:integration</code>), one journey test.</li>
+    <li>Vitest: <code>describe</code>/<code>it</code>/<code>expect</code>; <code>it.each</code> tables with readable names; prefer
+      <code>toMatchObject</code> for API responses.</li>
+    <li>Pure functions are easy to test; inject time and randomness. Services get typed fakes via helpers like
+      <code>serviceWith</code>.</li>
+    <li>Integration tests run the real app via Supertest on a <code>*_test</code> database, reset before every test.</li>
+    <li>See every test fail once (mutation check). Run Vitest from PowerShell on Windows.</li>
+  </ul>
+</section>
+
+</main>
+</div>
+</body>
+</html>
