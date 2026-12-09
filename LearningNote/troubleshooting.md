@@ -28,7 +28,19 @@
 | Google sign-in: `401 GOOGLE_TOKEN_INVALID` | Wrong audience (client ID differs between WebApp and Backend), expired token, bad signature | The backend log line `Google ID token rejected` has the reason (never the token) |
 | Google sign-in: `403 GOOGLE_EMAIL_UNVERIFIED` | Google has not verified that email, so it is not used to link or create | [auth.service.ts:89](../Backend/src/modules/auth/auth.service.ts#L89) |
 | Migration fails on an existing database after adding a required column | `NOT NULL` without a value for old rows | Add the column nullable, backfill, then enforce in the API (Interlude) |
+| MobileApp: "cannot reach the server" on the emulator | No `adb reverse`, or Metro started before `.env` changed | `adb reverse tcp:3000 tcp:3000`; restart Metro; [networking-and-auth.md](../MobileApp/AI/Rules/networking-and-auth.md) |
+| MobileApp: same error on a phone over Wi-Fi | Backend bound to `127.0.0.1`, firewall, or `http://` blocked | `HOST=0.0.0.0`, firewall rule, cleartext plugin in [app.config.ts](../MobileApp/app.config.ts) |
+| MobileApp Jest: "Cannot find module 'expo-asset'" | Package nested under `expo/node_modules` | `npx expo install expo-asset` ([Phase 11](phase-11-mobile-app.md)) |
+| MobileApp Jest: "Invalid hook call" in full-app tests | Route folder resolved with a different drive-letter case | [renderApp.tsx](../MobileApp/src/test/renderApp.tsx) |
+| MobileApp Jest: second test renders an empty screen | Un-awaited `fireEvent` / `render` / `cleanup` (RNTL 14 is async) | `await` them; [setup.ts](../MobileApp/src/test/setup.ts) |
+| MobileApp Android build: `undefined symbol: std::__ndk1::…` | Space in the Android SDK path (8.3 short name of `clang++`) | [MobileApp testing.md](../MobileApp/AI/Rules/testing.md#building-the-development-app-on-windows) |
+| MobileApp Android build: `ninja: error: mkdir(…): No such file or directory` | Path over 260 characters; old ninja | Same section: long paths on + `cmake.dir` to CMake 3.31 |
+| MobileApp: no "Continue with Google" button | Running in Expo Go (no native module), or `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` unset | [MobileApp auth.md](../MobileApp/AI/Features/auth.md#sign-in-with-google) |
+| MobileApp Google sign-in: warning with code `10` (`DEVELOPER_ERROR`) | Package name or SHA-1 does not match the Android OAuth client | [networking-and-auth.md](../MobileApp/AI/Rules/networking-and-auth.md#sign-in-with-google) |
+| MobileApp on a device: photo upload or backup import says "Cannot reach the server", backend log has no request | `expo/fetch` rejects React Native file parts; uploads must use `XMLHttpRequest` | [networking-and-auth.md](../MobileApp/AI/Rules/networking-and-auth.md#uploads-use-xmlhttprequest) |
+| MobileApp: "Connecting to the server…" never ends | The server does not answer at all (closed port on the emulator, firewall, wrong LAN IP); the error shows after `REQUEST_TIMEOUT_MS` | [networking-and-auth.md](../MobileApp/AI/Rules/networking-and-auth.md#timeouts) |
+| MobileApp: sign-in succeeds but stays on Sign in | The `/auth/me` query was removed while observed | [AuthProvider.tsx:24](../MobileApp/src/providers/AuthProvider.tsx#L24) |
 
 ---
 
-← [Phase 10b — Sign in with Google](phase-10b-google-sign-in.md) · [Index](README.md) · [Debugging techniques we used](debugging-techniques.md) →
+← [Phase 11 — A React Native client for the same API](phase-11-mobile-app.md) · [Index](README.md) · [Debugging techniques we used](debugging-techniques.md) →

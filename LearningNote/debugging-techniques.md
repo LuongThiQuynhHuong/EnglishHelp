@@ -14,7 +14,12 @@
 12. **Let an integration test find the race.** Two simultaneous sign-ins gave `409` instead of `200`; a unit test that fails without the one-line fix keeps it fixed (Phase 10b).
 13. **Stub the outside world.** A fake `window.google` in the browser tests and a fake verifier with a locally generated RSA key on the server mean no test needs the network or a real Google account.
 14. **Console errors from a provider are often configuration.** Read the exact message (`origin_not_allowed`) and check the provider's dashboard before touching code.
-15. **Before committing:** `git status` and `git diff`; never commit `.env*` (except `.env.example`), `Backend/storage/` or certificates.
+15. **Read the platform's native source.** Whether Android sends the session cookie with `fetch` and `<Image>` was answered by reading React Native's `NetworkingModule.kt` and `FrescoModule.kt` for the installed version, then marked "not proven" until a device run (Phase 11).
+16. **Read the types after an upgrade.** `fireEvent(...): Promise<void>` in RNTL 14 explained "passes alone, empty screen together" (Phase 11).
+17. **Log the error a catch-all hides** (Phase 11). The phone said "Cannot reach the server" for an upload. A temporary `console.warn` in `httpClient`'s catch printed the real error (`Unsupported FormDataPart implementation`) in the Metro terminal; the backend log showed no request. Remove the log after use.
+18. **Test the network from inside the device** (Phase 11). `adb shell` then `nc -w 20 <host> <port>` showed that the emulator gets no answer from a closed port, while `curl` on the PC was refused at once. The same check from both sides tells "refused" from "no answer".
+19. **Timed screenshots for startup timing** (Phase 11). `uiautomator dump` takes seconds while a spinner runs, so its output has no reliable time. `adb exec-out screencap -p` in a loop, with the elapsed seconds in the file name, measured the 15 s timeout.
+20. **Before committing:** `git status` and `git diff`; never commit `.env*` (except `.env.example`), `Backend/storage/` or certificates.
 
 ---
 

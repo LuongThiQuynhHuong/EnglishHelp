@@ -121,6 +121,8 @@ Verified on 2026-12-01 with a self-signed certificate: the backend serves HTTPS 
 5. PostgreSQL stays bound to `127.0.0.1` (see `docker-compose.yml`). Only the API talks to it.
 6. Revert to `HOST=127.0.0.1` when you are done.
 
+The **MobileApp** reaches the API either through `adb reverse` (emulator or USB phone; the backend can stay on `127.0.0.1`) or over the LAN with `HOST=0.0.0.0` and plain HTTP. It needs no CORS entry (native requests send no `Origin`). Setup and its security notes: [MobileApp/AI/Rules/networking-and-auth.md](../../../MobileApp/AI/Rules/networking-and-auth.md).
+
 ## Troubleshooting
 | Symptom | Likely cause / fix |
 |---|---|

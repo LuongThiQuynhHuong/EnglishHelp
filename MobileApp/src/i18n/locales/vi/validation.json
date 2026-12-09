@@ -1,0 +1,8 @@
+{
+  "required": "Vui lòng nhập trường này.",
+  "tooLong": "Tối đa {{maximum}} ký tự.",
+  "tooShort": "Tối thiểu {{minimum}} ký tự.",
+  "numberTooBig": "Tối đa là {{maximum}}.",
+  "numberTooSmall": "Tối thiểu là {{minimum}}.",
+  "invalid": "Giá trị không hợp lệ."
+}

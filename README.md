@@ -1,11 +1,12 @@
 # English Helper
 
-A local web app for learning, storing, searching and reviewing English vocabulary with Vietnamese and English meanings. Built on the PERN stack: PostgreSQL, Express, React, Node.js.
+A local web and Android app for learning, storing, searching and reviewing English vocabulary with Vietnamese and English meanings. Built on the PERN stack: PostgreSQL, Express, React, Node.js, with a React Native client for phones.
 
 | Project | Stack |
 |---|---|
 | [Backend/](Backend/) | Node.js, Express 5, TypeScript, Prisma 7, PostgreSQL |
 | [WebApp/](WebApp/) | React 19, Vite, TypeScript, Refine 5, Ant Design 5, i18next |
+| [MobileApp/](MobileApp/) | React Native 0.88, Expo SDK 58, Expo Router, React Native Paper, TanStack Query, i18next |
 
 ## Features
 - **Accounts:** register and sign in with an email and a password. Each account has its own words, statistics and settings.
@@ -14,7 +15,7 @@ A local web app for learning, storing, searching and reviewing English vocabular
 - **Home dashboard:** totals, most mistaken and recently added words, Quick Start Review.
 - **Settings:** English / Vietnamese interface, review group size, and a JSON backup (export, and import with duplicate detection).
 
-Everything runs locally; PostgreSQL is the only data store. The browser stores no data except the interface-language hint; the sign-in session is an HttpOnly cookie.
+The mobile app has the same features (camera photos for words, backups through the phone's share sheet). Everything runs locally; PostgreSQL is the only data store. The browser and the phone store no data except the interface-language hint; the sign-in session is an HttpOnly cookie.
 
 ## Quick start
 Requires Node.js ≥ 22.12 and Docker Desktop (running), or an existing PostgreSQL.
@@ -40,13 +41,26 @@ First run: open the app and choose **Create one** on the sign-in page to registe
 
 Full setup (database, environment variables, optional HTTPS): [Backend/AI/Rules/local-setup.md](Backend/AI/Rules/local-setup.md).
 
+### Mobile app (Android)
+Requires the Android SDK, JDK 17 and an emulator or a phone with USB debugging. The backend runs as above.
+
+```bash
+cd MobileApp
+cp .env.example .env              # emulator: EXPO_PUBLIC_API_BASE_URL=http://localhost:3000/api/v1
+npm install
+adb reverse tcp:3000 tcp:3000     # the device's localhost:3000 → the PC's API
+npm run android:run               # builds and installs the development app, starts Metro
+```
+
+A phone on the same Wi-Fi instead uses `http://<PC-LAN-IP>:3000/api/v1` and a backend started with `HOST=0.0.0.0`; read the security notes first: [MobileApp/AI/Rules/networking-and-auth.md](MobileApp/AI/Rules/networking-and-auth.md).
+
 ## Checks
-Run inside `Backend/` and `WebApp/`: `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm test`, `npm run build`. The backend also has `npm run test:integration` (PostgreSQL running). On Windows, run tests from PowerShell or the VS Code terminal (see [Backend testing](Backend/AI/Rules/testing.md)).
+Run inside `Backend/`, `WebApp/` and `MobileApp/`: `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm test`, `npm run build`. The backend also has `npm run test:integration` (PostgreSQL running). On Windows, run tests from PowerShell or the VS Code terminal (see [Backend testing](Backend/AI/Rules/testing.md)).
 
 ## Backups
-Settings → **Export backup** downloads one JSON file with every word of the signed-in account, its statistics and its image. **Import backup** restores it into the signed-in account, on any machine; existing words are never changed, and duplicates are skipped and reported.
+Settings → **Export backup** downloads (in the mobile app: shares) one JSON file with every word of the signed-in account, its statistics and its image. **Import backup** restores it into the signed-in account, on any machine; existing words are never changed, and duplicates are skipped and reported.
 
 ## Documentation
 - [LearningNote/](LearningNote/README.md): learning notes on the PERN concepts in each phase, one lesson per file, with troubleshooting and exercises.
 - [AGENTS.md](AGENTS.md): architecture, conventions, commands, project status, and the documentation index.
-- `Backend/AI/` and `WebApp/AI/`: rules and feature specifications for each project.
+- `Backend/AI/`, `WebApp/AI/` and `MobileApp/AI/`: rules and feature specifications for each project.

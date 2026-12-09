@@ -1,0 +1,13 @@
+{
+  "appName": "English Helper",
+  "loading": "Loading…",
+  "retry": "Retry",
+  "save": "Save",
+  "cancel": "Cancel",
+  "edit": "Edit",
+  "delete": "Delete",
+  "languages": {
+    "en": "English",
+    "vi": "Vietnamese"
+  }
+}

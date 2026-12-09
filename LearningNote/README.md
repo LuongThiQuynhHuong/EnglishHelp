@@ -32,6 +32,7 @@ Each lesson has the same parts:
 | 9b | [Changing a live data model: word class and IPA](phase-09b-word-class-and-ipa.md) | Nullable first, PATCH semantics, safe backfill |
 | 10 | [Accounts: passwords, sessions, per-user data](phase-10-accounts.md) | scrypt, hashed session tokens, cookie flags, isolation |
 | 10b | [Sign in with Google](phase-10b-google-sign-in.md) | Verifying an ID token, account linking, StrictMode |
+| 11 | [A React Native client for the same API](phase-11-mobile-app.md) | Expo Router guards, native cookie jar, emulator vs LAN, async RNTL |
 
 ## Look things up
 - [Troubleshooting index](troubleshooting.md): you see a symptom, it tells you the likely cause and where to look.

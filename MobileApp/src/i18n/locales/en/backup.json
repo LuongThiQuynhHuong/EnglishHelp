@@ -1,0 +1,42 @@
+{
+  "title": "Backup",
+  "export": {
+    "description": "Create one JSON file with all words, their review statistics and images, then save or share it.",
+    "button": "Export backup",
+    "done_one": "Backup created ({{count}} word).",
+    "done_other": "Backup created ({{count}} words).",
+    "doneUnknownCount": "Backup created.",
+    "failed": "The backup could not be exported.",
+    "shareTitle": "Save or share the backup",
+    "shareUnavailable": "This phone cannot share files, so the backup cannot be saved."
+  },
+  "import": {
+    "description": "Restore words from a backup file. Existing words are kept; duplicates are skipped.",
+    "button": "Import backup",
+    "running": "Importing…",
+    "tooLarge": "This file is too large. The maximum is {{maxMb}} MB.",
+    "confirmTitle": "Import “{{fileName}}”?",
+    "confirmDescription": "Words in the file are added to your vocabulary. Existing words are never changed or deleted, and words you already have are skipped.",
+    "confirmOk": "Import",
+    "failedTitle": "The backup could not be imported",
+    "nothingChanged": "No data was changed.",
+    "resultTitle": "Import finished",
+    "imported": "Imported",
+    "duplicates": "Duplicates skipped",
+    "invalid": "Invalid records",
+    "issuesTitle_one": "{{count}} record was not imported",
+    "issuesTitle_other": "{{count}} records were not imported",
+    "issueLine": "Record {{number}}: {{reason}}",
+    "moreIssues_one": "…and {{count}} more.",
+    "moreIssues_other": "…and {{count}} more.",
+    "close": "Close",
+    "pickFailed": "The file could not be opened."
+  },
+  "issue": {
+    "INVALID_FIELD": "a field is missing or not valid",
+    "INCONSISTENT_STATISTICS": "the review statistics do not add up",
+    "INVALID_IMAGE": "the image is not a valid JPEG, PNG, WebP or GIF",
+    "DUPLICATE_ID": "already exists (same ID)",
+    "DUPLICATE_WORD": "already exists (same word and Vietnamese meaning)"
+  }
+}

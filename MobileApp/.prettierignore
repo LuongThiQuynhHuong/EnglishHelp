@@ -1,0 +1,9 @@
+node_modules/
+coverage/
+.expo/
+android/
+ios/
+dist/
+package-lock.json
+# Docs keep hand-aligned tables; Prettier formats code and config only.
+*.md

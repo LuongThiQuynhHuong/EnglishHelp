@@ -1,0 +1,19 @@
+{
+  "language": {
+    "title": "Language",
+    "description": "The language of the whole app. It is saved, so it stays after a restart.",
+    "saveFailed": "The language could not be saved, so it was not changed."
+  },
+  "review": {
+    "title": "Review",
+    "description": "How many words go into each group for “By group” reviews.",
+    "groupSize": "Group size",
+    "saved": "Saved. Review groups now have {{size}} words each.",
+    "saveFailed": "The group size could not be saved."
+  },
+  "account": {
+    "title": "Account",
+    "signedInAs": "Signed in as",
+    "logout": "Log out"
+  }
+}

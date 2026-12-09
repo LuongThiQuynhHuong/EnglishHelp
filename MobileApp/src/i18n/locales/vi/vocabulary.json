@@ -1,0 +1,83 @@
+{
+  "addWord": "Thêm từ",
+  "createTitle": "Thêm từ mới",
+  "editTitle": "Sửa “{{word}}”",
+  "backToList": "Quay lại danh sách từ vựng",
+  "fields": {
+    "word": "Từ tiếng Anh",
+    "vietnameseMeaning": "Nghĩa tiếng Việt",
+    "englishMeaning": "Nghĩa tiếng Anh",
+    "wordClass": "Loại từ",
+    "ipa": "IPA (phiên âm)",
+    "createdAt": "Ngày thêm",
+    "reviewCount": "Số lần ôn tập",
+    "correctCount": "Đúng",
+    "incorrectCount": "Sai",
+    "lastReviewedAt": "Lần ôn gần nhất"
+  },
+  "placeholders": {
+    "word": "ví dụ: look after",
+    "vietnameseMeaning": "ví dụ: chăm sóc, trông nom",
+    "englishMeaning": "ví dụ: to take care of somebody or something",
+    "wordClass": "Chọn loại từ",
+    "ipa": "ví dụ: /ˈæp.əl/"
+  },
+  "statistics": "Thống kê ôn tập",
+  "statisticsShort": "Đúng / sai",
+  "neverReviewed": "Chưa ôn",
+  "newBadge": "Mới",
+  "newBadgeHint": "Chưa được ôn tập",
+  "empty": {
+    "title": "Chưa có từ nào",
+    "description": "Hãy thêm từ đầu tiên để bắt đầu xây dựng vốn từ vựng của bạn.",
+    "action": "Thêm từ đầu tiên"
+  },
+  "deleteConfirm": {
+    "title": "Xóa “{{word}}”?",
+    "description": "Thống kê ôn tập của từ này cũng sẽ bị xóa. Không thể hoàn tác."
+  },
+  "notifications": {
+    "created": "Đã thêm “{{word}}”.",
+    "updated": "Đã lưu “{{word}}”.",
+    "deleted": "Đã xóa “{{word}}”."
+  },
+  "image": {
+    "label": "Hình ảnh (không bắt buộc)",
+    "choose": "Chọn ảnh",
+    "replace": "Đổi ảnh",
+    "remove": "Xóa ảnh",
+    "hint": "JPEG, PNG, WebP hoặc GIF, tối đa {{maxMb}} MB.",
+    "invalidType": "Vui lòng chọn ảnh JPEG, PNG, WebP hoặc GIF.",
+    "tooLarge": "Ảnh quá lớn. Kích thước tối đa là {{maxMb}} MB.",
+    "alt": "Hình minh họa cho “{{word}}”",
+    "saveFailed": "Đã lưu “{{word}}”, nhưng không lưu được ảnh: {{reason}}",
+    "takePhoto": "Chụp ảnh",
+    "permissionDenied": "Hãy cho phép truy cập ảnh hoặc máy ảnh trong cài đặt điện thoại để thêm hình.",
+    "pickFailed": "Không mở được hình này. Hãy thử hình khác."
+  },
+  "wordClass": {
+    "noun": "Danh từ",
+    "verb": "Động từ",
+    "adjective": "Tính từ",
+    "adverb": "Trạng từ",
+    "pronoun": "Đại từ",
+    "preposition": "Giới từ",
+    "conjunction": "Liên từ",
+    "interjection": "Thán từ",
+    "determiner": "Từ hạn định",
+    "phrasal_verb": "Cụm động từ",
+    "idiom": "Thành ngữ"
+  },
+  "saveFailed": "Không lưu được từ",
+  "deleteFailed": "Không xóa được từ",
+  "sort": {
+    "label": "Sắp xếp",
+    "createdAt_desc": "Mới nhất trước",
+    "createdAt_asc": "Cũ nhất trước",
+    "word_asc": "A → Z",
+    "word_desc": "Z → A",
+    "incorrectCount_desc": "Sai nhiều nhất",
+    "lastReviewedAt_desc": "Ôn gần đây"
+  },
+  "loadMore": "Đang tải thêm…"
+}

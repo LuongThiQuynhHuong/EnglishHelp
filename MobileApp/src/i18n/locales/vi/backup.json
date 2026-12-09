@@ -1,0 +1,42 @@
+{
+  "title": "Sao lưu",
+  "export": {
+    "description": "Tạo một tệp JSON chứa tất cả các từ, thống kê ôn tập và hình ảnh, rồi lưu hoặc chia sẻ tệp đó.",
+    "button": "Xuất bản sao lưu",
+    "done_one": "Đã tạo bản sao lưu ({{count}} từ).",
+    "done_other": "Đã tạo bản sao lưu ({{count}} từ).",
+    "doneUnknownCount": "Đã tạo bản sao lưu.",
+    "failed": "Không thể xuất bản sao lưu.",
+    "shareTitle": "Lưu hoặc chia sẻ bản sao lưu",
+    "shareUnavailable": "Điện thoại này không thể chia sẻ tệp, nên không thể lưu bản sao lưu."
+  },
+  "import": {
+    "description": "Khôi phục các từ từ tệp sao lưu. Các từ hiện có được giữ nguyên; từ trùng lặp được bỏ qua.",
+    "button": "Nhập bản sao lưu",
+    "running": "Đang nhập…",
+    "tooLarge": "Tệp này quá lớn. Kích thước tối đa là {{maxMb}} MB.",
+    "confirmTitle": "Nhập “{{fileName}}”?",
+    "confirmDescription": "Các từ trong tệp sẽ được thêm vào kho từ vựng của bạn. Các từ hiện có không bao giờ bị sửa hay xóa, và những từ bạn đã có sẽ được bỏ qua.",
+    "confirmOk": "Nhập",
+    "failedTitle": "Không thể nhập bản sao lưu",
+    "nothingChanged": "Không có dữ liệu nào bị thay đổi.",
+    "resultTitle": "Đã nhập xong",
+    "imported": "Đã nhập",
+    "duplicates": "Trùng lặp, đã bỏ qua",
+    "invalid": "Bản ghi không hợp lệ",
+    "issuesTitle_one": "{{count}} bản ghi không được nhập",
+    "issuesTitle_other": "{{count}} bản ghi không được nhập",
+    "issueLine": "Bản ghi {{number}}: {{reason}}",
+    "moreIssues_one": "…và {{count}} bản ghi khác.",
+    "moreIssues_other": "…và {{count}} bản ghi khác.",
+    "close": "Đóng",
+    "pickFailed": "Không thể mở tệp."
+  },
+  "issue": {
+    "INVALID_FIELD": "thiếu trường hoặc trường không hợp lệ",
+    "INCONSISTENT_STATISTICS": "thống kê ôn tập không khớp nhau",
+    "INVALID_IMAGE": "hình ảnh không phải JPEG, PNG, WebP hoặc GIF hợp lệ",
+    "DUPLICATE_ID": "đã tồn tại (trùng ID)",
+    "DUPLICATE_WORD": "đã tồn tại (trùng từ và nghĩa tiếng Việt)"
+  }
+}

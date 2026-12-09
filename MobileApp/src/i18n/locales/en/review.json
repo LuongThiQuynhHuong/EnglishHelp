@@ -1,0 +1,94 @@
+{
+  "setup": {
+    "modeLabel": "What do you want to review?",
+    "modes": {
+      "group": {
+        "label": "By group",
+        "description": "Words in the order you added them, {{size}} per group."
+      },
+      "random": {
+        "label": "Random",
+        "description": "Words picked at random."
+      },
+      "mostMistaken": {
+        "label": "Most mistaken",
+        "description": "Words you got wrong most often first, then New words you have not reviewed yet."
+      },
+      "newest": {
+        "label": "Newest",
+        "description": "The words you added most recently."
+      }
+    },
+    "available_one": "{{count}} word available",
+    "available_other": "{{count}} words available",
+    "groupCount_one": "{{count}} group",
+    "groupCount_other": "{{count}} groups",
+    "unavailable": "No words available for this mode yet.",
+    "unavailableMostMistaken": "No mistakes and no New words. Great job!",
+    "groupLabel": "Choose a group",
+    "group_one": "Group {{index}} · {{count}} word · added {{from}} – {{to}}",
+    "group_other": "Group {{index}} · {{count}} words · added {{from}} – {{to}}",
+    "quantityLabel": "How many words?",
+    "custom": "Custom number",
+    "quantityRange": "Enter a whole number from 1 to {{max}}.",
+    "start": "Start review",
+    "empty": {
+      "title": "Nothing to review yet",
+      "description": "Add some words first, then come back to review them."
+    }
+  },
+  "session": {
+    "title": "Review session",
+    "progress": "Question {{current}} of {{total}}",
+    "counts": "{{answered}} answered · {{skipped}} skipped",
+    "answerLabel": "Type the English word",
+    "answerPlaceholder": "Your answer",
+    "imageAlt": "Picture for this word",
+    "previous": "Previous",
+    "next": "Next",
+    "skip": "Skip",
+    "submit": "Submit",
+    "navigatorLabel": "Questions",
+    "navigatorItem": "Question {{number}}: {{status}}",
+    "confirmSubmit": {
+      "title": "Submit your answers?",
+      "unanswered_one": "{{count}} question is not answered. It will count as skipped.",
+      "unanswered_other": "{{count}} questions are not answered. They will count as skipped.",
+      "ok": "Submit",
+      "cancel": "Keep reviewing"
+    },
+    "submitFailed": "Your answers have not been submitted yet. You can safely try again.",
+    "leave": {
+      "title": "Leave this review?",
+      "content": "Your answers have not been submitted and will be lost.",
+      "ok": "Leave",
+      "cancel": "Stay"
+    },
+    "starting": "Preparing your review…",
+    "startFailed": "The review could not be started.",
+    "backToSetup": "Back to review setup"
+  },
+  "status": {
+    "answered": "answered",
+    "skipped": "skipped",
+    "unanswered": "not answered",
+    "correct": "Correct",
+    "incorrect": "Incorrect"
+  },
+  "results": {
+    "title": "Results",
+    "total": "Questions",
+    "correct": "Correct",
+    "incorrect": "Incorrect",
+    "skipped": "Skipped",
+    "score": "Score",
+    "incorrectTitle": "Incorrect answers",
+    "skippedTitle": "Skipped questions",
+    "yourAnswer": "Your answer: {{answer}}",
+    "allCorrect": "Every answer was correct. Well done!",
+    "removed_one": "{{count}} word was deleted during the review and was not counted.",
+    "removed_other": "{{count}} words were deleted during the review and were not counted.",
+    "reviewAgain": "Review again",
+    "backToSetup": "Back to review setup"
+  }
+}

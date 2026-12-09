@@ -1,0 +1,13 @@
+{
+  "appName": "English Helper",
+  "loading": "Đang tải…",
+  "retry": "Thử lại",
+  "save": "Lưu",
+  "cancel": "Hủy",
+  "edit": "Sửa",
+  "delete": "Xóa",
+  "languages": {
+    "en": "Tiếng Anh",
+    "vi": "Tiếng Việt"
+  }
+}

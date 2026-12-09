@@ -8,8 +8,8 @@ English Helper is a personal web app for learning, storing, searching and review
 Original requirements: [EnglishHelper-Prompt-PERN.md](EnglishHelper-Prompt-PERN.md). Where those requirements left room for interpretation, the decisions taken are recorded in the rule and feature docs below, and those docs win.
 
 ## Scope
-- **In scope:** `WebApp/` (React SPA) and `Backend/` (REST API + PostgreSQL), both running locally.
-- **Out of scope until explicitly requested:** a mobile app (do **not** create a `MobileApp/` directory), roles and authorization, social login other than Google, email verification, password reset, cloud deployment, offline-first behavior, IndexedDB, Service Workers, PWA, and any sync or conflict resolution. JSON import/export is the only backup mechanism.
+- **In scope:** `WebApp/` (React SPA), `MobileApp/` (React Native + Expo, Android-first) and `Backend/` (REST API + PostgreSQL), all running locally.
+- **Out of scope until explicitly requested:** roles and authorization, social login other than Google, email verification, password reset, cloud deployment, offline-first behavior, IndexedDB, Service Workers, PWA, and any sync or conflict resolution. JSON import/export is the only backup mechanism.
 
 ## Repository layout
 ```text
@@ -20,28 +20,31 @@ EnglishHelp/            repository root (the spec calls it "EnglishHelper/")
 ├── LearningNote/       learning notes: one lesson per file (kept up to date with the code)
 ├── Backend/            Express 5 + TypeScript + Prisma 7 + PostgreSQL REST API
 │   └── AI/{Rules,Features}/
-└── WebApp/             React 19 + Vite + Refine 5 + Ant Design 5 SPA
+├── WebApp/             React 19 + Vite + Refine 5 + Ant Design 5 SPA
+│   └── AI/{Rules,Features}/
+└── MobileApp/          Expo SDK 58 + React Native 0.88 + Expo Router + React Native Paper
     └── AI/{Rules,Features}/
 ```
-The two projects are **independent**: each has its own `package.json`, lockfile, configs and tooling. There is no npm workspace and no shared package. The only contract between them is the REST API, documented in [Backend/AI/Rules/api.md](Backend/AI/Rules/api.md) and the backend feature docs.
+The three projects are **independent**: each has its own `package.json`, lockfile, configs and tooling. There is no npm workspace and no shared package: code the two clients have in common (review reducer, schemas, error mapping, locale files) is copied, not imported. The only contract between them is the REST API, documented in [Backend/AI/Rules/api.md](Backend/AI/Rules/api.md) and the backend feature docs.
 
 ## Architecture in one picture
 ```text
-WebApp:  Pages / Components → feature hooks (Refine hooks, TanStack Query) → API services (httpClient) → REST /api/v1
+WebApp:    Pages / Components → feature hooks (Refine hooks, TanStack Query) → API services (httpClient) → REST /api/v1
+MobileApp: Expo Router routes → screens / components → feature hooks (TanStack Query) → API services (httpClient) → REST /api/v1
 Backend: routes → controllers (HTTP only) → services (business logic) → repositories (Prisma) → PostgreSQL
                                              └→ pure domain modules (selection, scoring, normalization, backup schema)
                                              └→ ImageStorage interface → LocalImageStorage (disk)
 ```
 - PostgreSQL is the **single source of truth**. Business rules, validation of submissions and review scoring are authoritative on the backend.
-- The WebApp keeps only transient UI state and the in-progress review session. It never falls back to browser storage when the API is down; it shows a localized error with Retry instead.
-- Accounts: a visitor registers or signs in, and the session is an HttpOnly cookie. Every vocabulary, statistics and settings record belongs to one account. The WebApp keeps no session data in browser storage. Rules: [Backend/AI/Features/auth.md](Backend/AI/Features/auth.md) and [WebApp/AI/Features/auth.md](WebApp/AI/Features/auth.md).
+- The WebApp and MobileApp keep only transient UI state and the in-progress review session. They never fall back to browser or device storage when the API is down; they show a localized error with Retry instead.
+- Accounts: a visitor registers or signs in, and the session is an HttpOnly cookie (the browser's cookie store on the web, the phone's native cookie store in the MobileApp). Every vocabulary, statistics and settings record belongs to one account. Neither client stores session data itself. Rules: [Backend/AI/Features/auth.md](Backend/AI/Features/auth.md), [WebApp/AI/Features/auth.md](WebApp/AI/Features/auth.md) and [MobileApp/AI/Features/auth.md](MobileApp/AI/Features/auth.md).
 - UI components never touch the database, the file system or complex business logic.
 
 ## Rules for every change (both projects)
 1. **Strict TypeScript.** No `any`. Use `unknown` and narrow it. Never silence the compiler with `@ts-ignore`/`@ts-expect-error` without a comment explaining why.
 2. **Organize by feature, then by responsibility.** Keep files and functions small. Reuse existing components, services and utilities before writing new ones.
-3. **No magic values.** Configuration, business constants, URLs and design tokens are centralized: `Backend/src/config/`, `WebApp/src/config/` and `WebApp/src/theme/`.
-4. **No hardcoded display text: everything a person reads goes through i18n.** In the WebApp every piece of text shown or read out is a translation key in **both** `en` and `vi` (e.g. `t('vocabulary.addWord')`): labels, buttons, headings, messages, notifications, placeholders, tooltips, `aria-label`s, `alt` and `title` text, empty states, document titles, validation text, **and the names of languages, countries and units**. The **only exception is vocabulary data the user typed or imported** (the word, its meanings, examples, notes and word-class text as stored), which is shown as it is. Text that a third party draws (for example Google's sign-in button) cannot be translated by us: pass it the page language where its API allows. The backend returns stable error **codes**, never prose meant for users.
+3. **No magic values.** Configuration, business constants, URLs and design tokens are centralized: `Backend/src/config/`, `WebApp/src/config/`, `WebApp/src/theme/`, `MobileApp/src/config/` and `MobileApp/src/theme/`.
+4. **No hardcoded display text: everything a person reads goes through i18n.** In the WebApp and the MobileApp every piece of text shown or read out is a translation key in **both** `en` and `vi` (e.g. `t('vocabulary.addWord')`): labels, buttons, headings, messages, notifications, placeholders, tooltips, `aria-label`s, `alt` and `title` text, empty states, document titles, validation text, **and the names of languages, countries and units**. The **only exception is vocabulary data the user typed or imported** (the word, its meanings, examples, notes and word-class text as stored), which is shown as it is. Text that a third party draws (for example Google's sign-in button) cannot be translated by us: pass it the page language where its API allows. The backend returns stable error **codes**, never prose meant for users.
 5. **Handle errors explicitly:** localized messages for users, useful structured logs for developers.
 6. **Comment the why, not the what.** Explain non-obvious decisions (hooks, navigation, state, repositories, i18n, import/export, review algorithms). Skip obvious narration.
 7. **Business logic is pure and testable.** Keep it out of controllers and components. Avoid premature abstraction and do not add dependencies without a documented reason (see each project's `AI/Rules/dependencies.md`).
@@ -69,28 +72,36 @@ Work happens in the phases listed below. After **each** phase:
 | 8 | Settings + JSON import/export | ✅ Done |
 | 9 | Integration testing, UI refinement, documentation sync | ✅ Done |
 | 10 | Accounts: registration, login, per-user data | ✅ Done |
+| 11 | MobileApp: Expo scaffold, tooling, `AI/` docs, theme, i18n, httpClient, navigation shell, backend gate | ✅ Done |
+| 12 | MobileApp: accounts (sign in, register, log out, session guard) | ✅ Done |
+| 13 | MobileApp: Home, vocabulary list/detail/create/edit/delete, search, dictionary links | ✅ Done |
+| 14 | MobileApp: images (camera, photo library, upload, display) | ✅ Done (library upload and display checked on the emulator; camera and phone pending) |
+| 15 | MobileApp: review setup, session (leave guard), results | ✅ Done |
+| 16 | MobileApp: settings (language, group size, account) and JSON import/export | ✅ Done |
+| 17 | MobileApp: Sign in with Google (development build), device end-to-end run, docs and learning notes | 🚧 In progress: docs done; Google sign-in code and tests done (device check pending); development build works after Windows workarounds ([MobileApp/AI/Rules/testing.md](MobileApp/AI/Rules/testing.md#building-the-development-app-on-windows)); end-to-end run on the emulator done, with upload and timeout fixes ([last run](MobileApp/AI/Rules/testing.md#last-run)); phone run and Google sign-in pending |
 
 ## Commands
-Run these from inside the project folder (`cd Backend` or `cd WebApp`). Requirements: Node.js ≥ 22.12 and npm. The backend also needs Docker Desktop (running) or an existing PostgreSQL. Full setup and all `db:*` commands are in [Backend/AI/Rules/local-setup.md](Backend/AI/Rules/local-setup.md).
+Run these from inside the project folder (`cd Backend`, `cd WebApp` or `cd MobileApp`). Requirements: Node.js ≥ 22.12 and npm. The backend also needs Docker Desktop (running) or an existing PostgreSQL. Full setup and all `db:*` commands are in [Backend/AI/Rules/local-setup.md](Backend/AI/Rules/local-setup.md). Running the MobileApp on a device needs the Android SDK and JDK 17, plus an emulator or a phone; how it reaches the backend is in [MobileApp/AI/Rules/networking-and-auth.md](MobileApp/AI/Rules/networking-and-auth.md).
 
 Backend first run: `npm install` → `npm run db:up` → `npm run db:deploy` → (optional) `npm run db:seed` → `npm run dev`.
 
-| Task | Backend | WebApp |
-|---|---|---|
-| Install | `npm install` | `npm install` |
-| Dev server | `npm run dev` (http://127.0.0.1:3000) | `npm run dev` (http://localhost:5173) |
-| Type-check | `npm run typecheck` | `npm run typecheck` |
-| Lint (zero warnings) | `npm run lint` (`lint:fix` to auto-fix) | `npm run lint` (`lint:fix`) |
-| Format | `npm run format` / `format:check` | `npm run format` / `format:check` |
-| Unit tests | `npm test` (`test:watch`) | `npm test` (`test:watch`) |
-| Integration tests (PostgreSQL running) | `npm run test:integration` | — |
-| Database | `db:up`, `db:down`, `db:deploy`, `db:migrate`, `db:generate`, `db:seed`, `db:reset`, `db:studio` | — |
-| Build | `npm run build` → `dist/` (generates Prisma client first) | `npm run build` → `dist/` (type-checks first) |
-| Run built output | `npm start` | `npm run preview` |
+| Task | Backend | WebApp | MobileApp |
+|---|---|---|---|
+| Install | `npm install` | `npm install` | `npm install` (add native packages with `npx expo install`) |
+| Dev server | `npm run dev` (http://127.0.0.1:3000) | `npm run dev` (http://localhost:5173) | `npm start` (Metro); `npm run android:run` builds and installs the development app on the emulator or phone |
+| Type-check | `npm run typecheck` | `npm run typecheck` | `npm run typecheck` |
+| Lint (zero warnings) | `npm run lint` (`lint:fix` to auto-fix) | `npm run lint` (`lint:fix`) | `npm run lint` (`lint:fix`) |
+| Format | `npm run format` / `format:check` | `npm run format` / `format:check` | `npm run format` / `format:check` |
+| Unit tests | `npm test` (`test:watch`) | `npm test` (`test:watch`) | `npm test` (`test:watch`; includes full-app journey tests) |
+| Integration tests (PostgreSQL running) | `npm run test:integration` | — | — |
+| Database | `db:up`, `db:down`, `db:deploy`, `db:migrate`, `db:generate`, `db:seed`, `db:reset`, `db:studio` | — | — |
+| Build | `npm run build` → `dist/` (generates Prisma client first) | `npm run build` → `dist/` (type-checks first) | `npm run build` → `dist/` (Android JavaScript bundle via `expo export`) |
+| Run built output | `npm start` | `npm run preview` | — (install with `npm run android:run`) |
+| Other | — | — | `npm run doctor` (Expo SDK alignment) |
 
 Document new scripts here when you add them, and never list a script that does not exist yet.
 
-**Definition of done for any change:** `typecheck`, `lint`, `format:check`, `test` and `build` all pass in every affected project, plus `test:integration` for any Backend change that touches HTTP or the database.
+**Definition of done for any change:** `typecheck`, `lint`, `format:check`, `test` and `build` all pass in every affected project, plus `test:integration` for any Backend change that touches HTTP or the database. A MobileApp change of user-facing behavior is also checked on a device or emulator, or reported as not run ([MobileApp/AI/Rules/testing.md](MobileApp/AI/Rules/testing.md)).
 
 ## Documentation index
 Read only what the task needs. Feature docs hold requirements, business rules, API contracts, decisions and status. Rule docs hold standards. [LearningNote/](LearningNote/README.md) holds the learning lessons: read it to understand *why* the code looks the way it does, and update it as described in [Learning notes](#learning-notes).
@@ -134,6 +145,27 @@ Read only what the task needs. Feature docs hold requirements, business rules, A
 | Settings page | [Features/settings.md](WebApp/AI/Features/settings.md) |
 | Import / export UI | [Features/import-export.md](WebApp/AI/Features/import-export.md) |
 | Login, registration, log out, session handling | [Features/auth.md](WebApp/AI/Features/auth.md) |
+
+### MobileApp — [MobileApp/AI/](MobileApp/AI/)
+| When you are… | Read |
+|---|---|
+| Changing structure, routes, providers, native config | [Rules/architecture.md](MobileApp/AI/Rules/architecture.md) |
+| Writing any mobile code | [Rules/coding-standards.md](MobileApp/AI/Rules/coding-standards.md) |
+| Styling, Paper theme, accessibility | [Rules/ui-theme.md](MobileApp/AI/Rules/ui-theme.md) |
+| Adding user-facing text or a language | [Rules/i18n.md](MobileApp/AI/Rules/i18n.md) |
+| Fetching data, caching, review session state | [Rules/state-and-data.md](MobileApp/AI/Rules/state-and-data.md) |
+| Emulator / LAN networking, cleartext HTTP, cookie session, Google client IDs | [Rules/networking-and-auth.md](MobileApp/AI/Rules/networking-and-auth.md) |
+| Writing tests, manual device checklist | [Rules/testing.md](MobileApp/AI/Rules/testing.md) |
+| Reviewing a change | [Rules/code-review.md](MobileApp/AI/Rules/code-review.md) |
+| Adding or upgrading a package | [Rules/dependencies.md](MobileApp/AI/Rules/dependencies.md) |
+| Sign in, register, log out, Google | [Features/auth.md](MobileApp/AI/Features/auth.md) |
+| Home dashboard | [Features/home.md](MobileApp/AI/Features/home.md) |
+| Vocabulary list / form / detail / images | [Features/vocabulary.md](MobileApp/AI/Features/vocabulary.md) |
+| Search | [Features/search.md](MobileApp/AI/Features/search.md) |
+| Oxford / Cambridge links | [Features/dictionary.md](MobileApp/AI/Features/dictionary.md) |
+| Review setup / session / results | [Features/review.md](MobileApp/AI/Features/review.md) |
+| Settings | [Features/settings.md](MobileApp/AI/Features/settings.md) |
+| Import / export | [Features/import-export.md](MobileApp/AI/Features/import-export.md) |
 
 ## Learning notes
 [LearningNote/](LearningNote/README.md) teaches the project to someone who has not seen it, one lesson per file. **Whenever a change brings new technical knowledge, or knowledge that is needed to fix an issue, update the notes in the same change.** This is part of the definition of done, like the feature docs.
